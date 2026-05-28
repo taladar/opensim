@@ -200,7 +200,7 @@ namespace OpenSim
                 if (m_consolePort == 0)
                     mi.Invoke(m_console, new object[] { m_httpServer });
                 else
-                    mi.Invoke(m_console, new object[] { MainServer.GetHttpServer(m_consolePort) });
+                    mi.Invoke(m_console, new object[] { MainServer.GetHttpServer(m_consolePort, m_networkServersInfo.HttpListenerAddress) });
             }
 
             // Hook up to the watchdog timer

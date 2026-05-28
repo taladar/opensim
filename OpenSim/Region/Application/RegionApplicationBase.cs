@@ -83,12 +83,14 @@ namespace OpenSim
                         mainSSLport, m_networkServersInfo.HttpUsesSSL,
                         m_networkServersInfo.HttpSSLCN,
                         m_networkServersInfo.HttpSSLCertPath, m_networkServersInfo.HttpSSLCNCertPass);
+                m_httpServer.ListenIPAddress = m_networkServersInfo.HttpListenerAddress;
                 m_httpServer.Start();
                 MainServer.AddHttpServer(m_httpServer);
             }
 
             // unsecure main server
             BaseHttpServer server = new BaseHttpServer(mainport);
+            server.ListenIPAddress = m_networkServersInfo.HttpListenerAddress;
             if(!m_networkServersInfo.HttpUsesSSL)
             {
                 m_httpServer = server;
@@ -112,6 +114,7 @@ namespace OpenSim
                         m_networkServersInfo.cert_path,
                         m_networkServersInfo.cert_pass);
 
+                    server.ListenIPAddress = m_networkServersInfo.HttpListenerAddress;
                     m_log.InfoFormat("[REGION SERVER]: Starting OOB HTTPS server on port {0}", server.SSLPort);
                     server.Start();
                     MainServer.AddHttpServer(server);
@@ -120,6 +123,7 @@ namespace OpenSim
                 {
                     server = new BaseHttpServer(m_networkServersInfo.https_port);
 
+                    server.ListenIPAddress = m_networkServersInfo.HttpListenerAddress;
                     m_log.InfoFormat("[REGION SERVER]: Starting HTTP server on port {0} for external HTTPS", server.Port);
                     server.Start();
                     MainServer.AddHttpServer(server);

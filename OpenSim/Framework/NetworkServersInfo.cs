@@ -26,6 +26,7 @@
  */
 
 using System;
+using System.Net;
 using Nini.Config;
 
 namespace OpenSim.Framework
@@ -33,6 +34,7 @@ namespace OpenSim.Framework
     public class NetworkServersInfo
     {
         public uint HttpListenerPort = ConfigSettings.DefaultRegionHttpPort;
+        public IPAddress HttpListenerAddress = IPAddress.Any;
         public bool secureInventoryServer = false;
         public bool isSandbox;
         public bool HttpUsesSSL = false;
@@ -60,6 +62,9 @@ namespace OpenSim.Framework
         {
             HttpListenerPort =
                 (uint) config.Configs["Network"].GetInt("http_listener_port", (int) ConfigSettings.DefaultRegionHttpPort);
+            string httpListenerAddress = config.Configs["Network"].GetString("http_listener_address", "0.0.0.0");
+            if (!IPAddress.TryParse(httpListenerAddress, out HttpListenerAddress))
+                HttpListenerAddress = IPAddress.Any;
             httpSSLPort =
                 (uint)config.Configs["Network"].GetInt("http_listener_sslport", ((int)ConfigSettings.DefaultRegionHttpPort+1));
             HttpUsesSSL = config.Configs["Network"].GetBoolean("http_listener_ssl", false);
