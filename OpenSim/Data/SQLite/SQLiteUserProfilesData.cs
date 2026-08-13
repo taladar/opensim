@@ -757,8 +757,10 @@ namespace OpenSim.Data.SQLite
                 using (SqliteCommand cmd = (SqliteCommand)m_connection.CreateCommand())
                 {
                     cmd.CommandText = query;
-                    cmd.Parameters.AddWithValue(":ImViaEmail", pref.IMViaEmail);
-                    cmd.Parameters.AddWithValue(":Visible", pref.Visible);
+                    // Store the booleans as strings: the reader parses with
+                    // bool.TryParse, and the seed INSERT writes strings too.
+                    cmd.Parameters.AddWithValue(":ImViaEmail", pref.IMViaEmail.ToString().ToLowerInvariant());
+                    cmd.Parameters.AddWithValue(":Visible", pref.Visible.ToString().ToLowerInvariant());
                     cmd.Parameters.AddWithValue(":EMail", pref.EMail);
                     cmd.Parameters.AddWithValue(":uuid", pref.UserId.ToString());
 
@@ -773,6 +775,31 @@ namespace OpenSim.Data.SQLite
                 return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Reads a usersettings boolean whatever its stored shape: a byte[]
+        /// (the binary(1) BLOB affinity, UTF-16 or UTF-8 text bytes), a
+        /// string ('true'/'false'), or an integer (0/1).
+        /// </summary>
+        private static bool ReadFlexibleBool(object value)
+        {
+            byte[] bytes = value as byte[];
+            string text;
+            if (bytes != null)
+            {
+                text = System.Text.Encoding.Unicode.GetString(bytes).Trim('\0');
+                if (text != "true" && text != "false" && text != "1" && text != "0")
+                    text = System.Text.Encoding.UTF8.GetString(bytes).Trim('\0');
+            }
+            else
+            {
+                text = Convert.ToString(value);
+            }
+            bool parsed;
+            if (bool.TryParse(text, out parsed))
+                return parsed;
+            return text == "1";
         }
 
         public bool GetUserPreferences(ref UserPreferences pref, ref string result)
@@ -791,15 +818,20 @@ namespace OpenSim.Data.SQLite
                 using (SqliteCommand cmd = (SqliteCommand)m_connection.CreateCommand())
                 {
                     cmd.CommandText = query;
-                    cmd.Parameters.AddWithValue("?Id", pref.UserId.ToString());
+                    cmd.Parameters.AddWithValue(":Id", pref.UserId.ToString());
 
                     using (reader = cmd.ExecuteReader(CommandBehavior.SingleRow))
                     {
                         if(reader.Read())
                         {
-                            bool.TryParse((string)reader["imviaemail"], out pref.IMViaEmail);
-                            bool.TryParse((string)reader["visible"], out pref.Visible);
-                            pref.EMail = (string)reader["email"];
+                            // Tolerate every storage the column has seen:
+                            // the binary(1) schema gives BLOB affinity, so a
+                            // value written through the UTF-16 connection
+                            // reads back as byte[]; other writers stored
+                            // plain strings or 0/1 integers.
+                            pref.IMViaEmail = ReadFlexibleBool(reader["imviaemail"]);
+                            pref.Visible = ReadFlexibleBool(reader["visible"]);
+                            pref.EMail = Convert.ToString(reader["email"]);
                          }
                          else
                          {
@@ -808,6 +840,7 @@ namespace OpenSim.Data.SQLite
 
                             using (SqliteCommand put = (SqliteCommand)m_connection.CreateCommand())
                             {
+                                put.CommandText = query;
                                 put.Parameters.AddWithValue(":Id", pref.UserId.ToString());
                                 put.Parameters.AddWithValue(":Email", pref.EMail);
                                 put.ExecuteNonQuery();
