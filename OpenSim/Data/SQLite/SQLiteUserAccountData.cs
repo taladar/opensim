@@ -85,7 +85,26 @@ namespace OpenSim.Data.SQLite
 
         public UserAccountData[] GetUsersWhere(UUID scopeID, string where)
         {
-            return null;
+            // Unimplemented upstream (it returned null), which silently broke every
+            // bulk id -> account lookup on an SQLite standalone: UserAccountService's
+            // GetUserAccounts(scopeID, IDs) turned the null into "no accounts found",
+            // so UserManagementModule.GetKnownUserNames (the GetDisplayNames cap) fell
+            // through to the GridUser fallback and cached the "Unknown UserUPUUI" UUI
+            // placeholder as the user's name for 30 minutes - poisoning every later
+            // name lookup for that id, UUIDNameRequest included. Mirrors the MySQL
+            // implementation.
+            using (SqliteCommand cmd = new SqliteCommand())
+            {
+                if (!scopeID.IsZero())
+                {
+                    where = "(ScopeID='" + scopeID.ToString() +
+                            "' or ScopeID='00000000-0000-0000-0000-000000000000') and (" + where + ")";
+                }
+
+                cmd.CommandText = String.Format("select * from {0} where {1}", m_Realm, where);
+
+                return DoQuery(cmd);
+            }
         }
     }
 }
