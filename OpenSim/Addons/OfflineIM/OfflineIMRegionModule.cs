@@ -48,6 +48,10 @@ namespace OpenSim.OfflineIM
         private bool m_Enabled = false;
         private List<Scene> m_SceneList = new List<Scene>();
         IMessageTransferModule m_TransferModule = null;
+        // Whether UndeliveredMessage is subscribed to the shared transfer
+        // module. RegionLoaded subscribes once, RemoveRegion unsubscribes when
+        // the last region goes, so a region restart keeps offline storage.
+        private bool m_UndeliveredSubscribed = false;
         private bool m_ForwardOfflineGroupMessages = true;
 
         private IOfflineIMService m_OfflineIMService;
@@ -97,8 +101,14 @@ namespace OpenSim.OfflineIM
                     m_SceneList.Clear();
 
                     m_log.Error("[OfflineIM.V2]: No message transfer module is enabled. Disabling offline messages");
+                    return;
                 }
+            }
+
+            if (!m_UndeliveredSubscribed)
+            {
                 m_TransferModule.OnUndeliveredMessage += UndeliveredMessage;
+                m_UndeliveredSubscribed = true;
             }
         }
 
@@ -109,7 +119,11 @@ namespace OpenSim.OfflineIM
 
             m_SceneList.Remove(scene);
             scene.EventManager.OnNewClient -= OnNewClient;
-            m_TransferModule.OnUndeliveredMessage -= UndeliveredMessage;
+            if (m_SceneList.Count == 0 && m_UndeliveredSubscribed && m_TransferModule != null)
+            {
+                m_TransferModule.OnUndeliveredMessage -= UndeliveredMessage;
+                m_UndeliveredSubscribed = false;
+            }
 
             scene.ForEachClient(delegate(IClientAPI client)
             {
