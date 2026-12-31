@@ -93,7 +93,7 @@ namespace OpenSim.Framework
 
     public delegate void RequestAvatarProperties(IClientAPI remoteClient, UUID avatarID);
 
-    public delegate void UpdateAvatarProperties(IClientAPI remoteClient, UserProfileData ProfileData);
+    public delegate void UpdateAvatarProperties(IClientAPI remoteClient, UserProfileProperties ProfileData);
 
     public delegate void SetAlwaysRun(IClientAPI remoteClient, bool SetAlwaysRun);
 
@@ -127,21 +127,21 @@ namespace OpenSim.Framework
     public delegate void ObjectDrop(uint localID, IClientAPI remoteClient);
 
     public delegate void UpdatePrimFlags(
-        uint localID, bool UsePhysics, bool IsTemporary, bool IsPhantom, ExtraPhysicsData PhysData, IClientAPI remoteClient);
+        uint localID, bool UsePhysics, bool IsTemporary, bool IsPhantom, in ExtraPhysicsData PhysData, IClientAPI remoteClient);
 
     public delegate void UpdatePrimTexture(uint localID, byte[] texture, IClientAPI remoteClient);
 
-    public delegate void UpdateVector(uint localID, Vector3 pos, IClientAPI remoteClient);
+    public delegate void UpdateVector(uint localID, in Vector3 pos, IClientAPI remoteClient);
 
     public delegate void ClientChangeObject(uint localID, object data ,IClientAPI remoteClient);
 
-    public delegate void UpdatePrimRotation(uint localID, Quaternion rot, IClientAPI remoteClient);
+    public delegate void UpdatePrimRotation(uint localID, in Quaternion rot, IClientAPI remoteClient);
 
-    public delegate void UpdatePrimSingleRotation(uint localID, Quaternion rot, IClientAPI remoteClient);
+    public delegate void UpdatePrimSingleRotation(uint localID, in Quaternion rot, IClientAPI remoteClient);
 
-    public delegate void UpdatePrimSingleRotationPosition(uint localID, Quaternion rot, Vector3 pos, IClientAPI remoteClient);
+    public delegate void UpdatePrimSingleRotationPosition(uint localID, in Quaternion rot, in Vector3 pos, IClientAPI remoteClient);
 
-    public delegate void UpdatePrimGroupRotation(uint localID, Vector3 pos, Quaternion rot, IClientAPI remoteClient);
+    public delegate void UpdatePrimGroupRotation(uint localID, in Vector3 pos, in Quaternion rot, IClientAPI remoteClient);
 
     public delegate void ObjectDuplicate(uint localID, Vector3 offset, uint dupeFlags, UUID AgentID, UUID GroupID);
 
@@ -598,6 +598,18 @@ namespace OpenSim.Framework
         public int Price;
     }
 
+    [Flags]
+    public enum ViewerFlags:uint
+    {
+        SentSeeds =  0x1000,
+        ObjectAnim = 0x2000,
+        WLEnv =      0x4000,
+        AdvEnv =     0x8000,
+        PBR =        0x10000,
+        TPBR =       0x20000,
+        SentTPBR =   0x40000,
+    }
+
     /// <summary>
     /// Specifies the fields that have been changed when sending a prim or
     /// avatar update
@@ -607,7 +619,7 @@ namespace OpenSim.Framework
     {
         None = 0,
         AttachmentPoint = 1 << 0,
-        Material = 1 << 1,
+        MaterialOvr = 1 << 1,
         ClickAction = 1 << 2,
         Scale = 1 << 3,
         ParentID = 1 << 4,
@@ -630,11 +642,13 @@ namespace OpenSim.Framework
         Sound = 1 << 21,
 
         TerseUpdate = Position | Rotation | Velocity | Acceleration | AngularVelocity,
-        FullUpdate =    0x00ffffff,
+        FullUpdate =    0x00ffffff & ~MaterialOvr,
 
         Animations = 1 << 24,
 
         FullUpdatewithAnim = FullUpdate | Animations,
+        FullUpdatewithMatOvr = FullUpdate | MaterialOvr,
+        FullUpdatewithAnimMatOvr = FullUpdate | Animations | MaterialOvr,
 
         UpdateProbe   = 0x10000000, // 1 << 28
         SendInTransit = 0x20000000, // 1 << 29
@@ -646,6 +660,9 @@ namespace OpenSim.Framework
     {
         Vector3 StartPos { get; set; }
         float StartFar { get; set; }
+        float FOV { get; set; }
+        int viewHeight { get; set; }
+        int viewWidth { get; set; }
 
         UUID AgentId { get; }
 
@@ -665,6 +682,8 @@ namespace OpenSim.Framework
         string ActiveGroupName { get; set;}
 
         ulong ActiveGroupPowers { get; set;}
+
+        ViewerFlags ViewerFlags { get;}
 
         Dictionary<UUID, ulong> GetGroupPowers();
 
@@ -1086,7 +1105,6 @@ namespace OpenSim.Framework
         void SendLayerData(int[] map);
 
         void SendWindData(int version, Vector2[] windSpeeds);
-        void SendCloudData(int version, float[] cloudCover);
 
         /// <summary>
         /// Sent when an agent completes its movement into a region.
@@ -1378,7 +1396,8 @@ namespace OpenSim.Framework
 
         void SendRegionHandle(UUID regoinID, ulong handle);
         void SendParcelInfo(RegionInfo info, LandData land, UUID parcelID, uint x, uint y);
-        void SendScriptTeleportRequest(string objName, string simName, Vector3 pos, Vector3 lookAt);
+        //void SendScriptTeleportRequest(string objName, string simName, Vector3 pos, Vector3 lookAt, int options);
+        void SendScriptTeleportRequest(string objName, string simName, Vector3 pos, int options); //lookat does nothing
 
         void SendDirPlacesReply(UUID queryID, DirPlacesReplyData[] data);
         void SendDirPeopleReply(UUID queryID, DirPeopleReplyData[] data);
@@ -1409,7 +1428,7 @@ namespace OpenSim.Framework
         void GroupMembershipAddReplace(UUID GroupID,ulong GroupPowers);
         void SendAvatarNotesReply(UUID targetID, string text);
         void SendAvatarPicksReply(UUID targetID, Dictionary<UUID, string> picks);
-        void SendPickInfoReply(UUID pickID,UUID creatorID, bool topPick, UUID parcelID, string name, string desc, UUID snapshotID, string user, string originalName, string simName, Vector3 posGlobal, int sortOrder, bool enabled);
+        void SendPickInfoReply(UUID pickID, UUID creatorID, bool topPick, UUID parcelID, string name, string desc, UUID snapshotID, string user, string originalName, string simName, Vector3d posGlobal, int sortOrder, bool enabled);
 
         void SendAvatarClassifiedReply(UUID targetID, Dictionary<UUID, string> classifieds);
 

@@ -40,7 +40,7 @@ using OpenSim.Framework.Console;
 using OpenSim.Framework.Servers;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Framework.Monitoring;
-using OpenSim.Region.CoreModules.ServiceConnectorsOut.UserAccounts;
+//using OpenSim.Region.CoreModules.ServiceConnectorsOut.UserAccounts;
 using OpenSim.Region.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
@@ -82,9 +82,6 @@ namespace OpenSim
         /// </summary>
         /// <remarks>For tests/debugging</remarks>
         public bool LoadEstateDataService { get; set; }
-
-        protected string proxyUrl;
-        protected int proxyOffset = 0;
 
         public string userStatsURI = String.Empty;
         public string managedStatsURI = String.Empty;
@@ -160,12 +157,7 @@ namespace OpenSim
 
         protected virtual void ReadExtraConfigSettings()
         {
-            IConfig networkConfig = Config.Configs["Network"];
-            if (networkConfig != null)
-            {
-                proxyUrl = networkConfig.GetString("proxy_url", "");
-                proxyOffset = Int32.Parse(networkConfig.GetString("proxy_offset", "0"));
-            }
+            //IConfig networkConfig = Config.Configs["Network"];
 
             IConfig startupConfig = Config.Configs["Startup"];
             if (startupConfig != null)
@@ -226,11 +218,11 @@ namespace OpenSim
                     throw new Exception("CombineContiguousRegions not suported");
                 }
 
-                string pidFile = startupConfig.GetString("PIDFile", String.Empty);
-                if (pidFile != String.Empty)
+                string pidFile = startupConfig.GetString("PIDFile", string.Empty);
+                if (pidFile.Length > 0)
                     CreatePIDFile(pidFile);
 
-                userStatsURI = startupConfig.GetString("Stats_URI", String.Empty);
+                userStatsURI = startupConfig.GetString("Stats_URI", string.Empty);
 
                 m_securePermissionsLoading = startupConfig.GetBoolean("SecurePermissionsLoading", true);
 
@@ -352,7 +344,32 @@ namespace OpenSim
             IConfig startupConfig = Config.Configs["Startup"];
             if (startupConfig == null || startupConfig.GetBoolean("JobEngineEnabled", true))
                 WorkManager.JobEngine.Start();
+            
+            // Sure is not the right place for this but do the job...
+            // Must always be called before (all) / the HTTP servers starting for the Certs creation or renewals.
+            if (startupConfig.GetBoolean("EnableSelfsignedCertSupport", false))
+            {
+                if(!File.Exists("SSL\\ssl\\"+ startupConfig.GetString("CertFileName") +".p12") || startupConfig.GetBoolean("CertRenewOnStartup"))
+                {               
+                    Util.CreateOrUpdateSelfsignedCert(
+                        string.IsNullOrEmpty(startupConfig.GetString("CertFileName")) ? "OpenSim" : startupConfig.GetString("CertFileName"),
+                        string.IsNullOrEmpty(startupConfig.GetString("CertHostName")) ? "localhost" : startupConfig.GetString("CertHostName"),
+                        string.IsNullOrEmpty(startupConfig.GetString("CertHostIp")) ? "127.0.0.1" : startupConfig.GetString("CertHostIp"),
+                        string.IsNullOrEmpty(startupConfig.GetString("CertPassword")) ? string.Empty : startupConfig.GetString("CertPassword")
+                    );
+                }
+            }
 
+            if(startupConfig.GetBoolean("EnableCertConverter", false))
+            {
+                 Util.ConvertPemToPKCS12(
+                    string.IsNullOrEmpty(startupConfig.GetString("outputCertName")) ? "letsencrypt" : startupConfig.GetString("outputCertName"),
+                    string.IsNullOrEmpty(startupConfig.GetString("PemCertPublicKey")) ? string.Empty : startupConfig.GetString("PemCertPublicKey"),
+                    string.IsNullOrEmpty(startupConfig.GetString("PemCertPrivateKey")) ? string.Empty : startupConfig.GetString("PemCertPrivateKey"),
+                    string.IsNullOrEmpty(startupConfig.GetString("outputCertPassword")) ? string.Empty : startupConfig.GetString("outputCertPassword")
+                );
+            }
+            
             if(m_networkServersInfo.HttpUsesSSL)
             {
                 m_httpServerSSL = true;
@@ -437,15 +454,7 @@ namespace OpenSim
 
             regionInfo.osSecret = m_osSecret;
 
-            if ((proxyUrl.Length > 0) && (portadd_flag))
-            {
-                // set proxy url to RegionInfo
-                regionInfo.proxyUrl = proxyUrl;
-                regionInfo.ProxyOffset = proxyOffset;
-                Util.XmlRpcCommand(proxyUrl, "AddPort", port, port + proxyOffset, regionInfo.ExternalHostName);
-            }
-
-            Scene scene = SetupScene(regionInfo, proxyOffset, Config);
+            Scene scene = SetupScene(regionInfo, Config);
 
             m_log.Info("[REGIONMODULES]: Loading Region's modules");
 
@@ -482,10 +491,10 @@ namespace OpenSim
             while (regionInfo.EstateSettings.EstateOwner.IsZero() && MainConsole.Instance != null)
                 SetUpEstateOwner(scene);
 
-            scene.loadAllLandObjectsFromStorage(regionInfo.originRegionID);
+            scene.loadAllLandObjectsFromStorage(regionInfo.RegionID);
 
             // Prims have to be loaded after module configuration since some modules may be invoked during the load
-            scene.LoadPrimsFromStorage(regionInfo.originRegionID);
+            scene.LoadPrimsFromStorage(regionInfo.RegionID);
 
             // TODO : Try setting resource for region xstats here on scene
             MainServer.Instance.AddSimpleStreamHandler(new RegionStatsSimpleHandler(regionInfo));
@@ -592,8 +601,7 @@ namespace OpenSim
             }
 
             MainConsole.Instance.Output("Estate {0} has no owner set.", regionInfo.EstateSettings.EstateName);
-            List<char> excluded = new List<char>(new char[1]{' '});
-
+            List<char> excluded = new([' ']);
 
             if (estateOwnerFirstName == null || estateOwnerLastName == null)
             {
@@ -775,18 +783,17 @@ namespace OpenSim
         /// <returns></returns>
         protected Scene SetupScene(RegionInfo regionInfo)
         {
-            return SetupScene(regionInfo, 0, null);
+            return SetupScene(regionInfo, null);
         }
 
         /// <summary>
         /// Create a scene and its initial base structures.
         /// </summary>
         /// <param name="regionInfo"></param>
-        /// <param name="proxyOffset"></param>
         /// <param name="configSource"></param>
         /// <param name="clientServer"> </param>
         /// <returns></returns>
-        protected Scene SetupScene(RegionInfo regionInfo, int proxyOffset, IConfigSource configSource)
+        protected Scene SetupScene(RegionInfo regionInfo, IConfigSource configSource)
         {
             //List<IClientNetworkServer> clientNetworkServers = null;
 
@@ -916,7 +923,6 @@ namespace OpenSim
                 httpResponse.KeepAlive = false;
                 httpResponse.RawBuffer = binmsg;
                 httpResponse.StatusCode = (int)HttpStatusCode.OK;
-                return;
             }
         }
 
@@ -927,11 +933,6 @@ namespace OpenSim
         /// </summary>
         protected override void ShutdownSpecific()
         {
-            if (proxyUrl.Length > 0)
-            {
-                Util.XmlRpcCommand(proxyUrl, "Stop");
-            }
-
             m_log.Info("[SHUTDOWN]: Closing all threads");
             m_log.Info("[SHUTDOWN]: Killing listener thread");
             m_log.Info("[SHUTDOWN]: Killing clients");
@@ -1030,12 +1031,12 @@ namespace OpenSim
                 regInfo.EstateSettings = EstateDataService.LoadEstateSettings(regInfo.RegionID, false);
 
             if (regInfo.EstateSettings.EstateID != 0)
-                return false;	// estate info in the database did not change
+                return false;    // estate info in the database did not change
 
             m_log.WarnFormat("[ESTATE] Region {0} is not part of an estate.", regInfo.RegionName);
 
             List<EstateSettings> estates = EstateDataService.LoadEstateSettingsAll();
-            Dictionary<string, EstateSettings> estatesByName = new Dictionary<string, EstateSettings>();
+            Dictionary<string, EstateSettings> estatesByName = [];
 
             foreach (EstateSettings estate in estates)
                 estatesByName[estate.EstateName] = estate;
@@ -1161,10 +1162,10 @@ namespace OpenSim
                         MainConsole.Instance.Output("Joining the estate failed. Please try again.");
                     }
                 }
-    	    }
+            }
 
-    	    return true;	// need to update the database
-    	}
+            return true;    // need to update the database
+        }
     }
 
     public class OpenSimConfigSource

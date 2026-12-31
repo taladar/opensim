@@ -26,12 +26,8 @@
  */
 
 using System;
-using System.Threading;
-using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
-using OpenMetaverse;
-using OpenMetaverse.Imaging;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Services.Interfaces;
@@ -53,7 +49,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         }
 
         private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
-        private bool m_shuttingdown;
+        private volatile bool m_shuttingdown;
         private AssetBase m_missingImage;
         private IAssetService m_assetCache;
         private IJ2KDecoder m_j2kDecodeModule;
@@ -61,12 +57,12 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         /// <summary>
         /// Priority queue for determining which image to send first.
         /// </summary>
-        private C5.IntervalHeap<J2KImage> m_priorityQueue = new C5.IntervalHeap<J2KImage>(10, new J2KImageComparer());
+        private C5.IntervalHeap<J2KImage> m_priorityQueue = new(10, new J2KImageComparer());
 
         /// <summary>
         /// Used to control thread access to the priority queue.
         /// </summary>
-        private object m_syncRoot = new object();
+        private readonly object m_syncRoot = new();
 
         /// <summary>
         /// Client served by this image manager
@@ -118,12 +114,12 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                     }
                     else
                     {
-//                        m_log.DebugFormat(
-//                            "[LL IMAGE MANAGER]: Received duplicate of existing request for {0}, start packet {1} from {2}",
-//                            newRequest.RequestedAssetID, newRequest.PacketNumber, m_client.Name);
+                        //m_log.DebugFormat(
+                        //    "[LL IMAGE MANAGER]: Received duplicate of existing request for {0}, start packet {1} from {2}",
+                        //     newRequest.RequestedAssetID, newRequest.PacketNumber, m_client.Name);
 
-//                        m_log.DebugFormat("[TEX]: (UPD) ID={0}: D={1}, S={2}, P={3}",
-//                            newRequest.RequestedAssetID, newRequest.DiscardLevel, newRequest.PacketNumber, newRequest.Priority);
+                        //m_log.DebugFormat("[TEX]: (UPD) ID={0}: D={1}, S={2}, P={3}",
+                        //    newRequest.RequestedAssetID, newRequest.DiscardLevel, newRequest.PacketNumber, newRequest.Priority);
 
                         //Check the packet sequence to make sure this isn't older than
                         //one we've already received
@@ -144,30 +140,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                             UpdateImageInQueue(imgrequest);
 
                             imgrequest.RunUpdate();
-
-//                        J2KImage imgrequest2 = new J2KImage(this);
-//                        imgrequest2.J2KDecoder = m_j2kDecodeModule;
-//                        imgrequest2.AssetService = m_assetCache;
-//                        imgrequest2.AgentID = m_client.AgentId;
-//                        imgrequest2.InventoryAccessModule = m_client.Scene.RequestModuleInterface<IInventoryAccessModule>();
-//                        imgrequest2.DiscardLevel = newRequest.DiscardLevel;
-//                        imgrequest2.StartPacket = Math.Max(1, newRequest.PacketNumber);
-//                        imgrequest2.Priority = newRequest.Priority;
-//                        imgrequest2.TextureID = newRequest.RequestedAssetID;
-//                        imgrequest2.Priority = newRequest.Priority;
-//
-//                        //Add this download to the priority queue
-//                        AddImageToQueue(imgrequest2);
-//
-//                        imgrequest2.RunUpdate();
-
                         }
-//                        else
-//                        {
-//                            m_log.DebugFormat(
-//                                "[LL IMAGE MANAGER]: Ignoring duplicate of existing request for {0} (sequence {1}) from {2} as its request sequence {3} is not greater",
-//                                newRequest.RequestedAssetID, imgrequest.LastSequence, m_client.Name, newRequest.requestSequence);
-//                        }
                     }
                 }
                 else
@@ -179,22 +152,24 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                     }
                     else
                     {
-//                        m_log.DebugFormat(
-//                            "[LL IMAGE MANAGER]: Received request for {0}, start packet {1} from {2}",
-//                            newRequest.RequestedAssetID, newRequest.PacketNumber, m_client.Name);
+                        //m_log.DebugFormat(
+                        //    "[LL IMAGE MANAGER]: Received request for {0}, start packet {1} from {2}",
+                        //    newRequest.RequestedAssetID, newRequest.PacketNumber, m_client.Name);
 
                         //m_log.DebugFormat("[TEX]: (NEW) ID={0}: D={1}, S={2}, P={3}",
                         //    newRequest.RequestedAssetID, newRequest.DiscardLevel, newRequest.PacketNumber, newRequest.Priority);
 
-                        imgrequest = new J2KImage(this);
-                        imgrequest.J2KDecoder = m_j2kDecodeModule;
-                        imgrequest.AssetService = m_assetCache;
-                        imgrequest.AgentID = Client.AgentId;
-                        imgrequest.InventoryAccessModule = Client.Scene.RequestModuleInterface<IInventoryAccessModule>();
-                        imgrequest.DiscardLevel = newRequest.DiscardLevel;
-                        imgrequest.StartPacket = Math.Max(1, newRequest.PacketNumber);
-                        imgrequest.Priority = newRequest.Priority;
-                        imgrequest.TextureID = newRequest.RequestedAssetID;
+                        imgrequest = new J2KImage(this)
+                        {
+                            J2KDecoder = m_j2kDecodeModule,
+                            AssetService = m_assetCache,
+                            AgentID = Client.AgentId,
+                            InventoryAccessModule = Client.Scene.RequestModuleInterface<IInventoryAccessModule>(),
+                            DiscardLevel = newRequest.DiscardLevel,
+                            StartPacket = Math.Max(1, newRequest.PacketNumber),
+                            Priority = newRequest.Priority,
+                            TextureID = newRequest.RequestedAssetID
+                        };
                         imgrequest.Priority = newRequest.Priority;
 
                         //Add this download to the priority queue
@@ -208,6 +183,9 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
         public bool HasUpdates()
         {
+            if (m_shuttingdown)
+                return false;
+
             J2KImage image = GetHighestPriorityImage();
 
             return image != null && image.IsDecoded;
@@ -252,7 +230,8 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 //            if (packetsSent != 0)
 //                m_log.DebugFormat("[LL IMAGE MANAGER]: Processed {0} packets from image queue", packetsSent);
 
-            return m_priorityQueue.Count > 0;
+              lock (m_syncRoot)
+                return m_priorityQueue.Count > 0;
         }
 
         /// <summary>
@@ -271,7 +250,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         {
             int requestsDeleted;
 
-            lock (m_priorityQueue)
+            lock (m_syncRoot)
             {
                 requestsDeleted = m_priorityQueue.Count;
 
@@ -289,7 +268,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         /// <returns></returns>
         public J2KImage[] GetImages()
         {
-            lock (m_priorityQueue)
+            lock (m_syncRoot)
                 return m_priorityQueue.ToArray();
         }
 

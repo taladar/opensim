@@ -48,9 +48,7 @@ namespace OpenSim.Groups
             GroupPowers.Accountable |
             GroupPowers.JoinChat |
             GroupPowers.AllowVoiceChat |
-            GroupPowers.ReceiveNotices |
-            GroupPowers.StartProposal |
-            GroupPowers.VoteOnProposal;
+            GroupPowers.ReceiveNotices;
 
         public const GroupPowers OfficersPowers = DefaultEveryonePowers |
             GroupPowers.AllowFly |
@@ -79,6 +77,7 @@ namespace OpenSim.Groups
             GroupPowers.LandSetSale |
             GroupPowers.MemberVisible |
             GroupPowers.ModerateChat |
+            GroupPowers.PostLinks |
             GroupPowers.ObjectManipulate |
             GroupPowers.ObjectSetForSale |
             GroupPowers.ReturnGroupOwned |
@@ -86,7 +85,9 @@ namespace OpenSim.Groups
             GroupPowers.ReturnNonGroup |
             GroupPowers.RoleProperties |
             GroupPowers.SendNotices |
-            GroupPowers.SetLandingPoint;
+            GroupPowers.SetLandingPoint |
+            GroupPowers.StartProposal |
+            GroupPowers.VoteOnProposal;
 
         public const GroupPowers OwnerPowers = OfficersPowers | 
             GroupPowers.Accountable |
@@ -142,20 +143,25 @@ namespace OpenSim.Groups
             }
 
             // Create the group
-            GroupData data = new GroupData();
-            data.GroupID = UUID.Random();
-            data.Data = new Dictionary<string, string>();
-            data.Data["Name"] = name;
-            data.Data["Charter"] = charter;
-            data.Data["InsigniaID"] = insigniaID.ToString();
-            data.Data["FounderID"] = founderID.ToString();
-            data.Data["MembershipFee"] = membershipFee.ToString();
-            data.Data["OpenEnrollment"] = openEnrollment ? "1" : "0";
-            data.Data["ShowInList"] = showInList ? "1" : "0";
-            data.Data["AllowPublish"] = allowPublish ? "1" : "0";
-            data.Data["MaturePublish"] = maturePublish ? "1" : "0";
             UUID ownerRoleID = UUID.Random();
-            data.Data["OwnerRoleID"] = ownerRoleID.ToString();
+            string founderIDstr = founderID.ToString();
+            GroupData data = new()
+            {
+                GroupID = UUID.Random(),
+                Data = new Dictionary<string, string>
+                {
+                    ["Name"] = name,
+                    ["Charter"] = charter,
+                    ["InsigniaID"] = insigniaID.ToString(),
+                    ["FounderID"] = founderIDstr,
+                    ["MembershipFee"] = membershipFee.ToString(),
+                    ["OpenEnrollment"] = openEnrollment ? "1" : "0",
+                    ["ShowInList"] = showInList ? "1" : "0",
+                    ["AllowPublish"] = allowPublish ? "1" : "0",
+                    ["MaturePublish"] = maturePublish ? "1" : "0",
+                    ["OwnerRoleID"] = ownerRoleID.ToString()
+                }
+            };
 
             if (!m_Database.StoreGroup(data))
                 return UUID.Zero;
@@ -171,8 +177,8 @@ namespace OpenSim.Groups
             _AddOrUpdateGroupRole(RequestingAgentID, data.GroupID, ownerRoleID, "Owners", "Owners of the group", "Owner of " + name, (ulong)OwnerPowers, true);
 
             // Add founder to group
-            _AddAgentToGroup(RequestingAgentID, founderID.ToString(), data.GroupID, ownerRoleID);
-            _AddAgentToGroup(RequestingAgentID, founderID.ToString(), data.GroupID, officersRoleID);
+            _AddAgentToGroup(RequestingAgentID, founderIDstr, data.GroupID, ownerRoleID);
+            _AddAgentToGroup(RequestingAgentID, founderIDstr, data.GroupID, officersRoleID);
 
             return data.GroupID;
         }
@@ -186,7 +192,7 @@ namespace OpenSim.Groups
             // Check perms
             if (!HasPower(RequestingAgentID, groupID, GroupPowers.ChangeActions))
             {
-                m_log.DebugFormat("[Groups]: ({0}) Attempt at updating group {1} denied because of lack of permission", RequestingAgentID, groupID);
+                m_log.Debug($"[Groups]: ({RequestingAgentID}) Attempt at updating group {groupID} denied because of lack of permission");
                 return;
             }
 
@@ -219,7 +225,7 @@ namespace OpenSim.Groups
 
         public List<DirGroupsReplyData> FindGroups(string RequestingAgentID, string search)
         {
-            List<DirGroupsReplyData> groups = new List<DirGroupsReplyData>();
+            List<DirGroupsReplyData> groups = [];
 
             GroupData[] data = m_Database.RetrieveGroups(search);
 
@@ -228,7 +234,7 @@ namespace OpenSim.Groups
                 foreach (GroupData d in data)
                 {
                     // Don't list group proxies
-                    if (d.Data.ContainsKey("Location") && d.Data["Location"] != string.Empty)
+                    if (d.Data.TryGetValue("Location", out string loc) && loc != string.Empty)
                         continue;
 
                     int nmembers = m_Database.MemberCount(d.GroupID);
@@ -257,48 +263,42 @@ namespace OpenSim.Groups
 
         public List<ExtendedGroupMembersData> GetGroupMembers(string RequestingAgentID, UUID GroupID)
         {
-            List<ExtendedGroupMembersData> members = new List<ExtendedGroupMembersData>();
-
             GroupData group = m_Database.RetrieveGroup(GroupID);
             if (group == null)
-                return members;
+                return [];
 
             // Unfortunately this doesn't quite work on legacy group data because of a bug
             // that's also being fixed here on CreateGroup. The OwnerRoleID sent to the DB was wrong.
             // See how to find the ownerRoleID a few lines below.
-            UUID ownerRoleID = new UUID(group.Data["OwnerRoleID"]);
+            UUID ownerRoleID = OwnerRoleOf(group);
 
             RoleData[] roles = m_Database.RetrieveRoles(GroupID);
-            if (roles == null)
-                // something wrong with this group
-                return members;
-            List<RoleData> rolesList = new List<RoleData>(roles);
+            if (roles == null || roles.Length == 0)
+                return [];
 
-            // Let's find the "real" ownerRoleID
-            RoleData ownerRole = rolesList.Find(r => r.Data["Powers"] == ((long)OwnerPowers).ToString());
-            if (ownerRole != null)
-                ownerRoleID = ownerRole.RoleID;
+            List<RoleData> rolesList = new List<RoleData>(roles);
+            List<RoleData> allRoles = new List<RoleData>(roles);
 
             // Check visibility?
             // When we don't want to check visibility, we pass it "all" as the requestingAgentID
-            bool checkVisibility = !RequestingAgentID.Equals(UUID.Zero.ToString());
+            bool checkVisibility = !RequestingAgentID.Equals(UUID.ZeroString);
 
             if (checkVisibility)
             {
                 // Is the requester a member of the group?
-                bool isInGroup = false;
-                if (m_Database.RetrieveMember(GroupID, RequestingAgentID) != null)
-                    isInGroup = true;
+                bool isInGroup = m_Database.RetrieveMember(GroupID, RequestingAgentID) != null;
 
                 if (!isInGroup) // reduce the roles to the visible ones
                     rolesList = rolesList.FindAll(r => (UInt64.Parse(r.Data["Powers"]) & (ulong)GroupPowers.MemberVisible) != 0);
             }
 
             MembershipData[] datas = m_Database.RetrieveMembers(GroupID);
-            if (datas == null || (datas != null && datas.Length == 0))
-                return members;
+            if (datas == null || datas.Length == 0)
+                return [];
 
             // OK, we have everything we need
+
+            List<ExtendedGroupMembersData> members = [];
 
             foreach (MembershipData d in datas)
             {
@@ -312,33 +312,33 @@ namespace OpenSim.Groups
                 RoleData selected = rolesList.Find(r => r.RoleID == selectedRole);
 
                 if (selected != null)
-                {
                     m.Title = selected.Data["Title"];
-                    m.AgentPowers = UInt64.Parse(selected.Data["Powers"]);
-                }
+
+                // A member's powers are those of every role they hold, not only the one whose title they show.
+                m.AgentPowers = PowersOf(rolemembershipsList, allRoles, ownerRoleID);
 
                 m.AgentID = d.PrincipalID;
-                m.AcceptNotices = d.Data["AcceptNotices"] == "1" ? true : false;
+                m.AcceptNotices = d.Data["AcceptNotices"] == "1";
                 m.Contribution = Int32.Parse(d.Data["Contribution"]);
-                m.ListInProfile = d.Data["ListInProfile"] == "1" ? true : false;
+                m.ListInProfile = d.Data["ListInProfile"] == "1";
 
                 GridUserData gud = m_GridUserService.Get(d.PrincipalID);
                 if (gud != null)
                 {
                     if (bool.Parse(gud.Data["Online"]))
                     {
-                        m.OnlineStatus = @"Online";
+                        m.OnlineStatus = "Online";
                     }
                     else
                     {
                         int unixtime = int.Parse(gud.Data["Login"]);
                         // The viewer is very picky about how these strings are formed. Eg. it will crash on malformed dates!
-                        m.OnlineStatus = (unixtime == 0) ? @"unknown" : Util.ToDateTime(unixtime).ToString("MM/dd/yyyy");
+                        m.OnlineStatus = (unixtime == 0) ? "unknown" : Util.ToDateTime(unixtime).ToString("MM/dd/yyyy");
                     }
                 }
 
                 // Is this person an owner of the group?
-                m.IsOwner = (rolemembershipsList.Find(r => r.RoleID == ownerRoleID) != null) ? true : false;
+                m.IsOwner = rolemembershipsList.Find(r => r.RoleID.Equals(ownerRoleID)) != null;
 
                 members.Add(m);
             }
@@ -348,17 +348,16 @@ namespace OpenSim.Groups
 
         public bool AddGroupRole(string RequestingAgentID, UUID groupID, UUID roleID, string name, string description, string title, ulong powers, out string reason)
         {
-            reason = string.Empty;
             // check that the requesting agent has permissions to add role
             if (!HasPower(RequestingAgentID, groupID, GroupPowers.CreateRole))
             {
-                m_log.DebugFormat("[Groups]: ({0}) Attempt at creating role in group {1} denied because of lack of permission", RequestingAgentID, groupID);
+                m_log.Debug($"[Groups]: ({RequestingAgentID}) Attempt at creating role in group {groupID} denied because of lack of permission");
                 reason = "Insufficient permission to create role";
                 return false;
             }
 
+            reason = string.Empty;
             return _AddOrUpdateGroupRole(RequestingAgentID, groupID, roleID, name, description, title, powers, true);
-
         }
 
         public bool UpdateGroupRole(string RequestingAgentID, UUID groupID, UUID roleID, string name, string description, string title, ulong powers)
@@ -366,8 +365,22 @@ namespace OpenSim.Groups
             // check perms
             if (!HasPower(RequestingAgentID, groupID, GroupPowers.ChangeActions))
             {
-                m_log.DebugFormat("[Groups]: ({0}) Attempt at changing role in group {1} denied because of lack of permission", RequestingAgentID, groupID);
+                m_log.Debug($"[Groups]: ({RequestingAgentID}) Attempt at changing role in group {groupID} denied because of lack of permission");
                 return false;
+            }
+
+            // SL (wiki Group): "Owners always have all available abilities in the group", and "Owner and Everyone role are
+            // the only two roles which can't be renamed".
+            RoleData current = m_Database.RetrieveRole(groupID, roleID);
+            if (current != null)
+            {
+                if (roleID == OwnerRoleOf(m_Database.RetrieveGroup(groupID)))
+                {
+                    powers = UInt64.Parse(current.Data["Powers"]);
+                    name = current.Data["Name"];
+                }
+                else if (roleID.IsZero())
+                    name = current.Data["Name"];
             }
 
             return _AddOrUpdateGroupRole(RequestingAgentID, groupID, roleID, name, description, title, powers, false);
@@ -375,30 +388,30 @@ namespace OpenSim.Groups
 
         public void RemoveGroupRole(string RequestingAgentID, UUID groupID, UUID roleID)
         {
-            // check perms
-            if (!HasPower(RequestingAgentID, groupID, GroupPowers.DeleteRole))
-            {
-                m_log.DebugFormat("[Groups]: ({0}) Attempt at deleting role from group {1} denied because of lack of permission", RequestingAgentID, groupID);
-                return;
-            }
-
             // Can't delete Everyone and Owners roles
             if (roleID.IsZero())
             {
-                m_log.DebugFormat("[Groups]: Attempt at deleting Everyone role from group {0} denied", groupID);
+                m_log.Debug($"[Groups]: Attempt at deleting Everyone role from group {groupID} denied");
+                return;
+            }
+
+            // check perms
+            if (!HasPower(RequestingAgentID, groupID, GroupPowers.DeleteRole))
+            {
+                m_log.Debug($"[Groups]: ({RequestingAgentID}) Attempt at deleting role from group {groupID} denied because of lack of permission");
                 return;
             }
 
             GroupData group = m_Database.RetrieveGroup(groupID);
             if (group == null)
             {
-                m_log.DebugFormat("[Groups]: Attempt at deleting role from non-existing group {0}", groupID);
+                m_log.Debug($"[Groups]: Attempt at deleting role from non-existing group {groupID}");
                 return;
             }
 
-            if (roleID == new UUID(group.Data["OwnerRoleID"]))
+            if (roleID.ToString().Equals(group.Data["OwnerRoleID"]))
             {
-                m_log.DebugFormat("[Groups]: Attempt at deleting Owners role from group {0} denied", groupID);
+                m_log.Debug($"[Groups]: Attempt at deleting Owners role from group {groupID} denied");
                 return;
             }
 
@@ -416,9 +429,7 @@ namespace OpenSim.Groups
             // TODO: check perms
 
             // Is the requester a member of the group?
-            bool isInGroup = false;
-            if (m_Database.RetrieveMember(GroupID, RequestingAgentID) != null)
-                isInGroup = true;
+            bool isInGroup = m_Database.RetrieveMember(GroupID, RequestingAgentID) != null;
 
             return _GetGroupRoleMembers(GroupID, isInGroup);
         }
@@ -427,6 +438,43 @@ namespace OpenSim.Groups
         {
             reason = string.Empty;
 
+            GroupData group = m_Database.RetrieveGroup(GroupID);
+            if (group == null)
+            {
+                reason = "No such group";
+                return false;
+            }
+
+            if (!RoleID.IsZero() && m_Database.RetrieveRole(GroupID, RoleID) == null)
+            {
+                reason = "No such role";
+                return false;
+            }
+
+            // An agent joins through an invitation (to the role it names), or into the
+            // Everyone role of a group open to enrollment. Adding someone else needs the power to invite and to assign
+            // the role.
+            InvitationData invite = FindInvitation(GroupID, AgentID);
+            bool invited = invite != null && invite.RoleID == RoleID;
+            if (!invited)
+            {
+                if (SameAgent(RequestingAgentID, AgentID))
+                {
+                    if (!RoleID.IsZero() || !group.Data.TryGetValue("OpenEnrollment", out string open) || open != "1")
+                    {
+                        m_log.DebugFormat("[Groups]: ({0}) Attempt at joining group {1} denied: not open to enrollment and no invitation", AgentID, GroupID);
+                        reason = "This group is not open to enrollment";
+                        return false;
+                    }
+                }
+                else if (!HasPower(RequestingAgentID, GroupID, GroupPowers.Invite) || !CanAssignRole(RequestingAgentID, GroupID, RoleID))
+                {
+                    m_log.DebugFormat("[Groups]: ({0}) Attempt at adding {1} to group {2} denied because of lack of permission", RequestingAgentID, AgentID, GroupID);
+                    reason = "Insufficient permission";
+                    return false;
+                }
+            }
+
             _AddAgentToGroup(RequestingAgentID, AgentID, GroupID, RoleID, token);
 
             return true;
@@ -434,9 +482,20 @@ namespace OpenSim.Groups
 
         public bool RemoveAgentFromGroup(string RequestingAgentID, string AgentID, UUID GroupID)
         {
-            // check perms
-            if (RequestingAgentID != AgentID && !HasPower(RequestingAgentID, GroupID, GroupPowers.Eject))
-                return false;
+            // check perms. Anyone may leave. SL (wiki Group): "An Owner can eject anyone except another Owner", and "a
+            // Member can be ejected from a group if, and only if, they're only in the Everyone Role" by anyone else.
+            if (!SameAgent(RequestingAgentID, AgentID))
+            {
+                if (!HasPower(RequestingAgentID, GroupID, GroupPowers.Eject) || IsOwner(AgentID, GroupID))
+                    return false;
+
+                if (!IsOwner(RequestingAgentID, GroupID))
+                {
+                    RoleMembershipData[] held = m_Database.RetrieveMemberRoles(GroupID, AgentID);
+                    if (held != null && Array.Exists(held, r => r != null && !r.RoleID.IsZero()))
+                        return false;
+                }
+            }
 
             _RemoveAgentFromGroup(RequestingAgentID, AgentID, GroupID);
 
@@ -450,8 +509,8 @@ namespace OpenSim.Groups
             if (m != null)
                 return false;
 
-            // Check permission to invite
-            if (!HasPower(RequestingAgentID, groupID, GroupPowers.Invite))
+            // Check permission to invite, and to assign the role the invitation is for
+            if (!HasPower(RequestingAgentID, groupID, GroupPowers.Invite) || !CanAssignRole(RequestingAgentID, groupID, roleID))
             {
                 m_log.DebugFormat("[Groups]: ({0}) Attempt at inviting to group {1} denied because of lack of permission", RequestingAgentID, groupID);
                 return false;
@@ -495,31 +554,19 @@ namespace OpenSim.Groups
 
         public bool AddAgentToGroupRole(string RequestingAgentID, string AgentID, UUID GroupID, UUID RoleID)
         {
-            //if (!m_Database.CheckOwnerRole(RequestingAgentID, GroupID, RoleID))
-            //    return;
-
-            // check permissions
-            bool limited = HasPower(RequestingAgentID, GroupID, GroupPowers.AssignMemberLimited);
-            bool unlimited = HasPower(RequestingAgentID, GroupID, GroupPowers.AssignMember) || IsOwner(RequestingAgentID, GroupID);
-            if (!limited && !unlimited)
+            // check permissions (only owners assign the owners role)
+            if (!CanAssignRole(RequestingAgentID, GroupID, RoleID))
             {
-                m_log.DebugFormat("[Groups]: ({0}) Attempt at assigning {1} to role {2} denied because of lack of permission", RequestingAgentID, AgentID, RoleID);
+                m_log.Debug($"[Groups]: ({RequestingAgentID}) Attempt at assigning {AgentID} to role {RoleID} denied because of lack of permission");
                 return false;
             }
 
-            // AssignMemberLimited means that the person can assign another person to the same roles that she has in the group
-            if (!unlimited && limited)
-            {
-                // check whether person's has this role
-                RoleMembershipData rolemembership = m_Database.RetrieveRoleMember(GroupID, RoleID, RequestingAgentID);
-                if (rolemembership == null)
-                {
-                    m_log.DebugFormat("[Groups]: ({0}) Attempt at assigning {1} to role {2} denied because of limited permission", RequestingAgentID, AgentID, RoleID);
-                    return false;
-                }
-            }
+            // only a member of the group can hold one of its roles
+            if (m_Database.RetrieveMember(GroupID, AgentID) == null || m_Database.RetrieveRole(GroupID, RoleID) == null)
+                return false;
 
-            _AddAgentToGroupRole(RequestingAgentID, AgentID, GroupID, RoleID);
+            // A new role does not change the title the member shows.
+            _AddAgentToGroupRole(RequestingAgentID, AgentID, GroupID, RoleID, false);
 
             return true;
         }
@@ -530,25 +577,20 @@ namespace OpenSim.Groups
             if (RoleID.IsZero())
                 return false;
 
-            // check permissions
-            bool limited = HasPower(RequestingAgentID, GroupID, GroupPowers.AssignMemberLimited);
-            bool unlimited = HasPower(RequestingAgentID, GroupID, GroupPowers.AssignMember) || IsOwner(RequestingAgentID, GroupID);
-            if (!limited && !unlimited)
+            // check permissions. SL (wiki Group): "Owners can't be removed"; the founder, like any owner, may leave the
+            // owners role. Removing members from other roles is the "Remove Members from Roles" ability (RemoveMember).
+            if (RoleID == OwnerRoleOf(m_Database.RetrieveGroup(GroupID)))
+            {
+                if (!SameAgent(RequestingAgentID, AgentID))
+                {
+                    m_log.DebugFormat("[Groups]: ({0}) Attempt at removing owner {1} from the owners role denied", RequestingAgentID, AgentID);
+                    return false;
+                }
+            }
+            else if (!HasPower(RequestingAgentID, GroupID, GroupPowers.RemoveMember))
             {
                 m_log.DebugFormat("[Groups]: ({0}) Attempt at removing {1} from role {2} denied because of lack of permission", RequestingAgentID, AgentID, RoleID);
                 return false;
-            }
-
-            // AssignMemberLimited means that the person can assign another person to the same roles that she has in the group
-            if (!unlimited && limited)
-            {
-                // check whether person's has this role
-                RoleMembershipData rolemembership = m_Database.RetrieveRoleMember(GroupID, RoleID, RequestingAgentID);
-                if (rolemembership == null)
-                {
-                    m_log.DebugFormat("[Groups]: ({0}) Attempt at removing {1} from role {2} denied because of limited permission", RequestingAgentID, AgentID, RoleID);
-                    return false;
-                }
             }
 
             RoleMembershipData rolemember = m_Database.RetrieveRoleMember(GroupID, RoleID, AgentID);
@@ -558,22 +600,22 @@ namespace OpenSim.Groups
 
             m_Database.DeleteRoleMember(rolemember);
 
-            // Find another role for this person
-            UUID newRoleID = UUID.Zero; // Everyone
-            RoleMembershipData[] rdata = m_Database.RetrieveMemberRoles(GroupID, AgentID);
-            if (rdata != null)
-                foreach (RoleMembershipData r in rdata)
-                {
-                    if (!r.RoleID.IsZero())
-                    {
-                        newRoleID = r.RoleID;
-                        break;
-                    }
-                }
-
+            // The member keeps the title they show, unless it was this role's: then another role they hold, or Everyone.
             MembershipData member = m_Database.RetrieveMember(GroupID, AgentID);
-            if (member != null)
+            if (member != null && member.Data.TryGetValue("SelectedRoleID", out string selected) && selected == RoleID.ToString())
             {
+                UUID newRoleID = UUID.Zero; // Everyone
+                RoleMembershipData[] rdata = m_Database.RetrieveMemberRoles(GroupID, AgentID);
+                if (rdata != null)
+                    foreach (RoleMembershipData r in rdata)
+                    {
+                        if (r != null && !r.RoleID.IsZero())
+                        {
+                            newRoleID = r.RoleID;
+                            break;
+                        }
+                    }
+
                 member.Data["SelectedRoleID"] = newRoleID.ToString();
                 m_Database.StoreMember(member);
             }
@@ -583,11 +625,11 @@ namespace OpenSim.Groups
 
         public List<GroupRolesData> GetAgentGroupRoles(string RequestingAgentID, string AgentID, UUID GroupID)
         {
-            List<GroupRolesData> roles = new List<GroupRolesData>();
+            List<GroupRolesData> roles = [];
             // TODO: check permissions
 
             RoleMembershipData[] data = m_Database.RetrieveMemberRoles(GroupID, AgentID);
-            if (data == null || (data != null && data.Length ==0))
+            if (data == null || data.Length ==0)
                 return roles;
 
             foreach (RoleMembershipData d in data)
@@ -596,11 +638,13 @@ namespace OpenSim.Groups
                 if (rdata == null) // hippos
                     continue;
 
-                GroupRolesData r = new GroupRolesData();
-                r.Name = rdata.Data["Name"];
-                r.Powers = UInt64.Parse(rdata.Data["Powers"]);
-                r.RoleID = rdata.RoleID;
-                r.Title = rdata.Data["Title"];
+                GroupRolesData r = new GroupRolesData
+                {
+                    Name = rdata.Data["Name"],
+                    Powers = UInt64.Parse(rdata.Data["Powers"]),
+                    RoleID = rdata.RoleID,
+                    Title = rdata.Data["Title"]
+                };
 
                 roles.Add(r);
             }
@@ -666,10 +710,9 @@ namespace OpenSim.Groups
             data.GroupName = group.Data["Name"];
             data.GroupPicture = new UUID(group.Data["InsigniaID"]);
             if (role != null)
-            {
-                data.GroupPowers = UInt64.Parse(role.Data["Powers"]);
                 data.GroupTitle = role.Data["Title"];
-            }
+            // A member's powers are those of every role they hold, not only the one whose title they show; owners have all.
+            data.GroupPowers = MemberPowers(group.GroupID, AgentID, OwnerRoleOf(group));
             data.ListInProfile = membership.Data["ListInProfile"] == "1" ? true : false;
             data.MaturePublish = group.Data["MaturePublish"] == "1" ? true : false;
             data.MembershipFee = Int32.Parse(group.Data["MembershipFee"]);
@@ -705,9 +748,19 @@ namespace OpenSim.Groups
 
         public void SetAgentActiveGroupRole(string RequestingAgentID, string AgentID, UUID GroupID, UUID RoleID)
         {
+            // A member chooses their own title, from the roles they hold.
+            if (!SameAgent(RequestingAgentID, AgentID))
+                return;
+
             MembershipData data = m_Database.RetrieveMember(GroupID, AgentID);
             if (data == null)
                 return;
+
+            if (!RoleID.IsZero() && m_Database.RetrieveRoleMember(GroupID, RoleID, AgentID) == null)
+            {
+                m_log.DebugFormat("[Groups]: ({0}) Attempt at showing the title of role {1} in group {2}, which they do not hold, denied", AgentID, RoleID, GroupID);
+                return;
+            }
 
             data.Data["SelectedRoleID"] = RoleID.ToString();
             m_Database.StoreMember(data);
@@ -885,6 +938,12 @@ namespace OpenSim.Groups
 
         protected void _AddAgentToGroupRole(string RequestingAgentID, string AgentID, UUID GroupID, UUID RoleID)
         {
+            _AddAgentToGroupRole(RequestingAgentID, AgentID, GroupID, RoleID, true);
+        }
+
+        /// <param name="select">Whether the role becomes the one whose title the member shows (when they join).</param>
+        protected void _AddAgentToGroupRole(string RequestingAgentID, string AgentID, UUID GroupID, UUID RoleID, bool select)
+        {
             RoleMembershipData data = m_Database.RetrieveRoleMember(GroupID, RoleID, AgentID);
             if (data != null)
                 return;
@@ -894,6 +953,9 @@ namespace OpenSim.Groups
             data.PrincipalID = AgentID;
             data.RoleID = RoleID;
             m_Database.StoreRoleMember(data);
+
+            if (!select)
+                return;
 
             // Make it the SelectedRoleID
             MembershipData membership = m_Database.RetrieveMember(GroupID, AgentID);
@@ -1048,39 +1110,107 @@ namespace OpenSim.Groups
                 notice.AttachmentOwnerID = data.Data["AttachmentOwnerID"].ToString();
             }
 
-
             return notice;
         }
 
         #endregion
 
         #region permissions
+
+        // A member's powers are the union of every role they hold, and an owner has
+        // every power. They used to come from one role at a time, and "owner" from a matching powers value.
+
+        /// <summary>The viewer's GP_ALL_POWERS: every ability, which owners always have.</summary>
+        public const ulong AllPowers = ulong.MaxValue;
+
+        public GroupPowers GetAgentGroupPowers(string agentID, UUID groupID)
+        {
+            return (GroupPowers)MemberPowers(groupID, agentID, OwnerRoleOf(m_Database.RetrieveGroup(groupID)));
+        }
+
+        private static UUID OwnerRoleOf(GroupData group)
+        {
+            if (group != null && group.Data != null && group.Data.TryGetValue("OwnerRoleID", out string id) && UUID.TryParse(id, out UUID ownerRoleID))
+                return ownerRoleID;
+            return UUID.Zero;
+        }
+
+        /// <summary>
+        /// The pending invitation of <paramref name="agentID"/> to the group. A hypergrid visitor may be named by a
+        /// universal identifier (uuid;url;name) on one side and by the bare UUID on the other, so the UUID is tried too.
+        /// </summary>
+        private InvitationData FindInvitation(UUID groupID, string agentID)
+        {
+            InvitationData invite = m_Database.RetrieveInvitation(groupID, agentID);
+            if (invite == null && agentID != null && agentID.Contains(';')
+                && Util.ParseUniversalUserIdentifier(agentID, out UUID id))
+                invite = m_Database.RetrieveInvitation(groupID, id.ToString());
+            return invite;
+        }
+
+        private static bool SameAgent(string a, string b)
+            => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// A member's abilities: those of every role they hold, the Everyone role included; every ability for an owner.
+        /// </summary>
+        private ulong MemberPowers(UUID groupID, string agentID, UUID ownerRoleID)
+        {
+            RoleMembershipData[] held = m_Database.RetrieveMemberRoles(groupID, agentID);
+            if (held == null || held.Length == 0)
+                return 0;
+
+            RoleData[] roles = m_Database.RetrieveRoles(groupID);
+            return PowersOf(held, roles == null ? new List<RoleData>() : new List<RoleData>(roles), ownerRoleID);
+        }
+
+        private static ulong PowersOf(IEnumerable<RoleMembershipData> held, List<RoleData> roles, UUID ownerRoleID)
+        {
+            ulong powers = 0;
+            foreach (RoleMembershipData r in held)
+            {
+                if (r == null)
+                    continue;
+                if (!ownerRoleID.IsZero() && r.RoleID == ownerRoleID)
+                    return AllPowers;
+                RoleData role = roles.Find(x => x.RoleID == r.RoleID);
+                if (role != null && role.Data.TryGetValue("Powers", out string ps) && UInt64.TryParse(ps, out ulong p))
+                    powers |= p;
+            }
+            return powers;
+        }
+
         private bool HasPower(string agentID, UUID groupID, GroupPowers power)
         {
-            RoleMembershipData[] rmembership = m_Database.RetrieveMemberRoles(groupID, agentID);
-            if (rmembership == null || (rmembership != null && rmembership.Length == 0))
-                return false;
-
-            foreach (RoleMembershipData rdata in rmembership)
-            {
-                RoleData role = m_Database.RetrieveRole(groupID, rdata.RoleID);
-                if ( (UInt64.Parse(role.Data["Powers"]) & (ulong)power) != 0 )
-                    return true;
-            }
-            return false;
+            ulong p = MemberPowers(groupID, agentID, OwnerRoleOf(m_Database.RetrieveGroup(groupID)));
+            return (p & (ulong)power) == (ulong)power;
         }
 
         private bool IsOwner(string agentID, UUID groupID)
         {
-            GroupData group = m_Database.RetrieveGroup(groupID);
-            if (group == null)
-                return false;
+            UUID ownerRoleID = OwnerRoleOf(m_Database.RetrieveGroup(groupID));
+            return !ownerRoleID.IsZero() && m_Database.RetrieveRoleMember(groupID, ownerRoleID, agentID) != null;
+        }
 
-            RoleMembershipData rmembership = m_Database.RetrieveRoleMember(groupID, new UUID(group.Data["OwnerRoleID"]), agentID);
-            if (rmembership == null)
-                return false;
+        /// <summary>
+        /// Whether <paramref name="agentID"/> may put a member in <paramref name="roleID"/>: anyone may for Everyone; only
+        /// an owner for the owners role (SL: "Assign Members to Any Role" reaches non-Owner roles); otherwise "Assign
+        /// Members to Any Role" (AssignMember), or "Assign Members to Assigner's Roles" (AssignMemberLimited) for a role
+        /// the assigner holds.
+        /// </summary>
+        private bool CanAssignRole(string agentID, UUID groupID, UUID roleID)
+        {
+            if (roleID.IsZero())
+                return true;
 
-            return true;
+            UUID ownerRoleID = OwnerRoleOf(m_Database.RetrieveGroup(groupID));
+            if (roleID == ownerRoleID)
+                return IsOwner(agentID, groupID);
+
+            ulong p = MemberPowers(groupID, agentID, ownerRoleID);
+            if ((p & (ulong)GroupPowers.AssignMember) != 0)
+                return true;
+            return (p & (ulong)GroupPowers.AssignMemberLimited) != 0 && m_Database.RetrieveRoleMember(groupID, roleID, agentID) != null;
         }
         #endregion
 

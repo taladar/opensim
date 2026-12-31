@@ -147,8 +147,10 @@ namespace OpenSim.Region.CoreModules.World.Archiver
             if (options.ContainsKey("all") && (bool)options["all"])
                 MultiRegionFormat = true;
 
+
             if (options.ContainsKey("noassets") && (bool)options["noassets"])
                 SaveAssets = false;
+
 
             if (options.TryGetValue("checkPermissions", out Object temp))
                 FilterContent = (string)temp;
@@ -259,11 +261,11 @@ namespace OpenSim.Region.CoreModules.World.Archiver
                 }
             }
 
+            UuidGatherer assetGatherer = new UuidGatherer(scene.AssetService, assetUuids, failedIDs, uncertainAssetsUUIDs);
+            int prevAssets = assetUuids.Count;
+
             if (SaveAssets)
             {
-                UuidGatherer assetGatherer = new UuidGatherer(scene.AssetService, assetUuids, failedIDs, uncertainAssetsUUIDs);
-                int prevAssets = assetUuids.Count;
-
                 foreach (SceneObjectGroup sceneObject in sceneObjects)
                 {
                     int curErrorCntr = assetGatherer.ErrorCount;
@@ -320,7 +322,21 @@ namespace OpenSim.Region.CoreModules.World.Archiver
             if (regionSettings.TerrainTexture4 != RegionSettings.DEFAULT_TERRAIN_TEXTURE_4)
                 assetUuids[regionSettings.TerrainTexture4] = (sbyte)AssetType.Texture;
 
-            if(scene.RegionEnvironment != null)
+            if (regionSettings.TerrainPBR1 != RegionSettings.DEFAULT_TERRAIN_PBR_1)
+                assetGatherer.AddForInspection(regionSettings.TerrainPBR1);
+
+            if (regionSettings.TerrainPBR2 != RegionSettings.DEFAULT_TERRAIN_PBR_2)
+                assetGatherer.AddForInspection(regionSettings.TerrainPBR2);
+
+            if (regionSettings.TerrainPBR3 != RegionSettings.DEFAULT_TERRAIN_PBR_3)
+                assetGatherer.AddForInspection(regionSettings.TerrainPBR3);
+
+            if (regionSettings.TerrainPBR4 != RegionSettings.DEFAULT_TERRAIN_PBR_4)
+                assetGatherer.AddForInspection(regionSettings.TerrainPBR4);
+
+            assetGatherer.GatherAll();
+
+            if (scene.RegionEnvironment != null)
                 scene.RegionEnvironment.GatherAssets(assetUuids);
 
             List<ILandObject> landObjects = scene.LandChannel.AllParcels();
@@ -328,6 +344,8 @@ namespace OpenSim.Region.CoreModules.World.Archiver
             {
                 if(lo.LandData != null && lo.LandData.Environment != null)
                     lo.LandData.Environment.GatherAssets(assetUuids);
+                if(lo.LandData.MediaID.IsNotZero())
+                    assetUuids[lo.LandData.MediaID] = (sbyte)AssetType.Texture;
             }
 
             Save(scene, sceneObjects, regionDir);

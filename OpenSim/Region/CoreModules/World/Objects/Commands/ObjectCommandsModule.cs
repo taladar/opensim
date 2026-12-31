@@ -355,7 +355,7 @@ namespace OpenSim.Region.CoreModules.World.Objects.Commands
                 return;
 
             Predicate<SceneObjectGroup> searchPredicate
-                = so => so.OwnerID == ownerID && !so.IsAttachment;
+                = so => so.OwnerID.Equals(ownerID) && !so.IsAttachment;
 
             OutputSogsToConsole(searchPredicate, showFull);
         }
@@ -762,7 +762,7 @@ namespace OpenSim.Region.CoreModules.World.Objects.Commands
 
                     m_scene.ForEachSOG(delegate (SceneObjectGroup g)
                     {
-                        if (g.OwnerID == match && !g.IsAttachment)
+                        if (g.OwnerID.Equals(match) && !g.IsAttachment)
                             deletes.Add(g);
                     });
 
@@ -826,7 +826,7 @@ namespace OpenSim.Region.CoreModules.World.Objects.Commands
                         SceneObjectPart rootPart = g.RootPart;
                         bool delete = false;
 
-                        if (rootPart.GroupPosition.Z < 0.0 || rootPart.GroupPosition.Z > 10000.0)
+                        if (rootPart.GroupPosition.Z < Constants.MinSimulationHeight || rootPart.GroupPosition.Z > Constants.MaxSimulationHeight)
                         {
                             delete = true;
                         }

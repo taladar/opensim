@@ -38,6 +38,7 @@ namespace OpenSim.Region.Framework.Interfaces
 
         float this[int x, int y] { get; set; }
 
+        float GetHeight(float x, float y);
         float GetHeightAtXYZ(float x, float y, float z);
 
         // Return the packaged terrain data for passing into lower levels of communication
@@ -67,5 +68,6 @@ namespace OpenSim.Region.Framework.Interfaces
         /// <param name="boundingOrigin">&lt;x, y&gt;</param>
         /// <param name="boundingSize">&lt;x, y&gt;</param>
         void MergeWithBounding(ITerrainChannel newTerrain, Vector3 displacement, float rotationDegrees, Vector2 boundingOrigin, Vector2 boundingSize);
+        int MaxHeight();
     }
 }

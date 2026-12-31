@@ -43,7 +43,7 @@ namespace OpenSim.Data.PGSQL
     /// </summary>
     public class PGSQLManager
     {
-//        private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
+        //private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         /// <summary>
         /// Connection string for ADO.net
@@ -57,34 +57,6 @@ namespace OpenSim.Data.PGSQL
         public PGSQLManager(string connection)
         {
             connectionString = connection;
-            InitializeMonoSecurity();
-        }
-
-        public void InitializeMonoSecurity()
-        {
-            if (!Util.IsPlatformMono)
-            {
-                if (AppDomain.CurrentDomain.GetData("MonoSecurityPostgresAdded") == null)
-                {
-                    AppDomain.CurrentDomain.SetData("MonoSecurityPostgresAdded", "true");
-
-                    AppDomain currentDomain = AppDomain.CurrentDomain;
-                    currentDomain.AssemblyResolve += new ResolveEventHandler(ResolveEventHandlerMonoSec);
-                }
-            }
-        }
-
-        private System.Reflection.Assembly ResolveEventHandlerMonoSec(object sender, ResolveEventArgs args)
-        {
-            Assembly MyAssembly = null;
-
-            if (args.Name.Substring(0, args.Name.IndexOf(",")) == "Mono.Security")
-            {
-                MyAssembly = Assembly.LoadFrom("lib/NET/Mono.Security.dll");
-            }
-
-            //Return the loaded assembly.
-            return MyAssembly;
         }
 
         /// <summary>
@@ -102,7 +74,7 @@ namespace OpenSim.Data.PGSQL
             {
                 return NpgsqlDbType.Double;
             }
-            if (type == typeof(Single))
+            if (type == typeof(float))
             {
                 return NpgsqlDbType.Double;
             }
@@ -194,10 +166,6 @@ namespace OpenSim.Data.PGSQL
         {
             Type valueType = value.GetType();
 
-            if (valueType == typeof(UUID)) //TODO check if this works
-            {
-                return ((UUID) value).Guid;
-            }
             if (valueType == typeof(UUID))
             {
                 return ((UUID)value).Guid;
@@ -206,13 +174,21 @@ namespace OpenSim.Data.PGSQL
             {
                 return (bool)value;
             }
-            if (valueType == typeof(Byte[]))
+            if (valueType == typeof(byte[]))
             {
                 return value;
             }
             if (valueType == typeof(int))
             {
                 return value;
+            }
+            if (valueType == typeof(uint))
+            {
+                return (int)(uint)value;
+            }
+            if (valueType == typeof(ushort))
+            {
+                return (int)(ushort)value;
             }
             return value;
         }
@@ -227,19 +203,28 @@ namespace OpenSim.Data.PGSQL
         {
             if (PGFieldType == "uuid")
             {
-                UUID uidout;
-                UUID.TryParse(value.ToString(), out uidout);
-                return uidout;
+                if(value is not UUID uid)
+                    UUID.TryParse(value.ToString(), out uid);
+                return uid.Guid;
+            }
+            if (PGFieldType == "smallint" || PGFieldType == "smallserial")
+            {
+                short.TryParse(value.ToString(), out short sintout);
+                return sintout;
             }
             if (PGFieldType == "integer")
             {
-                int intout;
-                int.TryParse(value.ToString(), out intout);
+                int.TryParse(value.ToString(), out int intout);
                 return intout;
             }
-            if (PGFieldType == "boolean")
+            if (PGFieldType == "bigint")
             {
-                return (value.ToString() == "true");
+                long.TryParse(value.ToString(), out long lintout);
+                return lintout;
+            }
+            if (PGFieldType == "boolean" || PGFieldType == "bit")
+            {
+                return "true".Equals(value.ToString(), StringComparison.OrdinalIgnoreCase);
             }
             if (PGFieldType == "timestamp with time zone")
             {
@@ -253,6 +238,9 @@ namespace OpenSim.Data.PGSQL
             {
                 return Convert.ToDouble(value);
             }
+            if (PGFieldType == "character" || PGFieldType == "character varying" || PGFieldType == "text")
+                return value.ToString();
+
             return CreateParameterValue(value);
         }
 
@@ -297,6 +285,18 @@ namespace OpenSim.Data.PGSQL
             return parameter;
         }
 
+        internal NpgsqlParameter CreateParameterNullBytea(string parameterName)
+        {
+            //Tweak so we dont always have to add : sign
+            if (parameterName.StartsWith(":")) parameterName = parameterName.Replace(":", "");
+
+            //HACK if object is null, it is turned into a string, there are no nullable type till now
+            NpgsqlParameter parameter = new NpgsqlParameter(parameterName, NpgsqlDbType.Bytea);
+            parameter.Direction = ParameterDirection.Input;
+            parameter.Value = DBNull.Value;
+            return parameter;
+        }
+
         /// <summary>
         /// Create a parameter with PGSQL schema type
         /// </summary>
@@ -307,7 +307,7 @@ namespace OpenSim.Data.PGSQL
         internal NpgsqlParameter CreateParameter(string parameterName, object parameterObject, string PGFieldType)
         {
             //Tweak so we dont always have to add : sign
-            if (parameterName.StartsWith(":")) parameterName = parameterName.Replace(":", "");
+            if (parameterName.StartsWith(':')) parameterName = parameterName[1..];
 
             //HACK if object is null, it is turned into a string, there are no nullable type till now
             if (parameterObject == null) parameterObject = "";

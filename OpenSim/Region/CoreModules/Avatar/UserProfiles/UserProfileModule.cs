@@ -26,17 +26,12 @@
  */
 
 using System;
-using System.IO;
-using System.Text;
-using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq;
-using System.Net;
 using System.Reflection;
 using System.Threading;
-using System.Xml;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
 using log4net;
@@ -50,7 +45,6 @@ using OpenSim.Services.Connectors.Hypergrid;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Services.UserProfilesService;
 using GridRegion = OpenSim.Services.Interfaces.GridRegion;
-using Microsoft.CSharp;
 
 namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
 {
@@ -66,13 +60,14 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         // The pair of Dictionaries are used to handle the switching of classified ads
         // by maintaining a cache of classified id to creator id mappings and an interest
         // count. The entries are removed when the interest count reaches 0.
-        readonly Dictionary<UUID, UUID> m_classifiedCache = new Dictionary<UUID, UUID>();
-        readonly Dictionary<UUID, int> m_classifiedInterest = new Dictionary<UUID, int>();
-        readonly ExpiringCacheOS<UUID, UserProfileCacheEntry> m_profilesCache = new ExpiringCacheOS<UUID, UserProfileCacheEntry>(60000);
-        IAssetCache m_assetCache;
-        IGroupsModule m_groupsModule = null;
+        readonly Dictionary<UUID, UUID> m_classifiedCache = [];
+        readonly Dictionary<UUID, int> m_classifiedInterest = [];
+        readonly ExpiringCacheOS<UUID, UserProfileCacheEntry> m_profilesCache = new(60000);
 
-        private JsonRpcRequestManager rpc = new JsonRpcRequestManager();
+        IGroupsModule m_groupsModule = null;
+        IUserManagement m_userManagementModule = null;
+
+        private readonly JsonRpcRequestManager rpc = new();
         private bool m_allowUserProfileWebURLs = true;
 
         struct AsyncPropsRequest
@@ -83,140 +78,150 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             public int reqtype;
         }
 
-        private ConcurrentStack<AsyncPropsRequest> m_asyncRequests = new ConcurrentStack<AsyncPropsRequest>();
-        private object m_asyncRequestsLock = new object();
-        private bool m_asyncRequestsRunning = false;
+        private readonly ConcurrentStack<AsyncPropsRequest> m_asyncLocalRequests = new();
+        private readonly object m_asyncLocalRequestsLock = new();
+        private bool m_asyncLocalRequestsRunning = false;
+        private readonly ConcurrentStack<AsyncPropsRequest> m_asyncHGRequests = new();
+        private readonly object m_asyncHGRequestsLock = new();
+        private bool m_asyncHGRequestsRunning = false;
 
-        private void ProcessRequests()
+        private void ProcessLocalRequests()
         {
-            lock(m_asyncRequestsLock)
+            lock(m_asyncLocalRequestsLock)
             {
-                while (m_asyncRequests.TryPop(out AsyncPropsRequest req))
+                while (m_asyncLocalRequests.TryPop(out AsyncPropsRequest req))
                 {
-                    try
+                    IClientAPI client = req.client;
+                    if(!client.IsActive)
+                        continue;
+                    ProcessRequest(req);
+                }
+                m_asyncLocalRequestsRunning = false;
+            }
+        }
+
+        private void ProcessHGRequests()
+        {
+            lock(m_asyncHGRequestsLock)
+            {
+                while (m_asyncHGRequests.TryPop(out AsyncPropsRequest req))
+                {
+                    IClientAPI client = req.client;
+                    if(!client.IsActive)
+                        continue;
+                    ProcessRequest(req);
+                }
+                m_asyncHGRequestsRunning = false;
+            }
+        }
+
+        private void ProcessRequest(AsyncPropsRequest req)
+        {
+            try
+            {
+                IClientAPI client = req.client;
+                if(req.reqtype == 0)
+                {
+                    ScenePresence p = req.presence;
+
+                    bool foreign = GetUserProfileServerURI(req.agent, out string serverURI);
+                    bool ok  = serverURI.Length > 0;
+
+                    byte[] membershipType = new byte[1];
+                    string born = string.Empty;
+                    uint flags = 0x00;
+
+                    if (ok && GetUserAccountData(req.agent, out UserAccount acc))
                     {
-                        IClientAPI client = req.client;
-                        if(!client.IsActive)
-                            continue;
+                        flags = (uint)(acc.UserFlags & 0xff);
 
-                        if(req.reqtype == 0)
+                        if (acc.UserTitle.Length == 0)
+                            membershipType[0] = (byte)((acc.UserFlags & 0x0f00) >> 8);
+                        else
+                            membershipType = Utils.StringToBytes(acc.UserTitle);
+
+                        int val_born = acc.Created;
+                        if (val_born != 0)
+                            born = Util.ToDateTime(val_born).ToString("M/d/yyyy", CultureInfo.InvariantCulture);
+                    }
+                    else
+                        ok = false;
+
+                    UserProfileProperties props = new() { UserId = req.agent };
+
+                    if (ok)
+                        ok = GetProfileData(ref props, foreign, serverURI, out string result);
+
+                    if (!ok)
+                        props.AboutText = "Profile not available at this time. User may still be unknown to this grid";
+
+                    if (!m_allowUserProfileWebURLs)
+                        props.WebUrl = "";
+
+                    GroupMembershipData[] agentGroups = null;
+                    if(ok && m_groupsModule is not null)
+                        agentGroups = m_groupsModule.GetMembershipData(req.agent);
+
+                    HashSet<IClientAPI> clients;
+                    lock (m_profilesCache)
+                    {
+                        if (!m_profilesCache.TryGetValue(props.UserId, out UserProfileCacheEntry uce) || uce is null)
+                            uce = new UserProfileCacheEntry();
+                        uce.props = props;
+                        uce.born = born;
+                        uce.membershipType = membershipType;
+                        uce.flags = flags;
+                        clients = uce.ClientsWaitingProps;
+                        uce.ClientsWaitingProps = null;
+                        uce.avatarGroups = agentGroups;
+                        m_profilesCache.AddOrUpdate(props.UserId, uce, PROFILECACHEEXPIRE);
+                    }
+
+                    if (IsFriendOnline(req.client, req.agent))
+                        flags |= (uint)ProfileFlags.Online;
+                    else
+                        flags &= (uint)~ProfileFlags.Online;
+
+                    if (clients is null)
+                    {
+                        client.SendAvatarProperties(props.UserId, props.AboutText, born, membershipType, props.FirstLifeText, flags,
+                                                        props.FirstLifeImageId, props.ImageId, props.WebUrl, props.PartnerId);
+
+                        client.SendAvatarInterestsReply(props.UserId, (uint)props.WantToMask, props.WantToText,
+                                                        (uint)props.SkillsMask, props.SkillsText, props.Language);
+                        if (agentGroups is not null)
+                            client.SendAvatarGroupsReply(req.agent, agentGroups);
+                    }
+                    else
+                    {
+                        if (!clients.Contains(client) && client.IsActive)
                         {
-                            UUID avatarID = req.agent;
-                            ScenePresence p = req.presence;
+                            client.SendAvatarProperties(props.UserId, props.AboutText, born, membershipType, props.FirstLifeText, flags,
+                                                            props.FirstLifeImageId, props.ImageId, props.WebUrl, props.PartnerId);
 
-                            string serverURI = string.Empty;
+                            client.SendAvatarInterestsReply(props.UserId, (uint)props.WantToMask, props.WantToText,
+                                                            (uint)props.SkillsMask, props.SkillsText, props.Language);
+                            if (agentGroups is not null)
+                                client.SendAvatarGroupsReply(req.agent, agentGroups);
+                        }
+                        foreach (IClientAPI cli in clients)
+                        {
+                            if (!cli.IsActive)
+                                continue;
+                            cli.SendAvatarProperties(props.UserId, props.AboutText, born, membershipType, props.FirstLifeText, flags,
+                                                        props.FirstLifeImageId, props.ImageId, props.WebUrl, props.PartnerId);
 
-                            bool ok = true;
-                            bool foreign = GetUserProfileServerURI(avatarID, out serverURI);
-                            if(serverURI.Length == 0)
-                                ok = false;
-
-                            Byte[] membershipType = new Byte[1];
-                            string born = string.Empty;
-                            uint flags = 0x00;
-
-                           if (ok && GetUserAccountData(avatarID, out UserAccount acc))
-                           {
-                                int val_flags = acc.UserFlags;
-                                flags = (uint)(val_flags & 0xff);
-
-                                if (acc.UserTitle.Length == 0)
-                                    membershipType[0] = (byte)((val_flags & 0x0f00) >> 8);
-                                else
-                                    membershipType = Utils.StringToBytes(acc.UserTitle);
-
-                                int val_born = acc.Created;
-                                if (val_born != 0)
-                                  born = Util.ToDateTime(val_born).ToString("M/d/yyyy", CultureInfo.InvariantCulture);
-
-                                    // picky, picky
-                            }
-                            else
-                                ok = false;
-
-                            UserProfileProperties props = new UserProfileProperties();
-                            props.UserId = avatarID;
-
-                            if(ok)
-                            {
-                                string result = string.Empty;
-                                if (!GetProfileData(ref props, foreign, serverURI, out result))
-                                    ok = false;
-                            }
-
-                            if (!ok)
-                                props.AboutText = "Profile not available at this time. User may still be unknown to this grid";
-
-                            if (!m_allowUserProfileWebURLs)
-                                props.WebUrl = "";
-
-                            GroupMembershipData[] agentGroups = null;
-                            if(ok && m_groupsModule != null)
-                                agentGroups = m_groupsModule.GetMembershipData(avatarID);
-
-                            HashSet<IClientAPI> clients;
-                            lock (m_profilesCache)
-                            {
-                                if (!m_profilesCache.TryGetValue(props.UserId, out UserProfileCacheEntry uce) || uce == null)
-                                    uce = new UserProfileCacheEntry();
-                                uce.props = props;
-                                uce.born = born;
-                                uce.membershipType = membershipType;
-                                uce.flags = flags;
-                                clients = uce.ClientsWaitingProps;
-                                uce.ClientsWaitingProps = null;
-                                uce.avatarGroups = agentGroups;
-                                m_profilesCache.AddOrUpdate(props.UserId, uce, PROFILECACHEEXPIRE);
-                            }
-
-                            // if on same region force online
-                            if (p != null && !p.IsDeleted)
-                                flags |= 0x10;
-
-                            if(clients == null)
-                            {
-                                client.SendAvatarProperties(props.UserId, props.AboutText, born, membershipType, props.FirstLifeText, flags,
-                                                              props.FirstLifeImageId, props.ImageId, props.WebUrl, props.PartnerId);
-
-                                client.SendAvatarInterestsReply(props.UserId, (uint)props.WantToMask, props.WantToText,
-                                                             (uint)props.SkillsMask, props.SkillsText, props.Language);
-                                if (agentGroups != null)
-                                    client.SendAvatarGroupsReply(avatarID, agentGroups);
-                            }
-                            else
-                            {
-                                if (!clients.Contains(client) && client.IsActive)
-                                {
-                                    client.SendAvatarProperties(props.UserId, props.AboutText, born, membershipType, props.FirstLifeText, flags,
-                                                                  props.FirstLifeImageId, props.ImageId, props.WebUrl, props.PartnerId);
-
-                                    client.SendAvatarInterestsReply(props.UserId, (uint)props.WantToMask, props.WantToText,
-                                                                 (uint)props.SkillsMask, props.SkillsText, props.Language);
-                                    if (agentGroups != null)
-                                        client.SendAvatarGroupsReply(avatarID, agentGroups);
-                                }
-                                foreach (IClientAPI cli in clients)
-                                {
-                                    if (!cli.IsActive)
-                                        continue;
-                                    cli.SendAvatarProperties(props.UserId, props.AboutText, born, membershipType, props.FirstLifeText, flags,
-                                                                props.FirstLifeImageId, props.ImageId, props.WebUrl, props.PartnerId);
-
-                                    cli.SendAvatarInterestsReply(props.UserId, (uint)props.WantToMask, props.WantToText,
-                                                                (uint)props.SkillsMask, props.SkillsText, props.Language);
-                                    if (agentGroups != null)
-                                        cli.SendAvatarGroupsReply(avatarID, agentGroups);
-                                }
-                            }
+                            cli.SendAvatarInterestsReply(props.UserId, (uint)props.WantToMask, props.WantToText,
+                                                        (uint)props.SkillsMask, props.SkillsText, props.Language);
+                            if (agentGroups is not null)
+                                cli.SendAvatarGroupsReply(req.agent, agentGroups);
                         }
                     }
-                    catch (Exception e)
-                    {
-                        m_log.ErrorFormat("[UserProfileModule]: Process fail {0} : {1}", e.Message, e.StackTrace);
-                    }
-
                 }
-                m_asyncRequestsRunning = false;
+            }
+            catch (Exception e)
+            {
+                m_log.Error($"[UserProfileModule]: Process fail {e.Message} : {e.StackTrace}");
             }
         }
 
@@ -249,16 +254,6 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             set;
         }
 
-        IProfileModule ProfileModule
-        {
-            get; set;
-        }
-
-        IUserManagement UserManagementModule
-        {
-            get; set;
-        }
-
         /// <summary>
         /// Gets or sets a value indicating whether this
         /// <see cref="OpenSim.Region.Coremodules.UserProfiles.UserProfileModule"/> is enabled.
@@ -269,7 +264,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         public bool Enabled
         {
             get;
-            set;
+            private set;
         }
 
         private GridInfo m_thisGridInfo;
@@ -286,11 +281,10 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         public void Initialise(IConfigSource source)
         {
             Config = source;
-            ReplaceableInterface = typeof(IProfileModule);
 
             IConfig profileConfig = Config.Configs["UserProfiles"];
 
-            if (profileConfig == null)
+            if (profileConfig is null)
             {
                 //m_log.Debug("[PROFILES]: UserProfiles disabled, no configuration");
                 Enabled = false;
@@ -306,7 +300,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 return;
             }
 
-            OSHTTPURI tmp = new OSHTTPURI(ProfileServerUri, true);
+            OSHTTPURI tmp = new(ProfileServerUri, true);
             if (!tmp.IsResolvedHost)
             {
                 m_log.ErrorFormat("[UserProfileModule: {0}", tmp.IsValidHost ?  "Could not resolve ProfileServiceURL" : "ProfileServiceURL is a invalid host");
@@ -318,8 +312,17 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             m_allowUserProfileWebURLs = profileConfig.GetBoolean("AllowUserProfileWebURLs", m_allowUserProfileWebURLs);
 
             m_log.Debug("[UserProfileModule]: Full Profiles Enabled");
-            ReplaceableInterface = null;
+
+            MainConsole.Instance.Commands.AddCommand("Debug", false, "profiles status",
+                "profiles status",
+                "Show user profile Queues count",
+                HandleShowStatus);
             Enabled = true;
+        }
+
+        private void HandleShowStatus(string module, string[] cmdparms)
+        {
+            MainConsole.Instance.Output($"Profile requests in '{Scene.Name}' Local: {m_asyncLocalRequests.Count} HG: {m_asyncHGRequests.Count}");
         }
 
         /// <summary>
@@ -334,13 +337,8 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 return;
 
             Scene = scene;
-            if(m_thisGridInfo == null)
-                m_thisGridInfo = scene.SceneGridInfo;
+            m_thisGridInfo ??= scene.SceneGridInfo;
             Scene.RegisterModuleInterface<IProfileModule>(this);
-            Scene.EventManager.OnNewClient += OnNewClient;
-            Scene.EventManager.OnClientClosed += OnClientClosed;
-
-            UserManagementModule = Scene.RequestModuleInterface<IUserManagement>();
         }
 
         /// <summary>
@@ -372,8 +370,19 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         {
             if(!Enabled)
                 return;
-            m_assetCache = Scene.RequestModuleInterface<IAssetCache>();
+
             m_groupsModule = Scene.RequestModuleInterface<IGroupsModule>();
+
+            m_userManagementModule = Scene.RequestModuleInterface<IUserManagement>();
+            if(m_userManagementModule is null)
+            {
+                 m_log.Error("[UserProfileModule]: UserManagementModule not loaded. Profiles Disabled");
+                Enabled = false;
+                return;
+            }
+
+            Scene.EventManager.OnNewClient += OnNewClient;
+            Scene.EventManager.OnClientClosed += OnClientClosed;
         }
 
         /// <summary>
@@ -389,7 +398,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </value>
         public Type ReplaceableInterface
         {
-            get; private set;
+            get { return null; }
         }
 
         /// <summary>
@@ -449,9 +458,11 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
 
         void OnClientClosed(UUID AgentId, Scene scene)
         {
-            ScenePresence sp = scene.GetScenePresence(AgentId);
+            if(!scene.TryGetScenePresence(AgentId, out ScenePresence sp))
+                return;
+
             IClientAPI client = sp.ControllingClient;
-            if (client == null)
+            if (client is null)
                 return;
 
             //Profile
@@ -460,19 +471,15 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             client.OnAvatarInterestUpdate    -= AvatarInterestsUpdate;
 
             // Classifieds
-//            client.r GenericPacketHandler("avatarclassifiedsrequest", ClassifiedsRequest);
             client.OnClassifiedInfoUpdate    -= ClassifiedInfoUpdate;
             client.OnClassifiedInfoRequest   -= ClassifiedInfoRequest;
             client.OnClassifiedDelete        -= ClassifiedDelete;
 
             // Picks
-//            client.AddGenericPacketHandler("avatarpicksrequest", PicksRequest);
-//            client.AddGenericPacketHandler("pickinforequest", PickInfoRequest);
             client.OnPickInfoUpdate -= PickInfoUpdate;
             client.OnPickDelete     -= PickDelete;
 
             // Notes
-//            client.AddGenericPacketHandler("avatarnotesrequest", NotesRequest);
             client.OnAvatarNotesUpdate -= NotesUpdate;
 
             // Preferences
@@ -498,35 +505,32 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         public void ClassifiedsRequest(Object sender, string method, List<String> args)
         {
-            if (!(sender is IClientAPI))
+            if (sender is not IClientAPI remoteClient)
                 return;
 
-            IClientAPI remoteClient = (IClientAPI)sender;
-            Dictionary<UUID, string> classifieds = new Dictionary<UUID, string>();
+            Dictionary<UUID, string> classifieds = new();
 
-            UUID targetID;
-            if(!UUID.TryParse(args[0], out targetID) || targetID.IsZero())
+            if (!UUID.TryParse(args[0], out UUID targetID) || targetID.IsZero())
                 return;
 
-            if (targetID ==  Constants.m_MrOpenSimID)
+            if (targetID.Equals(Constants.m_MrOpenSimID))
             {
                 remoteClient.SendAvatarClassifiedReply(targetID, classifieds);
                 return;
             }
 
             ScenePresence p = FindPresence(targetID);
-            if (p != null && p.IsNPC)
+            if (p is not null && p.IsNPC)
             {
                 remoteClient.SendAvatarClassifiedReply(targetID, classifieds);
                 return;
             }
 
-            UserProfileCacheEntry uce = null;
             lock(m_profilesCache)
             {
-                if(m_profilesCache.TryGetValue(targetID, out uce) && uce != null)
+                if(m_profilesCache.TryGetValue(targetID, out UserProfileCacheEntry uce) && uce is not null)
                 {
-                    if(uce.classifiedsLists != null)
+                    if(uce.classifiedsLists is not null)
                     {
                         foreach(KeyValuePair<UUID,string> kvp in uce.classifiedsLists)
                         {
@@ -536,8 +540,8 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                             {
                                 if (!m_classifiedCache.ContainsKey(kvpkey))
                                 {
-                                m_classifiedCache.Add(kvpkey,targetID);
-                                m_classifiedInterest.Add(kvpkey, 0);
+                                    m_classifiedCache.Add(kvpkey,targetID);
+                                    m_classifiedInterest.Add(kvpkey, 0);
                                 }
 
                             m_classifiedInterest[kvpkey]++;
@@ -549,15 +553,18 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 }
             }
 
-            string serverURI = string.Empty;
-            GetUserProfileServerURI(targetID, out serverURI);
+            GetUserProfileServerURI(targetID, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
             {
                 remoteClient.SendAvatarClassifiedReply(targetID, classifieds);
                 return;
             }
 
-            OSDMap parameters= new OSDMap() {{"creatorId", OSD.FromUUID(targetID) }};
+            OSDMap parameters= new()
+            {
+                {"creatorId", OSD.FromUUID(targetID)}
+            };
+
             OSD osdtmp = parameters;
             if(!rpc.JsonRpcRequest(ref osdtmp, "avatarclassifiedsrequest", serverURI, UUID.Random().ToString()))
             {
@@ -566,7 +573,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             }
 
             parameters = (OSDMap)osdtmp;
-            if(!parameters.TryGetValue("result", out osdtmp) || !(osdtmp is OSDArray))
+            if(!parameters.TryGetValue("result", out osdtmp) || osdtmp is not OSDArray)
             {
                 remoteClient.SendAvatarClassifiedReply(targetID, classifieds);
                 return;
@@ -593,9 +600,9 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 }
             }
 
-             lock(m_profilesCache)
+            lock(m_profilesCache)
             {
-                if(!m_profilesCache.TryGetValue(targetID, out uce) || uce == null)
+                if(!m_profilesCache.TryGetValue(targetID, out UserProfileCacheEntry uce) || uce is null)
                     uce = new UserProfileCacheEntry();
                 uce.classifiedsLists = classifieds;
 
@@ -608,8 +615,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         public void ClassifiedInfoRequest(UUID queryClassifiedID, IClientAPI remoteClient)
         {
             UUID target = remoteClient.AgentId;
-            UserClassifiedAdd ad = new UserClassifiedAdd();
-            ad.ClassifiedId = queryClassifiedID;
+            UserClassifiedAdd ad = new() { ClassifiedId = queryClassifiedID };
 
             lock (m_classifiedCache)
             {
@@ -617,7 +623,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 {
                     target = m_classifiedCache[queryClassifiedID];
 
-                    m_classifiedInterest[queryClassifiedID] --;
+                    m_classifiedInterest[queryClassifiedID]--;
 
                     if (m_classifiedInterest[queryClassifiedID] == 0)
                     {
@@ -630,25 +636,24 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             UserProfileCacheEntry uce = null;
             lock(m_profilesCache)
             {
-                if(m_profilesCache.TryGetValue(target, out uce) && uce != null)
+                if(m_profilesCache.TryGetValue(target, out uce) && uce is not null)
                 {
-                    if(uce.classifieds != null && uce.classifieds.ContainsKey(queryClassifiedID))
+                    if(uce.classifieds is not null && uce.classifieds.ContainsKey(queryClassifiedID))
                     {
                         ad = uce.classifieds[queryClassifiedID];
-                        Vector3 gPos = new Vector3();
-                        Vector3.TryParse(ad.GlobalPos, out gPos);
-
-                        remoteClient.SendClassifiedInfoReply(ad.ClassifiedId, ad.CreatorId, (uint)ad.CreationDate,
+                        if(Vector3.TryParse(ad.GlobalPos, out Vector3 gPos))
+                        {
+                            remoteClient.SendClassifiedInfoReply(ad.ClassifiedId, ad.CreatorId, (uint)ad.CreationDate,
                                 (uint)ad.ExpirationDate, (uint)ad.Category, ad.Name, ad.Description,
                                 ad.ParcelId, (uint)ad.ParentEstate, ad.SnapshotId, ad.SimName,
                                 gPos, ad.ParcelName, ad.Flags, ad.Price);
+                        }
                         return;
                     }
                 }
             }
 
-            string serverURI = string.Empty;
-            bool foreign = GetUserProfileServerURI(target, out serverURI);
+            bool foreign = GetUserProfileServerURI(target, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
             {
                 return;
@@ -671,19 +676,16 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
 
             lock(m_profilesCache)
             {
-                if(!m_profilesCache.TryGetValue(target, out uce) || uce == null)
+                if(!m_profilesCache.TryGetValue(target, out uce) || uce is null)
                     uce = new UserProfileCacheEntry();
-                if(uce.classifieds == null)
-                    uce.classifieds = new Dictionary<UUID, UserClassifiedAdd>();
+                uce.classifieds ??= new Dictionary<UUID, UserClassifiedAdd>();
                 uce.classifieds[ad.ClassifiedId] = ad;
 
                 m_profilesCache.AddOrUpdate(target, uce, PROFILECACHEEXPIRE);
             }
 
-            Vector3 globalPos = new Vector3();
-            Vector3.TryParse(ad.GlobalPos, out globalPos);
-
-            remoteClient.SendClassifiedInfoReply(ad.ClassifiedId, ad.CreatorId, (uint)ad.CreationDate, (uint)ad.ExpirationDate,
+            if(Vector3.TryParse(ad.GlobalPos, out Vector3 globalPos))
+                remoteClient.SendClassifiedInfoReply(ad.ClassifiedId, ad.CreatorId, (uint)ad.CreationDate, (uint)ad.ExpirationDate,
                                                  (uint)ad.Category, ad.Name, ad.Description, ad.ParcelId, (uint)ad.ParentEstate,
                                                  ad.SnapshotId, ad.SimName, globalPos, ad.ParcelName, ad.Flags, ad.Price);
 
@@ -735,32 +737,30 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             UUID creatorId = remoteClient.AgentId;
             ScenePresence p = FindPresence(creatorId);
 
-            UserProfileCacheEntry uce = null;
-            lock(m_profilesCache)
+            UserProfileCacheEntry uce;
+            lock (m_profilesCache)
                 m_profilesCache.TryGetValue(remoteClient.AgentId, out uce);
 
-            string serverURI = string.Empty;
-            bool foreign = GetUserProfileServerURI(remoteClient.AgentId, out serverURI);
+            bool foreign = GetUserProfileServerURI(remoteClient.AgentId, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
-            {
                 return;
-            }
 
             if(foreign)
             {
                 remoteClient.SendAgentAlertMessage("Please change classifieds on your home grid", true);
-                if(uce != null && uce.classifiedsLists != null)
+                if(uce is not null && uce.classifiedsLists is not null)
                      remoteClient.SendAvatarClassifiedReply(remoteClient.AgentId, uce.classifiedsLists);
                 return;
             }
 
-            OSDMap parameters = new OSDMap {{"creatorId", OSD.FromUUID(creatorId)}};
+            OSDMap parameters = new () { {"creatorId", OSD.FromUUID(creatorId)} };
             OSD osdtmp = parameters;
             if (!rpc.JsonRpcRequest(ref osdtmp, "avatarclassifiedsrequest", serverURI, UUID.Random().ToString()))
             {
                 remoteClient.SendAgentAlertMessage("Error fetching classifieds", false);
                 return;
             }
+
             parameters = (OSDMap)osdtmp;
             OSDArray list = (OSDArray)parameters["result"];
             bool exists = list.Cast<OSDMap>().Where(map => map.ContainsKey("classifieduuid"))
@@ -770,51 +770,51 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             if (!exists)
             {
                 money = s.RequestModuleInterface<IMoneyModule>();
-                if (money != null)
+                if (money is not null)
                 {
                     if (!money.AmountCovered(remoteClient.AgentId, queryclassifiedPrice))
                     {
                         remoteClient.SendAgentAlertMessage("You do not have enough money to create this classified.", false);
-                        if(uce != null && uce.classifiedsLists != null)
+                        if(uce is not null && uce.classifiedsLists is not null)
                             remoteClient.SendAvatarClassifiedReply(remoteClient.AgentId, uce.classifiedsLists);
                         return;
                     }
                 }
             }
 
-            UserClassifiedAdd ad = new UserClassifiedAdd();
-
-            ad.ParcelName = land == null ? string.Empty : land.LandData.Name;
-            ad.CreatorId = remoteClient.AgentId;
-            ad.ClassifiedId = queryclassifiedID;
-            ad.Category = Convert.ToInt32(queryCategory);
-            ad.Name = queryName;
-            ad.Description = queryDescription;
-            ad.ParentEstate = Convert.ToInt32(queryParentEstate);
-            ad.SnapshotId = querySnapshotID;
-            ad.SimName = remoteClient.Scene.RegionInfo.RegionName;
-            ad.GlobalPos = queryGlobalPos.ToString ();
-            ad.Flags = queryclassifiedFlags;
-            ad.Price = queryclassifiedPrice;
-            ad.ParcelId = p.currentParcelUUID;
+            UserClassifiedAdd ad = new()
+            {
+                ParcelName = land == null ? string.Empty : land.LandData.Name,
+                CreatorId = remoteClient.AgentId,
+                ClassifiedId = queryclassifiedID,
+                Category = Convert.ToInt32(queryCategory),
+                Name = queryName,
+                Description = queryDescription,
+                ParentEstate = Convert.ToInt32(queryParentEstate),
+                SnapshotId = querySnapshotID,
+                SimName = remoteClient.Scene.RegionInfo.RegionName,
+                GlobalPos = queryGlobalPos.ToString(),
+                Flags = queryclassifiedFlags,
+                Price = queryclassifiedPrice,
+                ParcelId = p.currentParcelUUID
+            };
 
             object Ad = ad;
             if(!rpc.JsonRpcRequest(ref Ad, "classified_update", serverURI, UUID.Random().ToString()))
             {
                 remoteClient.SendAgentAlertMessage("Error updating classified", false);
-                if(uce != null && uce.classifiedsLists != null)
+                if(uce is not null && uce.classifiedsLists is not null)
                     remoteClient.SendAvatarClassifiedReply(remoteClient.AgentId, uce.classifiedsLists);
                 return;
             }
 
             // only charge if it worked
-            if (money != null)
-                money.ApplyCharge(remoteClient.AgentId, queryclassifiedPrice, MoneyTransactionType.ClassifiedCharge);
+            money?.ApplyCharge(remoteClient.AgentId, queryclassifiedPrice, MoneyTransactionType.ClassifiedCharge);
 
             // just flush cache for now
             lock(m_profilesCache)
             {
-                if(m_profilesCache.TryGetValue(remoteClient.AgentId, out uce) && uce != null)
+                if(m_profilesCache.TryGetValue(remoteClient.AgentId, out uce) && uce is not null)
                 {
                     uce.classifieds = null;
                     uce.classifiedsLists = null;
@@ -833,8 +833,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         public void ClassifiedDelete(UUID queryClassifiedID, IClientAPI remoteClient)
         {
-            string serverURI = string.Empty;
-            bool foreign = GetUserProfileServerURI(remoteClient.AgentId, out serverURI);
+            bool foreign = GetUserProfileServerURI(remoteClient.AgentId, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
                 return;
 
@@ -844,8 +843,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 return;
             }
 
-            UUID classifiedId;
-            if(!UUID.TryParse(queryClassifiedID.ToString(), out classifiedId))
+            if (!UUID.TryParse(queryClassifiedID.ToString(), out UUID classifiedId))
                 return;
 
             OSD Params = new OSDMap() {{ "classifiedId", OSD.FromUUID(classifiedId) }};
@@ -857,10 +855,9 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             }
 
             // flush cache
-            UserProfileCacheEntry uce = null;
             lock(m_profilesCache)
             {
-                if(m_profilesCache.TryGetValue(remoteClient.AgentId, out uce) && uce != null)
+                if(m_profilesCache.TryGetValue(remoteClient.AgentId, out UserProfileCacheEntry uce) && uce is not null)
                 {
                     uce.classifieds = null;
                     uce.classifiedsLists = null;
@@ -884,25 +881,22 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         public void PicksRequest(Object sender, string method, List<String> args)
         {
-            if (!(sender is IClientAPI))
+            if (sender is not IClientAPI remoteClient)
                 return;
 
-            IClientAPI remoteClient = (IClientAPI)sender;
-
-            UUID targetId;
-            if(!UUID.TryParse(args[0], out targetId))
+            if(!UUID.TryParse(args[0], out UUID targetId))
                 return;
 
-            Dictionary<UUID, string> picks = new Dictionary<UUID, string>();
+            Dictionary<UUID, string> picks = new();
 
-            if (targetId == Constants.m_MrOpenSimID)
+            if (targetId.Equals(Constants.m_MrOpenSimID))
             {
                 remoteClient.SendAvatarPicksReply(targetId, picks);
                 return;
             }
 
             ScenePresence p = FindPresence(targetId);
-            if (p != null && p.IsNPC)
+            if (p is not null && p.IsNPC)
             {
                 remoteClient.SendAvatarPicksReply(targetId, picks);
                 return;
@@ -911,9 +905,9 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             UserProfileCacheEntry uce = null;
             lock(m_profilesCache)
             {
-                if(m_profilesCache.TryGetValue(targetId, out uce) && uce != null)
+                if(m_profilesCache.TryGetValue(targetId, out uce) && uce is not null)
                 {
-                    if(uce != null && uce.picksList != null)
+                    if(uce.picksList is not null)
                     {
                         remoteClient.SendAvatarPicksReply(targetId, uce.picksList);
                         return;
@@ -921,15 +915,17 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 }
             }
 
-            string serverURI = string.Empty;
-            GetUserProfileServerURI(targetId, out serverURI);
+            GetUserProfileServerURI(targetId, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
             {
                 remoteClient.SendAvatarPicksReply(targetId, picks);
                 return;
             }
 
-            OSDMap parameters= new OSDMap() {{"creatorId", OSD.FromUUID(targetId)}};
+            OSDMap parameters= new()
+            {
+                {"creatorId", OSD.FromUUID(targetId)}
+            };
             OSD osdtmp = parameters;
             if(!rpc.JsonRpcRequest(ref osdtmp, "avatarpicksrequest", serverURI, UUID.Random().ToString()))
             {
@@ -938,7 +934,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             }
 
             parameters = (OSDMap)osdtmp;
-            if(!parameters.TryGetValue("result", out osdtmp) || !(osdtmp is OSDArray))
+            if(!parameters.TryGetValue("result", out osdtmp) || osdtmp is not OSDArray)
             {
                 remoteClient.SendAvatarPicksReply(targetId, picks);
                 return;
@@ -955,7 +951,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
 
             lock(m_profilesCache)
             {
-                if(!m_profilesCache.TryGetValue(targetId, out uce) || uce == null)
+                if(!m_profilesCache.TryGetValue(targetId, out uce) || uce is null)
                     uce = new UserProfileCacheEntry();
                 uce.picksList = picks;
 
@@ -963,6 +959,57 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             }
 
             remoteClient.SendAvatarPicksReply(targetId, picks);
+        }
+
+        public Dictionary<UUID, string> GetPicks(UUID targetId)
+        { 
+            Dictionary<UUID, string> picks = new();
+
+            UserProfileCacheEntry uce = null;
+            lock(m_profilesCache)
+            {
+                if(m_profilesCache.TryGetValue(targetId, out uce) && uce is not null)
+                {
+                    if(uce.picksList is not null)
+                        return uce.picksList;
+                }
+            }
+
+            GetUserProfileServerURI(targetId, out string serverURI);
+            if(string.IsNullOrWhiteSpace(serverURI))
+                return picks;
+
+            OSDMap parameters= new()
+            {
+                {"creatorId", OSD.FromUUID(targetId)}
+            };
+            OSD osdtmp = parameters;
+            if(!rpc.JsonRpcRequest(ref osdtmp, "avatarpicksrequest", serverURI, UUID.Random().ToString()))
+                return picks;
+
+            parameters = (OSDMap)osdtmp;
+            if(!parameters.TryGetValue("result", out osdtmp) || osdtmp is not OSDArray)
+                return picks;
+
+            OSDArray list = (OSDArray)osdtmp;
+            foreach(OSD map in list)
+            {
+                OSDMap m = (OSDMap)map;
+                UUID cid = m["pickuuid"].AsUUID();
+                string name = m["name"].AsString();
+                picks[cid] = name;
+            }
+
+            lock(m_profilesCache)
+            {
+                if(!m_profilesCache.TryGetValue(targetId, out uce) || uce is null)
+                    uce = new UserProfileCacheEntry();
+                uce.picksList = picks;
+
+                m_profilesCache.AddOrUpdate(targetId, uce, PROFILECACHEEXPIRE);
+            }
+
+            return picks;
         }
 
         /// <summary>
@@ -979,44 +1026,41 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         public void PickInfoRequest(Object sender, string method, List<String> args)
         {
-            if (!(sender is IClientAPI))
+            if (sender is not IClientAPI)
                 return;
 
-            UserProfilePick pick = new UserProfilePick ();
-            UUID targetID;
-            if(!UUID.TryParse(args [0], out targetID))
+            if(!UUID.TryParse(args [0], out UUID targetID))
                 return;
 
-            pick.CreatorId = targetID;
-
-            if(!UUID.TryParse (args [1], out pick.PickId))
+            if(!UUID.TryParse (args [1], out UUID PickId))
                 return;
 
             IClientAPI remoteClient = (IClientAPI)sender;
             UserProfileCacheEntry uce = null;
             lock(m_profilesCache)
             {
-                if(m_profilesCache.TryGetValue(targetID, out uce) && uce != null)
+                if(m_profilesCache.TryGetValue(targetID, out uce) && uce is not null)
                 {
-                    if(uce != null && uce.picks != null && uce.picks.ContainsKey(pick.PickId))
+                    if(uce.picks is not null && uce.picks.TryGetValue(PickId, out UserProfilePick cpick))
                     {
-                        pick = uce.picks[pick.PickId];
-                        Vector3 gPos = new Vector3(Vector3.Zero);
-                        Vector3.TryParse(pick.GlobalPos, out gPos);
-                        remoteClient.SendPickInfoReply(pick.PickId,pick.CreatorId,pick.TopPick,pick.ParcelId,pick.Name,
-                                           pick.Desc,pick.SnapshotId,pick.ParcelName,pick.OriginalName,pick.SimName,
-                                           gPos,pick.SortOrder,pick.Enabled);
+                        if(Vector3d.TryParse(cpick.GlobalPos, out Vector3d gPos))
+                            remoteClient.SendPickInfoReply(cpick.PickId,cpick.CreatorId,cpick.TopPick,cpick.ParcelId,cpick.Name,
+                                           cpick.Desc,cpick.SnapshotId,cpick.ParcelName,cpick.OriginalName,cpick.SimName,
+                                           gPos,cpick.SortOrder,cpick.Enabled);
                         return;
                     }
                 }
             }
 
-            string serverURI = string.Empty;
-            bool foreign =  GetUserProfileServerURI (targetID, out serverURI);
+            bool foreign =  GetUserProfileServerURI (targetID, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
-            {
                 return;
-            }
+
+            UserProfilePick pick = new()
+            {
+                PickId = PickId,
+                CreatorId = targetID
+            };
 
             object Pick = (object)pick;
             if (!rpc.JsonRpcRequest (ref Pick, "pickinforequest", serverURI, UUID.Random ().ToString ())) {
@@ -1024,29 +1068,113 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 return;
             }
             pick = (UserProfilePick)Pick;
-            if(foreign)
-                cacheForeignImage(targetID, pick.SnapshotId);
 
-            Vector3 globalPos = new Vector3(Vector3.Zero);
-            Vector3.TryParse(pick.GlobalPos, out globalPos);
+            if(!Vector3d.TryParse(pick.GlobalPos, out Vector3d globalPos))
+                return;
 
-            if (m_thisGridInfo.IsLocalGrid(pick.Gatekeeper, true) == 0)
+            if (m_thisGridInfo.HasHGConfig && m_thisGridInfo.IsLocalGrid(pick.Gatekeeper, true) == 0)
             {
                 // Setup the illusion
-                string region = string.Format("{0} {1}",pick.Gatekeeper,pick.SimName);
+                string region = $"{pick.Gatekeeper} {pick.SimName}";
                 GridRegion target = Scene.GridService.GetRegionByName(Scene.RegionInfo.ScopeID, region);
 
-                if(target == null)
+                if(target is null)
                 {
                     // This is a unreachable region
                 }
                 else
                 {
                     // we have a proxy on map
-                    ulong oriHandle;
-                    uint oriX;
-                    uint oriY;
-                    if(Util.ParseFakeParcelID(pick.ParcelId, out oriHandle, out oriX, out oriY))
+                    if (Util.ParseFakeParcelID(pick.ParcelId, out ulong _, out uint oriX, out uint oriY))
+                    {
+                        pick.ParcelId = Util.BuildFakeParcelID(target.RegionHandle, oriX, oriY);
+                        globalPos.X = target.RegionLocX + oriX;
+                        globalPos.Y = target.RegionLocY + oriY;
+                        pick.GlobalPos = globalPos.ToString();
+                    }
+                    else
+                    {
+                        // this is a fail on large regions
+                        uint gtmp = (uint)globalPos.X >> 8;
+                        globalPos.X -= (gtmp << 8);
+
+                        gtmp = (uint)globalPos.Y >> 8;
+                        globalPos.Y -= (gtmp << 8);
+
+                        pick.ParcelId = Util.BuildFakeParcelID(target.RegionHandle, (uint)globalPos.X, (uint)globalPos.Y);
+
+                        globalPos.X += target.RegionLocX;
+                        globalPos.Y += target.RegionLocY;
+                        pick.GlobalPos = globalPos.ToString();
+
+                        cacheForeignImage(targetID, pick.SnapshotId);
+                    }
+                }
+            }
+
+            //m_log.DebugFormat("[PROFILES]: PickInfoRequest: {0} : {1}", pick.Name.ToString(), pick.SnapshotId.ToString());
+
+            lock(m_profilesCache)
+            {
+                if(!m_profilesCache.TryGetValue(targetID, out uce) || uce is null)
+                    uce = new UserProfileCacheEntry();
+                uce.picks ??= new Dictionary<UUID, UserProfilePick>();
+                uce.picks[pick.PickId] = pick;
+
+                m_profilesCache.AddOrUpdate(targetID, uce, PROFILECACHEEXPIRE);
+            }
+
+            // Pull the rabbit out of the hat
+            remoteClient.SendPickInfoReply(pick.PickId,pick.CreatorId,pick.TopPick,pick.ParcelId,pick.Name,
+                                           pick.Desc,pick.SnapshotId,pick.ParcelName,pick.OriginalName,pick.SimName,
+                                           globalPos,pick.SortOrder,pick.Enabled);
+        }
+
+        public UserProfilePick GetPick(UUID targetID, UUID PickId)
+        {
+            lock(m_profilesCache)
+            {
+                if(m_profilesCache.TryGetValue(targetID, out UserProfileCacheEntry uce) && uce is not null)
+                {
+                    if(uce.picks is not null && uce.picks.TryGetValue(PickId, out UserProfilePick cpick))
+                        return cpick;
+                }
+            }
+
+            UserProfilePick pick = new()
+            {
+                PickId = PickId,
+                CreatorId = targetID
+            };
+
+            bool foreign =  GetUserProfileServerURI (targetID, out string serverURI);
+            if(string.IsNullOrWhiteSpace(serverURI))
+                return null;
+
+            object Pick = (object)pick;
+            if (!rpc.JsonRpcRequest (ref Pick, "pickinforequest", serverURI, UUID.Random ().ToString ())) {
+                return null;
+            }
+
+            pick = (UserProfilePick)Pick;
+
+            if(!Vector3d.TryParse(pick.GlobalPos, out Vector3d globalPos))
+                return null;
+
+            if (m_thisGridInfo.HasHGConfig && m_thisGridInfo.IsLocalGrid(pick.Gatekeeper, true) == 0)
+            {
+                // Setup the illusion
+                string region = string.Format("{0} {1}",pick.Gatekeeper,pick.SimName);
+                GridRegion target = Scene.GridService.GetRegionByName(Scene.RegionInfo.ScopeID, region);
+
+                if(target is null)
+                {
+                    // This is a unreachable region
+                }
+                else
+                {
+                    // we have a proxy on map
+                    if (Util.ParseFakeParcelID(pick.ParcelId, out ulong _, out uint oriX, out uint oriY))
                     {
                         pick.ParcelId = Util.BuildFakeParcelID(target.RegionHandle, oriX, oriY);
                         globalPos.X = target.RegionLocX + oriX;
@@ -1068,26 +1196,9 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                         globalPos.Y += target.RegionLocY;
                         pick.GlobalPos = globalPos.ToString();
                     }
-                }
-            }
-
-            //m_log.DebugFormat("[PROFILES]: PickInfoRequest: {0} : {1}", pick.Name.ToString(), pick.SnapshotId.ToString());
-
-            lock(m_profilesCache)
-            {
-                if(!m_profilesCache.TryGetValue(targetID, out uce) || uce == null)
-                    uce = new UserProfileCacheEntry();
-                if(uce.picks == null)
-                    uce.picks = new Dictionary<UUID, UserProfilePick>();
-                uce.picks[pick.PickId] = pick;
-
-                m_profilesCache.AddOrUpdate(targetID, uce, PROFILECACHEEXPIRE);
-            }
-
-            // Pull the rabbit out of the hat
-            remoteClient.SendPickInfoReply(pick.PickId,pick.CreatorId,pick.TopPick,pick.ParcelId,pick.Name,
-                                           pick.Desc,pick.SnapshotId,pick.ParcelName,pick.OriginalName,pick.SimName,
-                                           globalPos,pick.SortOrder,pick.Enabled);
+                cacheForeignImage(targetID, pick.SnapshotId);
+}            }
+            return pick;
         }
 
         /// <summary>
@@ -1124,80 +1235,114 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         {
             //m_log.DebugFormat("[PROFILES]: Start PickInfoUpdate Name: {0} PickId: {1} SnapshotId: {2}", name, pickID.ToString(), snapshotID.ToString());
 
-            UserProfilePick pick = new UserProfilePick();
-            string serverURI = string.Empty;
-            GetUserProfileServerURI(remoteClient.AgentId, out serverURI);
+            bool alien = GetUserProfileServerURI(remoteClient.AgentId, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
+                return;
+
+            if (alien && !m_thisGridInfo.HasHGConfig)
             {
+                remoteClient.SendAgentAlertMessage("Not possible to update that pick in this region", false);
                 return;
             }
 
             ScenePresence p = FindPresence(remoteClient.AgentId);
+            if(p is null)
+                return;
 
-            Vector3 avaPos = p.AbsolutePosition;
-            // Getting the global position for the Avatar
-            Vector3 posGlobal = new Vector3(remoteClient.Scene.RegionInfo.WorldLocX + avaPos.X,
-                                            remoteClient.Scene.RegionInfo.WorldLocY + avaPos.Y,
-                                            avaPos.Z);
+            if(remoteClient.AgentId.NotEqual(creatorID) && !p.IsViewerUIGod)
+                return;
 
-            string  landParcelName  = "My Parcel";
-//            UUID    landParcelID    = p.currentParcelUUID;
+            UserProfilePick pick = null;
+            Dictionary<UUID, string> curpicks = GetPicks(creatorID);
+            if(curpicks is not null && !curpicks.ContainsKey(pickID))
+            { 
+                if(curpicks.Count >= Constants.MaxProfilePicks)
+                {
+                    remoteClient.SendAvatarPicksReply(remoteClient.AgentId, curpicks);
+                    return;
+                }
+            }
+            else
+                pick = GetPick(creatorID, pickID);
 
-            // to locate parcels we use a fake id that encodes the region handle
-            // since we do not have a global locator
-            // this fails on HG
-            UUID  landParcelID = Util.BuildFakeParcelID(remoteClient.Scene.RegionInfo.RegionHandle, (uint)avaPos.X, (uint)avaPos.Y);
-            ILandObject land = p.Scene.LandChannel.GetLandObject(avaPos.X, avaPos.Y);
+            Vector3d posGlobal;
 
-            if (land != null)
+            if(pick is null)
             {
-                // If land found, use parcel uuid from here because the value from SP will be blank if the avatar hasnt moved
-                landParcelName  = land.LandData.Name;
-//                landParcelID    = land.LandData.GlobalID;
+                Vector3 avaPos = p.AbsolutePosition;
+                // Getting the global position for the Avatar
+                posGlobal = new(remoteClient.Scene.RegionInfo.WorldLocX + avaPos.X,
+                                        remoteClient.Scene.RegionInfo.WorldLocY + avaPos.Y,
+                                        avaPos.Z);
+
+                string  landParcelName  = "My Parcel";
+
+                // to locate parcels we use a fake id that encodes the region handle
+                // since we do not have a global locator
+                // this fails on HG
+                UUID  landParcelID = Util.BuildFakeParcelID(remoteClient.Scene.RegionInfo.RegionHandle, (uint)avaPos.X, (uint)avaPos.Y);
+                ILandObject land = p.Scene.LandChannel.GetLandObject(avaPos.X, avaPos.Y);
+
+                if (land is not null)
+                {
+                    // If land found, use parcel uuid from here because the value from SP will be blank if the avatar hasnt moved
+                    landParcelName  = land.LandData.Name;
+                }
+                else
+                {
+                    m_log.WarnFormat(
+                        "[PROFILES]: PickInfoUpdate found no parcel info at {0},{1} in {2}",
+                        avaPos.X, avaPos.Y, p.Scene.Name);
+                }
+
+                pick = new()
+                {
+                    PickId = pickID,
+                    CreatorId = creatorID,
+                    TopPick = topPick,
+                    Name = name,
+                    Desc = desc,
+                    ParcelId = landParcelID,
+                    SnapshotId = snapshotID,
+                    ParcelName = landParcelName,
+                    SimName = remoteClient.Scene.RegionInfo.RegionName,
+                    Gatekeeper = m_thisGridInfo.GateKeeperURLNoEndSlash,
+                    GlobalPos = posGlobal.ToString(),
+                    SortOrder = sortOrder,
+                    Enabled = enabled
+                };
             }
             else
             {
-                m_log.WarnFormat(
-                    "[PROFILES]: PickInfoUpdate found no parcel info at {0},{1} in {2}",
-                    avaPos.X, avaPos.Y, p.Scene.Name);
+                    pick.TopPick = topPick;
+                    pick.Name = name;
+                    pick.Desc = desc;
+                    pick.SnapshotId = snapshotID;
+                    pick.SortOrder = sortOrder;
+                    pick.Enabled = enabled;
             }
-
-            pick.PickId = pickID;
-            pick.CreatorId = creatorID;
-            pick.TopPick = topPick;
-            pick.Name = name;
-            pick.Desc = desc;
-            pick.ParcelId = landParcelID;
-            pick.SnapshotId = snapshotID;
-            pick.ParcelName = landParcelName;
-            pick.SimName = remoteClient.Scene.RegionInfo.RegionName;
-            pick.Gatekeeper = m_thisGridInfo.GateKeeperURLNoEndSlash;
-            pick.GlobalPos = posGlobal.ToString();
-            pick.SortOrder = sortOrder;
-            pick.Enabled = enabled;
 
             object Pick = (object)pick;
             if(!rpc.JsonRpcRequest(ref Pick, "picks_update", serverURI, UUID.Random().ToString()))
             {
-                remoteClient.SendAgentAlertMessage(
-                        "Error updating pick", false);
+                remoteClient.SendAgentAlertMessage("Error updating pick", false);
                 return;
             }
 
             UserProfileCacheEntry uce = null;
             lock(m_profilesCache)
             {
-                if(!m_profilesCache.TryGetValue(remoteClient.AgentId, out uce) || uce == null)
+                if(!m_profilesCache.TryGetValue(creatorID, out uce) || uce is null)
                     uce = new UserProfileCacheEntry();
-                if(uce.picks == null)
-                    uce.picks = new Dictionary<UUID, UserProfilePick>();
-                if(uce.picksList == null)
-                    uce.picksList = new Dictionary<UUID, string>();
+                uce.picks ??= new Dictionary<UUID, UserProfilePick>();
+                uce.picksList ??= new Dictionary<UUID, string>();
                 uce.picks[pick.PickId] = pick;
                 uce.picksList[pick.PickId] = pick.Name;
-                m_profilesCache.AddOrUpdate(remoteClient.AgentId, uce, PROFILECACHEEXPIRE);
+                m_profilesCache.AddOrUpdate(creatorID, uce, PROFILECACHEEXPIRE);
             }
-            remoteClient.SendAvatarPicksReply(remoteClient.AgentId, uce.picksList);
+
+            _ = Vector3d.TryParse(pick.GlobalPos, out posGlobal);
+            remoteClient.SendAvatarPicksReply(creatorID, uce.picksList);
             remoteClient.SendPickInfoReply(pick.PickId,pick.CreatorId,pick.TopPick,pick.ParcelId,pick.Name,
                                            pick.Desc,pick.SnapshotId,pick.ParcelName,pick.OriginalName,pick.SimName,
                                            posGlobal,pick.SortOrder,pick.Enabled);
@@ -1216,15 +1361,13 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         public void PickDelete(IClientAPI remoteClient, UUID queryPickID)
         {
-            string serverURI = string.Empty;
-            GetUserProfileServerURI(remoteClient.AgentId, out serverURI);
+            GetUserProfileServerURI(remoteClient.AgentId, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
             {
                 return;
             }
 
-            OSDMap parameters= new OSDMap();
-            parameters.Add("pickId", OSD.FromUUID(queryPickID));
+            OSDMap parameters = new() { { "pickId", OSD.FromUUID(queryPickID) } };
             OSD Params = (OSD)parameters;
             if(!rpc.JsonRpcRequest(ref Params, "picks_delete", serverURI, UUID.Random().ToString()))
             {
@@ -1236,16 +1379,14 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             UserProfileCacheEntry uce = null;
             lock(m_profilesCache)
             {
-                if(m_profilesCache.TryGetValue(remoteClient.AgentId, out uce) && uce != null)
+                if(m_profilesCache.TryGetValue(remoteClient.AgentId, out uce) && uce is not null)
                 {
-                    if(uce.picks != null && uce.picks.ContainsKey(queryPickID))
-                        uce.picks.Remove(queryPickID);
-                    if(uce.picksList != null && uce.picksList.ContainsKey(queryPickID))
-                        uce.picksList.Remove(queryPickID);
+                    uce.picks?.Remove(queryPickID);
+                    uce.picksList?.Remove(queryPickID);
                     m_profilesCache.AddOrUpdate(remoteClient.AgentId, uce, PROFILECACHEEXPIRE);
                 }
             }
-            if(uce != null && uce.picksList != null)
+            if(uce is not null && uce.picksList is not null)
                 remoteClient.SendAvatarPicksReply(remoteClient.AgentId, uce.picksList);
             else
                 remoteClient.SendAvatarPicksReply(remoteClient.AgentId, new Dictionary<UUID, string>());
@@ -1267,19 +1408,17 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         public void NotesRequest(Object sender, string method, List<String> args)
         {
-            UserProfileNotes note = new UserProfileNotes();
-
-            if (!(sender is IClientAPI))
+            if (sender is not IClientAPI remoteClient)
                 return;
 
-            if(!UUID.TryParse(args[0], out note.TargetId))
+            UserProfileNotes note = new();
+
+            if (!UUID.TryParse(args[0], out note.TargetId))
                 return;
 
-            IClientAPI remoteClient = (IClientAPI)sender;
             note.UserId = remoteClient.AgentId;
 
-            string serverURI = string.Empty;
-            GetUserProfileServerURI(remoteClient.AgentId, out serverURI);
+            GetUserProfileServerURI(remoteClient.AgentId, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
             {
                 remoteClient.SendAvatarNotesReply(note.TargetId, note.Notes);
@@ -1310,25 +1449,24 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         public void NotesUpdate(IClientAPI remoteClient, UUID queryTargetID, string queryNotes)
         {
-            if (queryTargetID == Constants.m_MrOpenSimID)
+            if (queryTargetID.Equals(Constants.m_MrOpenSimID))
                 return;
 
             ScenePresence p = FindPresence(queryTargetID);
-            if (p != null && p.IsNPC)
+            if (p is not null && p.IsNPC)
             {
-                remoteClient.SendAgentAlertMessage(
-                        "Notes for NPCs not available", false);
+                remoteClient.SendAgentAlertMessage("Notes for NPCs not available", false);
                 return;
             }
 
-            UserProfileNotes note = new UserProfileNotes();
+            UserProfileNotes note = new()
+            {
+                UserId = remoteClient.AgentId,
+                TargetId = queryTargetID,
+                Notes = queryNotes
+            };
 
-            note.UserId = remoteClient.AgentId;
-            note.TargetId = queryTargetID;
-            note.Notes = queryNotes;
-
-            string serverURI = string.Empty;
-            GetUserProfileServerURI(remoteClient.AgentId, out serverURI);
+            GetUserProfileServerURI(remoteClient.AgentId, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
                 return;
 
@@ -1358,14 +1496,14 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         public void UpdateUserPreferences(bool imViaEmail, bool visible, IClientAPI remoteClient)
         {
-            UserPreferences pref = new UserPreferences();
+            UserPreferences pref = new()
+            {
+                UserId = remoteClient.AgentId,
+                IMViaEmail = imViaEmail,
+                Visible = visible
+            };
 
-            pref.UserId = remoteClient.AgentId;
-            pref.IMViaEmail = imViaEmail;
-            pref.Visible = visible;
-
-            string serverURI = string.Empty;
-            bool foreign = GetUserProfileServerURI(remoteClient.AgentId, out serverURI);
+            _ = GetUserProfileServerURI(remoteClient.AgentId, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
                 return;
 
@@ -1386,20 +1524,17 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         public void UserPreferencesRequest(IClientAPI remoteClient)
         {
-            UserPreferences pref = new UserPreferences();
 
-            pref.UserId = remoteClient.AgentId;
-
-            string serverURI = string.Empty;
-            bool foreign = GetUserProfileServerURI(remoteClient.AgentId, out serverURI);
+            GetUserProfileServerURI(remoteClient.AgentId, out string serverURI);
             if(string.IsNullOrWhiteSpace(serverURI))
                 return;
 
+            UserPreferences pref = new() { UserId = remoteClient.AgentId };
             object Pref = (object)pref;
             if(!rpc.JsonRpcRequest(ref Pref, "user_preferences_request", serverURI, UUID.Random().ToString()))
             {
-//                m_log.InfoFormat("[PROFILES]: UserPreferences request error");
-//                remoteClient.SendAgentAlertMessage("Error requesting preferences", false);
+                //m_log.InfoFormat("[PROFILES]: UserPreferences request error");
+                //remoteClient.SendAgentAlertMessage("Error requesting preferences", false);
                 return;
             }
             pref = (UserPreferences) Pref;
@@ -1449,21 +1584,20 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
 
             if(!rpc.JsonRpcRequest(ref Param, "avatar_interests_update", serverURI, UUID.Random().ToString()))
             {
-                remoteClient.SendAgentAlertMessage(
-                        "Error updating interests", false);
+                remoteClient.SendAgentAlertMessage("Error updating interests", false);
                 return;
             }
 
             // flush cache
-            UserProfileCacheEntry uce = null;
             lock(m_profilesCache)
             {
-                if(m_profilesCache.TryGetValue(remoteClient.AgentId, out uce) && uce != null)
+                if(m_profilesCache.TryGetValue(remoteClient.AgentId, out UserProfileCacheEntry uce) && uce is not null)
                 {
                     uce.props = null;
+                    uce.ClientsWaitingProps = null;
                 }
             }
-
+            RequestAvatarProperties(remoteClient, remoteClient.AgentId);
         }
 
         public void RequestAvatarProperties(IClientAPI remoteClient, UUID avatarID)
@@ -1485,7 +1619,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 return;
             }
             ScenePresence p = FindPresence(avatarID);
-            if (p != null && p.IsNPC)
+            if (p is not null && p.IsNPC)
             {
                 remoteClient.SendAvatarProperties(avatarID, ((INPC)(p.ControllingClient)).profileAbout, ((INPC)(p.ControllingClient)).Born,
                       Utils.StringToBytes("Non Player Character (NPC)"), "NPCs have no life", 0x10,
@@ -1495,18 +1629,19 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 return;
             }
             UserProfileProperties props;
-            UserProfileCacheEntry uce = null;
             lock(m_profilesCache)
             {
-                if(m_profilesCache.TryGetValue(avatarID, out uce) && uce != null)
+                if(m_profilesCache.TryGetValue(avatarID, out UserProfileCacheEntry uce) && uce is not null)
                 {
-                    if(uce.props != null)
+                    if(uce.props is not null)
                     {
                         props = uce.props;
                         uint cflags = uce.flags;
-                        // if on same region force online
-                        if(p != null && !p.IsDeleted)
-                            cflags |= 0x10;
+
+                        if (IsFriendOnline(remoteClient, avatarID))
+                            cflags |= (uint)ProfileFlags.Online;
+                        else
+                            cflags &= (uint)~ProfileFlags.Online;
 
                         remoteClient.SendAvatarProperties(props.UserId, props.AboutText,
                             uce.born, uce.membershipType , props.FirstLifeText, cflags,
@@ -1515,7 +1650,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                         remoteClient.SendAvatarInterestsReply(props.UserId, (uint)props.WantToMask,
                             props.WantToText, (uint)props.SkillsMask,
                             props.SkillsText, props.Language);
-                        if(uce.avatarGroups != null)
+                        if(uce.avatarGroups is not null)
                             remoteClient.SendAvatarGroupsReply(avatarID, uce.avatarGroups);
                         return;
                     }
@@ -1530,137 +1665,60 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 }
                 else
                 {
-                    uce = new UserProfileCacheEntry();
-                    uce.ClientsWaitingProps = new HashSet<IClientAPI>();
+                    uce = new UserProfileCacheEntry { ClientsWaitingProps = new HashSet<IClientAPI>() };
                     uce.ClientsWaitingProps.Add(remoteClient);
                     m_profilesCache.AddOrUpdate(avatarID, uce, PROFILECACHEEXPIRE);
                 }
             }
 
-            AsyncPropsRequest req = new AsyncPropsRequest();
-            req.client = remoteClient;
-            req.presence = p;
-            req.agent = avatarID;
-            req.reqtype = 0;
-
-            m_asyncRequests.Push(req);
-
-            if (Monitor.TryEnter(m_asyncRequestsLock))
+            AsyncPropsRequest req = new()
             {
-                if (!m_asyncRequestsRunning)
+                client = remoteClient,
+                presence = p,
+                agent = avatarID,
+                reqtype = 0
+            };
+
+            if(m_userManagementModule.IsLocalGridUser(avatarID))
+            {
+                m_asyncLocalRequests.Push(req);
+
+                if (Monitor.TryEnter(m_asyncLocalRequestsLock))
                 {
-                    m_asyncRequestsRunning = true;
-                    Util.FireAndForget(x => ProcessRequests());
+                    try
+                    {
+                        if (!m_asyncLocalRequestsRunning)
+                        {
+                            m_asyncLocalRequestsRunning = true;
+                            Util.FireAndForget(x => ProcessLocalRequests());
+                        }
+                    }
+                    finally
+                    {
+                        Monitor.Exit(m_asyncLocalRequestsLock);
+                    }
                 }
-                Monitor.Exit(m_asyncRequestsLock);
-            }
-
-            /*
-            string serverURI = string.Empty;
-            bool foreign = GetUserProfileServerURI(avatarID, out serverURI);
-
-            UserAccount account = null;
-            Dictionary<string,object> userInfo;
-
-            if (!foreign)
-            {
-                account = Scene.UserAccountService.GetUserAccount(Scene.RegionInfo.ScopeID, avatarID);
             }
             else
             {
-                userInfo = new Dictionary<string, object>();
-            }
+                m_asyncHGRequests.Push(req);
 
-            Byte[] membershipType = new Byte[1];
-            string born = string.Empty;
-            uint flags = 0x00;
-
-            if (null != account)
-            {
-                if (account.UserTitle.Length == 0)
-                    membershipType[0] = (Byte)((account.UserFlags & 0xf00) >> 8);
-                else
-                    membershipType = Utils.StringToBytes(account.UserTitle);
-
-                born = Util.ToDateTime(account.Created).ToString(
-                                  "M/d/yyyy", CultureInfo.InvariantCulture);
-                flags = (uint)(account.UserFlags & 0xff);
-            }
-            else
-            {
-                if (GetUserAccountData(avatarID, out userInfo) == true)
+                if (Monitor.TryEnter(m_asyncHGRequestsLock))
                 {
-                    if ((string)userInfo["user_title"].Length == 0)
-                        membershipType[0] = (Byte)(((Byte)userInfo["user_flags"] & 0xf00) >> 8);
-                    else
-                        membershipType = Utils.StringToBytes((string)userInfo["user_title"]);
-
-                    int val_born = (int)userInfo["user_created"];
-                    if(val_born != 0)
-                        born = Util.ToDateTime(val_born).ToString(
-                                  "M/d/yyyy", CultureInfo.InvariantCulture);
-
-                    // picky, picky
-                    int val_flags = (int)userInfo["user_flags"];
-                    flags = (uint)(val_flags & 0xff);
+                    try
+                    {
+                        if (!m_asyncHGRequestsRunning)
+                        {
+                            m_asyncHGRequestsRunning = true;
+                            Util.FireAndForget(x => ProcessHGRequests());
+                        }
+                    }
+                    finally
+                    {
+                        Monitor.Exit(m_asyncHGRequestsLock);
+                    }
                 }
             }
-
-            props = new UserProfileProperties();
-            props.UserId = avatarID;
-
-            string result = string.Empty;
-            if(!GetProfileData(ref props, foreign, serverURI, out result))
-            {
-                props.AboutText ="Profile not available at this time. User may still be unknown to this grid";
-            }
-
-            if(!m_allowUserProfileWebURLs)
-                props.WebUrl ="";
-
-            HashSet<IClientAPI> clients;
-            lock(m_profilesCache)
-            {
-                if(!m_profilesCache.TryGetValue(props.UserId, out uce) || uce == null)
-                    uce = new UserProfileCacheEntry();
-                uce.props = props;
-                uce.born = born;
-                uce.membershipType = membershipType;
-                uce.flags = flags;
-                clients = uce.ClientsWaitingProps;
-                uce.ClientsWaitingProps = null;
-                m_profilesCache.AddOrUpdate(props.UserId, uce, PROFILECACHEEXPIRE);
-            }
-
-            // if on same region force online
-            if(p != null && !p.IsDeleted)
-                flags |= 0x10;
-
-            if(clients == null)
-            {
-                remoteClient.SendAvatarProperties(props.UserId, props.AboutText, born, membershipType , props.FirstLifeText, flags,
-                                              props.FirstLifeImageId, props.ImageId, props.WebUrl, props.PartnerId);
-
-                remoteClient.SendAvatarInterestsReply(props.UserId, (uint)props.WantToMask, props.WantToText,
-                                             (uint)props.SkillsMask, props.SkillsText, props.Language);
-            }
-            else
-            {
-                if(!clients.Contains(remoteClient))
-                    clients.Add(remoteClient);
-                foreach(IClientAPI cli in clients)
-                {
-                    if(!cli.IsActive)
-                        continue;
-                    cli.SendAvatarProperties(props.UserId, props.AboutText, born, membershipType , props.FirstLifeText, flags,
-                                              props.FirstLifeImageId, props.ImageId, props.WebUrl, props.PartnerId);
-
-                    cli.SendAvatarInterestsReply(props.UserId, (uint)props.WantToMask, props.WantToText,
-                                             (uint)props.SkillsMask, props.SkillsText, props.Language);
-
-                }
-            }
-            */
         }
 
         /// <summary>
@@ -1672,46 +1730,33 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// <param name='newProfile'>
         /// New profile.
         /// </param>
-        public void AvatarPropertiesUpdate(IClientAPI remoteClient, UserProfileData newProfile)
+        public void AvatarPropertiesUpdate(IClientAPI remoteClient, UserProfileProperties newProfile)
         {
-            if (remoteClient.AgentId == newProfile.ID)
+            GetUserProfileServerURI(remoteClient.AgentId, out string serverURI);
+            if (string.IsNullOrWhiteSpace(serverURI))
+                return;
+
+            if (!m_allowUserProfileWebURLs)
+                newProfile.WebUrl = string.Empty;
+
+            object Prop = newProfile;
+            if(!rpc.JsonRpcRequest(ref Prop, "avatar_properties_update", serverURI, UUID.Random().ToString()))
             {
-                UserProfileProperties prop = new UserProfileProperties();
-
-                prop.UserId = remoteClient.AgentId;
-                prop.WebUrl = newProfile.ProfileUrl;
-                prop.ImageId = newProfile.Image;
-                prop.AboutText = newProfile.AboutText;
-                prop.FirstLifeImageId = newProfile.FirstLifeImage;
-                prop.FirstLifeText = newProfile.FirstLifeAboutText;
-
-                if(!m_allowUserProfileWebURLs)
-                    prop.WebUrl ="";
-
-                string serverURI = string.Empty;
-                GetUserProfileServerURI(remoteClient.AgentId, out serverURI);
-
-                object Prop = prop;
-
-                if(!rpc.JsonRpcRequest(ref Prop, "avatar_properties_update", serverURI, UUID.Random().ToString()))
-                {
-                    remoteClient.SendAgentAlertMessage(
-                            "Error updating properties", false);
-                    return;
-                }
-
-                // flush cache
-                UserProfileCacheEntry uce = null;
-                lock(m_profilesCache)
-                {
-                    if(m_profilesCache.TryGetValue(remoteClient.AgentId, out uce) && uce != null)
-                    {
-                        uce.props = null;
-                    }
-                }
-
-                RequestAvatarProperties(remoteClient, newProfile.ID);
+                remoteClient.SendAgentAlertMessage("Error updating properties", false);
+                return;
             }
+
+            // flush cache
+            lock(m_profilesCache)
+            {
+                if(m_profilesCache.TryGetValue(remoteClient.AgentId, out UserProfileCacheEntry uce) && uce is not null)
+                {
+                    uce.props = null;
+                    uce.ClientsWaitingProps = null;
+                }
+            }
+
+            RequestAvatarProperties(remoteClient, remoteClient.AgentId);
         }
 
         /// <summary>
@@ -1722,7 +1767,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </returns>
         bool GetProfileData(ref UserProfileProperties properties, bool foreign, string serverURI, out string message)
         {
-            if (String.IsNullOrEmpty(serverURI))
+            if (string.IsNullOrEmpty(serverURI))
             {
                 message = "User profile service unknown at this time";
                 return false;
@@ -1737,17 +1782,14 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 {
                     try
                     {
-                        OpenProfileClient client = new OpenProfileClient(serverURI);
+                        OpenProfileClient client = new(serverURI);
                         if (client.RequestAvatarPropertiesUsingOpenProfile(ref properties))
                             secondChanceSuccess = true;
                     }
                     catch (Exception e)
                     {
                         m_log.Debug(
-                            string.Format(
-                                "[PROFILES]: Request using the OpenProfile API for user {0} to {1} failed",
-                                properties.UserId, serverURI),
-                            e);
+                                $"[PROFILES]: Request using the OpenProfile API for user {properties.UserId} to {serverURI} failed: {e.Message}");
 
                         // Allow the return 'message' to say "JsonRpcRequest" and not "OpenProfile", because
                         // the most likely reason that OpenProfile failed is that the remote server
@@ -1757,8 +1799,8 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
 
                 if (!secondChanceSuccess)
                 {
-                    message = string.Format("JsonRpcRequest for user {0} to {1} failed", properties.UserId, serverURI);
-                    m_log.DebugFormat("[PROFILES]: {0}", message);
+                    message = $"JsonRpcRequest for user {properties.UserId} to {serverURI} failed";
+                    m_log.Debug($"[PROFILES]: {message}");
                     return false;
                 }
             }
@@ -1792,21 +1834,21 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         bool GetUserAccountData(UUID userID, out UserAccount account)
         {
             account = null;
-            if (UserManagementModule.IsLocalGridUser(userID))
+            if (m_userManagementModule.IsLocalGridUser(userID))
             {
                 // Is local
                 IUserAccountService uas = Scene.UserAccountService;
                 account = uas.GetUserAccount(Scene.RegionInfo.ScopeID, userID);
-                return account != null;
+                return account is not null;
             }
             else
             {
                 // Is Foreign
-                string home_url = UserManagementModule.GetUserServerURL(userID, "HomeURI", out bool recentFailedWeb);
-                if (recentFailedWeb || String.IsNullOrEmpty(home_url))
+                string home_url = m_userManagementModule.GetUserServerURL(userID, "HomeURI", out bool recentFailedWeb);
+                if (recentFailedWeb || string.IsNullOrEmpty(home_url))
                     return false;
 
-                UserAgentServiceConnector uConn = new UserAgentServiceConnector(home_url);
+                UserAgentServiceConnector uConn = new(home_url);
 
                 Dictionary<string, object> info;
                 try
@@ -1816,7 +1858,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
                 catch (Exception e)
                 {
                     m_log.Debug("[PROFILES]: GetUserInfo call failed ", e);
-                    UserManagementModule.UserWebFailed(userID);
+                    m_userManagementModule.UserWebFailed(userID);
                     return false;
                 }
 
@@ -1849,11 +1891,16 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         bool GetUserProfileServerURI(UUID userID, out string serverURI)
         {
-            if (!UserManagementModule.IsLocalGridUser(userID))
+            if (!m_userManagementModule.IsLocalGridUser(userID))
             {
-                serverURI = UserManagementModule.GetUserServerURL(userID, "ProfileServerURI", out bool failed);
-                if(failed)
+                if(!m_thisGridInfo.HasHGConfig)
                     serverURI = string.Empty;
+                else
+                {
+                    serverURI = m_userManagementModule.GetUserServerURL(userID, "ProfileServerURI", out bool failed);
+                    if(failed)
+                        serverURI = string.Empty;
+                }
                 // Is Foreign
                 return true;
             }
@@ -1870,7 +1917,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
             if(imageID.IsZero())
                 return;
 
-            string assetServerURI = UserManagementModule.GetUserServerURL(agent, "AssetServerURI");
+            string assetServerURI = m_userManagementModule.GetUserServerURL(agent, "AssetServerURI");
             if(string.IsNullOrWhiteSpace(assetServerURI))
                 return;
 
@@ -1888,17 +1935,36 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         ScenePresence FindPresence(UUID clientID)
         {
-            ScenePresence p;
-
-            p = Scene.GetScenePresence(clientID);
-            if (p != null && !p.IsChildAgent)
+            ScenePresence p = Scene.GetScenePresence(clientID);
+            if (p is not null && !p.IsChildAgent)
                 return p;
 
             return null;
         }
-        #endregion Util
 
-        #region Web Util
+        public virtual bool IsFriendOnline(IClientAPI client, UUID agent)
+        {
+            // if on same region force online
+            ScenePresence p = Scene.GetScenePresence(agent);
+            if (p is not null && !p.IsChildAgent && !p.IsDeleted)
+                return true;
+
+            IFriendsModule friendsModule = Scene.RequestModuleInterface<IFriendsModule>();
+            if (friendsModule is not null && friendsModule.IsFriendOnline(client.AgentId, agent))
+                return true;
+
+            if(client.SceneAgent is ScenePresence sp && sp.IsViewerUIGod)
+            {
+                Services.Interfaces.PresenceInfo[] pi = Scene.PresenceService?.GetAgents([agent.ToString()]);
+                return pi is not null && pi.Length > 0;
+            }
+
+            return false;
+         }
+   
+    #endregion Util
+
+    #region Web Util
         /// <summary>
         /// Sends json-rpc request with a serializable type.
         /// </summary>
@@ -1919,73 +1985,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         bool JsonRpcRequest(ref object parameters, string method, string uri, string jsonId)
         {
-            if (jsonId == null)
-                throw new ArgumentNullException ("jsonId");
-            if (uri == null)
-                throw new ArgumentNullException ("uri");
-            if (method == null)
-                throw new ArgumentNullException ("method");
-            if (parameters == null)
-                throw new ArgumentNullException ("parameters");
-
-            // Prep our payload
-            OSDMap json = new OSDMap();
-
-            json.Add("jsonrpc", OSD.FromString("2.0"));
-            json.Add("id", OSD.FromString(jsonId));
-            json.Add("method", OSD.FromString(method));
-
-            json.Add("params", OSD.SerializeMembers(parameters));
-
-            string jsonRequestData = OSDParser.SerializeJsonString(json);
-            byte[] content = Encoding.UTF8.GetBytes(jsonRequestData);
-
-            HttpWebRequest webRequest = (HttpWebRequest)WebRequest.Create(uri);
-
-            webRequest.ContentType = "application/json-rpc";
-            webRequest.Method = "POST";
-
-            WebResponse webResponse = null;
-            try
-            {
-                using(Stream dataStream = webRequest.GetRequestStream())
-                    dataStream.Write(content,0,content.Length);
-
-                webResponse = webRequest.GetResponse();
-            }
-            catch (WebException e)
-            {
-                Console.WriteLine("Web Error" + e.Message);
-                Console.WriteLine ("Please check input");
-                return false;
-            }
-
-            OSDMap mret = new OSDMap();
-
-            using (Stream rstream = webResponse.GetResponseStream())
-            {
-                try
-                {
-                    mret = (OSDMap)OSDParser.DeserializeJson(rstream);
-                }
-                catch (Exception e)
-                {
-                    m_log.DebugFormat("[PROFILES]: JsonRpcRequest Error {0} - remote user with legacy profiles?", e.Message);
-                    if (webResponse != null)
-                        webResponse.Close();
-                    return false;
-                }
-            }
-
-            if (webResponse != null)
-                webResponse.Close();
-
-            if (mret.ContainsKey("error"))
-                return false;
-
-            // get params...
-            OSD.DeserializeMembers(ref parameters, (OSDMap) mret["result"]);
-            return true;
+            return rpc?.JsonRpcRequest(ref parameters, method, uri, jsonId) ?? false;
         }
 
         /// <summary>
@@ -2008,68 +2008,7 @@ namespace OpenSim.Region.CoreModules.Avatar.UserProfiles
         /// </param>
         bool JsonRpcRequest(ref OSD data, string method, string uri, string jsonId)
         {
-            OSDMap map = new OSDMap();
-
-            map["jsonrpc"] = "2.0";
-            if(string.IsNullOrEmpty(jsonId))
-                map["id"] = UUID.Random().ToString();
-            else
-                map["id"] = jsonId;
-
-            map["method"] = method;
-            map["params"] = data;
-
-            string jsonRequestData = OSDParser.SerializeJsonString(map);
-            byte[] content = Encoding.UTF8.GetBytes(jsonRequestData);
-
-            HttpWebRequest webRequest = (HttpWebRequest)WebRequest.Create(uri);
-            webRequest.ContentType = "application/json-rpc";
-            webRequest.Method = "POST";
-
-            WebResponse webResponse = null;
-            try
-            {
-                using(Stream dataStream = webRequest.GetRequestStream())
-                    dataStream.Write(content,0,content.Length);
-
-                webResponse = webRequest.GetResponse();
-            }
-            catch (WebException e)
-            {
-                Console.WriteLine("Web Error" + e.Message);
-                Console.WriteLine ("Please check input");
-                return false;
-            }
-
-            OSDMap response = new OSDMap();
-
-            using (Stream rstream = webResponse.GetResponseStream())
-            {
-                try
-                {
-                    response = (OSDMap)OSDParser.DeserializeJson(rstream);
-                }
-                catch (Exception e)
-                {
-                    m_log.DebugFormat("[PROFILES]: JsonRpcRequest Error {0} - remote user with legacy profiles?", e.Message);
-                    if (webResponse != null)
-                        webResponse.Close();
-                    return false;
-                }
-            }
-
-            if (webResponse != null)
-                webResponse.Close();
-
-            if(response.ContainsKey("error"))
-            {
-                data = response["error"];
-                return false;
-            }
-
-            data = response;
-
-            return true;
+            return rpc?.JsonRpcRequest(ref data, method, uri, jsonId) ?? false;
         }
         #endregion Web Util
     }

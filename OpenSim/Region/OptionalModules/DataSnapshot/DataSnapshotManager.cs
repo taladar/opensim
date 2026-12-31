@@ -30,7 +30,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Reflection;
 using System.Threading;
 using System.Text;
@@ -43,6 +42,7 @@ using OpenSim.Framework;
 using OpenSim.Region.DataSnapshot.Interfaces;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
+using System.Net.Http;
 
 namespace OpenSim.Region.DataSnapshot
 {
@@ -53,7 +53,7 @@ namespace OpenSim.Region.DataSnapshot
         //Information from config
         private bool m_enabled = false;
         private bool m_configLoaded = false;
-        private List<string> m_disabledModules = new List<string>();
+
         private Dictionary<string, string> m_gridinfo = new Dictionary<string, string>();
         private string m_snapsDir = "DataSnapshot";
         private string m_exposure_level = "minimum";
@@ -145,11 +145,6 @@ namespace OpenSim.Region.DataSnapshot
                         // New way of spec'ing data services, one per line
                         AddDataServicesVars(config.Configs["DataSnapshot"]);
 
-                        String[] annoying_string_array = config.Configs["DataSnapshot"].GetString("disable_modules", "").Split(".".ToCharArray());
-                        foreach (String bloody_wanker in annoying_string_array)
-                        {
-                            m_disabledModules.Add(bloody_wanker);
-                        }
                         m_lastUpdate = Environment.TickCount;
                     }
                     catch (Exception)
@@ -298,7 +293,7 @@ namespace OpenSim.Region.DataSnapshot
         private void AddDataServicesVars(IConfig config)
         {
             // Make sure the services given this way aren't in m_dataServices already
-            List<string> servs = new List<string>(m_dataServices.Split(new char[] { ';' }));
+            List<string> servs = new(m_dataServices.Split(';'));
 
             StringBuilder sb = new StringBuilder();
             string[] keys = config.GetKeys();
@@ -310,7 +305,7 @@ namespace OpenSim.Region.DataSnapshot
                 {
                     string keyValue = config.GetString(serviceKey, string.Empty).Trim();
                     if (!servs.Contains(keyValue))
-                        sb.Append(keyValue).Append(";");
+                        sb.Append(keyValue).Append(';');
                 }
             }
 
@@ -363,7 +358,7 @@ namespace OpenSim.Region.DataSnapshot
             }
             catch (XmlException e)
             {
-                m_log.Warn("[DATASNAPSHOT]: XmlException while trying to load snapshot: " + e.ToString());
+                m_log.Warn("[DATASNAPSHOT]: XmlException while trying to load snapshot: " + e.Message);
                 requestedSnap = GetErrorMessage(regionName, e);
             }
             catch (Exception e)
@@ -403,10 +398,8 @@ namespace OpenSim.Region.DataSnapshot
         private void NotifyDataServices(string servicesStr, string serviceName)
         {
             Stream reply = null;
-            string delimStr = ";";
-            char [] delimiter = delimStr.ToCharArray();
 
-            string[] services = servicesStr.Split(delimiter, StringSplitOptions.RemoveEmptyEntries);
+            string[] services = servicesStr.Split(';', StringSplitOptions.RemoveEmptyEntries);
 
             for (int i = 0; i < services.Length; i++)
             {
@@ -423,16 +416,16 @@ namespace OpenSim.Region.DataSnapshot
                         using(reply = cli.Request(null))
                         {
                             byte[] response = new byte[1024];
-                            reply.Read(response, 0, 1024);
+                            reply.ReadExactly(response, 0, 1024);
                         }
                     }
-                    catch (WebException)
+                    catch (HttpRequestException)
                     {
                         m_log.Warn("[DATASNAPSHOT]: Unable to notify " + url);
                     }
                     catch (Exception e)
                     {
-                        m_log.Warn("[DATASNAPSHOT]: Ignoring unknown exception " + e.ToString());
+                        m_log.Warn("[DATASNAPSHOT]: Ignoring unknown exception " + e.Message);
                     }
 
                     // This is not quite working, so...

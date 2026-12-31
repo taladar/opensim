@@ -48,7 +48,7 @@ namespace OpenSim.Capabilities.Handlers
         private static readonly ILog m_log =
                    LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-        private static readonly Dictionary<string, AssetType> queryTypes = new Dictionary<string, AssetType>()
+        private static readonly Dictionary<string, AssetType> queryTypes = new()
         {
             {"texture_id", AssetType.Texture},
             {"sound_id", AssetType.Sound},
@@ -68,7 +68,8 @@ namespace OpenSim.Capabilities.Handlers
             {"animatn_id", AssetType.Animation},
             {"gesture_id", AssetType.Gesture},
             {"mesh_id", AssetType.Mesh},
-            {"settings_id", AssetType.Settings}
+            {"settings_id", AssetType.Settings},
+            {"material_id", AssetType.Material}
         };
 
         private IAssetService m_assetService;
@@ -92,7 +93,7 @@ namespace OpenSim.Capabilities.Handlers
 
             response.StatusCode = (int)HttpStatusCode.BadRequest;
 
-            var queries = req.QueryAsDictionary;
+            Dictionary<string, string> queries = req.QueryAsDictionary;
             if(queries.Count == 0)
                 return;
 
@@ -118,8 +119,7 @@ namespace OpenSim.Capabilities.Handlers
             if (string.IsNullOrEmpty(assetStr))
                 return;
 
-            UUID assetID = UUID.Zero;
-            if(!UUID.TryParse(assetStr, out assetID))
+            if(!UUID.TryParse(assetStr, out UUID assetID))
                 return;
 
             ManualResetEventSlim done = new ManualResetEventSlim(false);

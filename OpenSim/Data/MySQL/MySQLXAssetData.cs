@@ -231,27 +231,20 @@ namespace OpenSim.Data.MySQL
                             asset.Description, asset.ID, asset.Description.Length, assetDescription.Length);
                     }
 
+                    byte[] data;
                     if (m_enableCompression)
                     {
-                        MemoryStream outputStream = new MemoryStream();
-
-                        using (GZipStream compressionStream = new GZipStream(outputStream, CompressionMode.Compress, false))
-                        {
-//                            Console.WriteLine(WebUtil.CopyTo(new MemoryStream(asset.Data), compressionStream, int.MaxValue));
-                            // We have to close the compression stream in order to make sure it writes everything out to the underlying memory output stream.
-                            compressionStream.Close();
-                            byte[] compressedData = outputStream.ToArray();
-                            asset.Data = compressedData;
-                        }
+                        using MemoryStream inMs = new(asset.Data);
+                        using MemoryStream outputStream = new();
+                        using GZipStream compressionStream = new(outputStream, CompressionMode.Compress);
+                        inMs.CopyTo(compressionStream);
+                        compressionStream.Flush();
+                        data = outputStream.ToArray();
                     }
+                    else
+                        data = asset.Data;
 
-                    byte[] hash;
-                    using (HashAlgorithm hasher = new SHA256CryptoServiceProvider())
-                        hash = hasher.ComputeHash(asset.Data);
-
-//                        m_log.DebugFormat(
-//                            "[XASSET DB]: Compressed data size for {0} {1}, hash {2} is {3}",
-//                            asset.ID, asset.Name, hash, compressedData.Length);
+                    byte[] hash = SHA256.HashData(data);
 
                     try
                     {
@@ -297,7 +290,7 @@ namespace OpenSim.Data.MySQL
                                     dbcon))
                             {
                                 cmd.Parameters.AddWithValue("?Hash", hash);
-                                cmd.Parameters.AddWithValue("?Data", asset.Data);
+                                cmd.Parameters.AddWithValue("?Data", data);
                                 cmd.ExecuteNonQuery();
                             }
                         }
@@ -408,12 +401,12 @@ namespace OpenSim.Data.MySQL
         public bool[] AssetsExist(UUID[] uuids)
         {
             if (uuids.Length == 0)
-                return new bool[0];
+                return [];
 
             HashSet<UUID> exists = new HashSet<UUID>();
 
             string ids = "'" + string.Join("','", uuids) + "'";
-            string sql = string.Format("SELECT ID FROM assets WHERE ID IN ({0})", ids);
+            string sql = $"SELECT ID FROM XAssetsMeta WHERE ID IN ({ids})";
 
             using (MySqlConnection dbcon = new MySqlConnection(m_connectionString))
             {

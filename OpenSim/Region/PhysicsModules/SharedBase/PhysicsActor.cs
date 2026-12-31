@@ -28,7 +28,7 @@
 using log4net;
 using System;
 using System.Collections.Generic;
-using System.Reflection;
+using System.Runtime.InteropServices;
 using OpenSim.Framework;
 using OpenMetaverse;
 
@@ -55,12 +55,20 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
         Absolute
     }
 
-    public struct CameraData
+    public class CameraData
     {
         public Quaternion CameraRotation;
         public Vector3 CameraAtAxis;
         public bool MouseLook;
-        public bool Valid;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 16)]
+    public struct AABB2D
+    {
+        public float minx;
+        public float maxx;
+        public float miny;
+        public float maxy;
     }
 
     public struct ContactPoint
@@ -129,26 +137,22 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
 
         public void AddCollider(uint localID, ContactPoint contact)
         {
-            if (!m_objCollisionList.ContainsKey(localID))
+            ref ContactPoint curcp = ref CollectionsMarshal.GetValueRefOrAddDefault(m_objCollisionList, localID, out bool ex);
+            if (ex)
             {
-                m_objCollisionList.Add(localID, contact);
+                if (curcp.PenetrationDepth < contact.PenetrationDepth)
+                {
+                    if (Math.Abs(curcp.PenetrationDepth) > Math.Abs(contact.RelativeSpeed))
+                        contact.RelativeSpeed = curcp.PenetrationDepth;
+                    curcp = contact;
+                }
+                else if (MathF.Abs(curcp.RelativeSpeed) < MathF.Abs(contact.RelativeSpeed))
+                {
+                    curcp.RelativeSpeed = contact.RelativeSpeed;
+                }
             }
             else
-            {
-                float lastVel = m_objCollisionList[localID].RelativeSpeed;
-                if (m_objCollisionList[localID].PenetrationDepth < contact.PenetrationDepth)
-                {
-                    if(Math.Abs(lastVel) > Math.Abs(contact.RelativeSpeed))
-                        contact.RelativeSpeed = lastVel;
-                    m_objCollisionList[localID] = contact;
-                }
-                else if(Math.Abs(lastVel) < Math.Abs(contact.RelativeSpeed))
-                {
-                    ContactPoint tmp = m_objCollisionList[localID];
-                    tmp.RelativeSpeed = contact.RelativeSpeed;
-                    m_objCollisionList[localID] = tmp;
-                }
-            }
+                curcp = contact;
         }
 
         /// <summary>
@@ -160,9 +164,12 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
         }
     }
 
+
+
+
     public abstract class PhysicsActor
     {
-//        private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
+        //private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         public delegate void RequestTerseUpdate();
         public delegate void CollisionUpdate(EventArgs e);
@@ -186,15 +193,11 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
         public event OutOfBounds OnOutOfBounds;
 #pragma warning restore 67
 
+
         public CameraData TryGetCameraData()
         {
             GetCameraData handler = OnPhysicsRequestingCameraData;
-            if (handler != null)
-            {
-                return handler();
-            }
-
-            return new CameraData { Valid = false };
+            return (handler == null) ? null : handler();
         }
 
         public static PhysicsActor Null
@@ -209,6 +212,7 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
             cdata.mu = 0;
             cdata.bounce = 0;
         }
+
 
         public abstract bool Stopped { get; }
 
@@ -231,7 +235,7 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
 
         public abstract PrimitiveBaseShape Shape { set; }
 
-        uint m_baseLocalID;
+        public uint m_baseLocalID;
         public virtual uint LocalID
         {
             set { m_baseLocalID = value; }
@@ -267,38 +271,17 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
 
         public virtual void RequestPhysicsterseUpdate()
         {
-            // Make a temporary copy of the event to avoid possibility of
-            // a race condition if the last subscriber unsubscribes
-            // immediately after the null check and before the event is raised.
-            RequestTerseUpdate handler = OnRequestTerseUpdate;
-
-            if (handler != null)
-            {
-                handler();
-            }
+            OnRequestTerseUpdate?.Invoke();
         }
 
         public virtual void RaiseOutOfBounds(Vector3 pos)
         {
-            // Make a temporary copy of the event to avoid possibility of
-            // a race condition if the last subscriber unsubscribes
-            // immediately after the null check and before the event is raised.
-            OutOfBounds handler = OnOutOfBounds;
-
-            if (handler != null)
-            {
-                handler(pos);
-            }
+            OnOutOfBounds?.Invoke(pos);
         }
 
         public virtual void SendCollisionUpdate(EventArgs e)
         {
-            CollisionUpdate handler = OnCollisionUpdate;
-
-//            m_log.DebugFormat("[PHYSICS ACTOR]: Sending collision for {0}", LocalID);
-
-            if (handler != null)
-                handler(e);
+            OnCollisionUpdate?.Invoke(e);
         }
 
         public virtual void SetMaterial (int material) { }
@@ -432,7 +415,7 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
         public abstract bool IsColliding { get; set; }
         public abstract bool CollidingGround { get; set; }
         public abstract bool CollidingObj { get; set; }
-        public abstract bool FloatOnWater { set; }
+        public virtual bool FloatOnWater { set { return; } }
         public abstract Vector3 RotationalVelocity { get; set; }
         public abstract bool Kinematic { get; set; }
         public abstract float Buoyancy { get; set; }
@@ -456,6 +439,7 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
         public abstract float APIDDamping { set;}
 
         public abstract void AddForce(Vector3 force, bool pushforce);
+        public abstract void AvatarJump(float forceZ);
         public abstract void AddAngularForce(Vector3 force, bool pushforce);
         public abstract void SetMomentum(Vector3 momentum);
         public abstract void SubscribeEvents(int ms);
@@ -467,11 +451,13 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
 
         public virtual PhysicsInertiaData GetInertiaData()
         {
-            PhysicsInertiaData data = new PhysicsInertiaData();
-            data.TotalMass = this.Mass;
-            data.CenterOfMass = CenterOfMass - Position;
-            data.Inertia = Vector3.Zero;
-            data.InertiaRotation = Vector4.Zero;
+            PhysicsInertiaData data = new()
+            {
+                TotalMass = Mass,
+                CenterOfMass = CenterOfMass - Position,
+                Inertia = Vector3.Zero,
+                InertiaRotation = Vector4.Zero
+            };
             return data;
         }
 
@@ -533,11 +519,6 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
         public override float Buoyancy
         {
             get { return 0f; }
-            set { return; }
-        }
-
-        public override bool  FloatOnWater
-        {
             set { return; }
         }
 
@@ -649,16 +630,11 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
             get { return (int)m_actorType; }
             set {
                 ActorTypes type = (ActorTypes)value;
-                switch (type)
+                m_actorType = type switch
                 {
-                    case ActorTypes.Ground:
-                    case ActorTypes.Water:
-                        m_actorType = type;
-                        break;
-                    default:
-                        m_actorType = ActorTypes.Unknown;
-                        break;
-                }
+                    ActorTypes.Ground or ActorTypes.Water => type,
+                    _ => ActorTypes.Unknown,
+                };
             }
         }
 
@@ -671,6 +647,7 @@ namespace OpenSim.Region.PhysicsModules.SharedBase
         public override void link(PhysicsActor obj) { }
         public override void delink() { }
         public override void LockAngularMotion(byte axislocks) { }
+        public override void AvatarJump(float forceZ) { }
         public override void AddForce(Vector3 force, bool pushforce) { }
         public override void AddAngularForce(Vector3 force, bool pushforce) { }
 

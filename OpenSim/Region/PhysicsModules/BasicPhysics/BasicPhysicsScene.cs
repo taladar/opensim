@@ -155,10 +155,6 @@ namespace OpenSim.Region.PhysicsModule.BasicPhysics
                 _actors.Remove(act);
         }
 
-        public override void AddPhysicsActorTaint(PhysicsActor prim)
-        {
-        }
-
         public override float Simulate(float timeStep)
         {
 //            Console.WriteLine("Simulating");
@@ -196,7 +192,7 @@ namespace OpenSim.Region.PhysicsModule.BasicPhysics
 
                 float terrainHeight = 0;
                 if (_heightMap != null)
-                    terrainHeight = _heightMap[(int)actor.Position.Y * (int)m_regionExtent.Y + (int)actor.Position.X];
+                    terrainHeight = _heightMap[(int)actor.Position.Y * (int)m_regionExtent.X + (int)actor.Position.X];
 
                 float height = terrainHeight + actor.Size.Z;
 //                Console.WriteLine("height {0}, actorPosition {1}", height, actorPosition);

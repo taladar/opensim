@@ -1,4 +1,5 @@
 ﻿using System;
+using OpenMetaverse;
 
 namespace OSHttpServer.Parser
 {
@@ -7,32 +8,7 @@ namespace OSHttpServer.Parser
     /// </summary>
     public class HeaderEventArgs : EventArgs
     {
-        /// <summary>
-        /// Initializes a new instance of the <see cref="HeaderEventArgs"/> class.
-        /// </summary>
-        /// <param name="name">Name of header.</param>
-        /// <param name="value">Header value.</param>
-        public HeaderEventArgs(string name, string value)
-        {
-            Name = name;
-            Value = value;
-        }
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="HeaderEventArgs"/> class.
-        /// </summary>
-        public HeaderEventArgs()
-        {
-        }
-
-        /// <summary>
-        /// Gets or sets header name.
-        /// </summary>
-        public string Name { get; set; }
-
-        /// <summary>
-        /// Gets or sets header value.
-        /// </summary>
-        public string Value { get; set; }
+        public osUTF8Slice Name;
+        public osUTF8Slice Value;
     }
 }

@@ -55,8 +55,8 @@ using OpenMetaverse;
 using OpenMetaverse.StructuredData;
 using Amib.Threading;
 using System.Collections.Concurrent;
-using System.Collections.Specialized;
-using System.Web;
+using System.Net.Http;
+using System.Security.Cryptography.X509Certificates;
 
 namespace OpenSim.Framework
 {
@@ -82,8 +82,8 @@ namespace OpenSim.Framework
 
         FoldedMask = 0x0f,
 
-        FoldingShift = 13 ,  // number of bit shifts from normal perm to folded or back (same as Transfer shift below)
-                             // when doing as a block
+        FoldingShift = 13,  // number of bit shifts from normal perm to folded or back (same as Transfer shift below)
+                            // when doing as a block
 
         Transfer = 1 << 13, // 0x02000
         Modify = 1 << 14,   // 0x04000
@@ -162,18 +162,35 @@ namespace OpenSim.Framework
         {
             LogThreadPool = 0;
             LogOverloads = true;
-            TimeStampClockPeriod = 1.0D/ (double)Stopwatch.Frequency;
+            TimeStampClockPeriod = 1.0D / (double)Stopwatch.Frequency;
             TimeStampClockPeriodMS = 1e3 * TimeStampClockPeriod;
-            m_log.InfoFormat("[UTIL] TimeStamp clock with period of {0}ms", Math.Round(TimeStampClockPeriodMS,6,MidpointRounding.AwayFromZero));
+            m_log.Info($"[UTIL] TimeStamp clock with period of {Math.Round(TimeStampClockPeriodMS, 6, MidpointRounding.AwayFromZero)}ms");
         }
 
         private static uint nextXferID = 5000;
-        private static readonly Random randomClass = new ThreadSafeRandom();
 
         // Get a list of invalid file characters (OS dependent)
-        private static readonly string regexInvalidFileChars = "[" + new String(Path.GetInvalidFileNameChars()) + "]";
-        private static readonly string regexInvalidPathChars = "[" + new String(Path.GetInvalidPathChars()) + "]";
-        private static readonly object XferLock = new object();
+        private static readonly string regexInvalidFileChars = $"[{new String(Path.GetInvalidFileNameChars())}]";
+        private static readonly string regexInvalidPathChars = $"[{new String(Path.GetInvalidPathChars())}]";
+        private static readonly object XferLock = new();
+
+        public static readonly char[] SplitCommaArray = [','];
+        public static readonly char[] SplitDotArray = ['.'];
+        public static readonly char[] SplitColonArray = [':'];
+        public static readonly char[] SplitSemicolonArray = [';'];
+        public static readonly char[] SplitSlashArray = ['/'];
+        public static readonly char[] SplitSpaceArray = [' '];
+        public static readonly char[] SplitSlashSpaceArray = ['/', ' '];
+        public static readonly char[] SplitDoubleQuoteSpaceArray = ['"', ' '];
+        public static readonly char[] SplitSlashColonArray = ['/', ':'];
+
+        public static readonly XmlReaderSettings SharedXmlReaderSettings = new()
+        {
+            IgnoreWhitespace = true,
+            ConformanceLevel = ConformanceLevel.Fragment,
+            DtdProcessing = DtdProcessing.Ignore,
+            MaxCharactersInDocument = 10_000_000
+        };
 
         /// <summary>
         /// Thread pool used for Util.FireAndForget if FireAndForgetMethod.SmartThreadPool is used
@@ -189,18 +206,15 @@ namespace OpenSim.Framework
 
         private static readonly string rawUUIDPattern
             = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-        public static readonly Regex PermissiveUUIDPattern = new Regex(rawUUIDPattern);
-        public static readonly Regex UUIDPattern = new Regex(string.Format("^{0}$", rawUUIDPattern));
+        public static readonly Regex PermissiveUUIDPattern = new(rawUUIDPattern);
+        public static readonly Regex UUIDPattern = new(string.Format("^{0}$", rawUUIDPattern));
 
         public static FireAndForgetMethod DefaultFireAndForgetMethod = FireAndForgetMethod.SmartThreadPool;
         public static FireAndForgetMethod FireAndForgetMethod = DefaultFireAndForgetMethod;
 
         public static readonly string UUIDZeroString = UUID.Zero.ToString();
 
-        public static bool IsPlatformMono
-        {
-            get { return Type.GetType("Mono.Runtime") != null; }
-        }
+        public const bool IsPlatformMono = false;
 
         /// <summary>
         /// Gets the name of the directory where the current running executable
@@ -213,6 +227,18 @@ namespace OpenSim.Framework
             return Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int NumberBits(uint n)
+        {
+            return System.Numerics.BitOperations.Log2(n) + 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int intLog2(uint n)
+        {
+            return System.Numerics.BitOperations.Log2(n);
+        }
+
         /// <summary>
         /// Linear interpolates B<->C using percent A
         /// </summary>
@@ -220,9 +246,10 @@ namespace OpenSim.Framework
         /// <param name="b"></param>
         /// <param name="c"></param>
         /// <returns></returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double lerp(double a, double b, double c)
         {
-            return (b*a) + (c*(1 - a));
+            return (b * a) + (c * (1 - a));
         }
 
         /// <summary>
@@ -255,15 +282,27 @@ namespace OpenSim.Framework
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static byte[] UTF8Getbytes(string s, int len)
+        {
+            return UTF8.GetBytes(s, 0, len);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] UTF8NBGetbytes(string s)
         {
             return UTF8NoBomEncoding.GetBytes(s);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static byte[] UTF8NBGetbytes(string s, int len)
+        {
+            return UTF8NoBomEncoding.GetBytes(s, 0 , len);
+        }
+
         /// <value>
         /// Well known UUID for the blank texture used in the Linden SL viewer version 1.20 (and hopefully onwards)
         /// </value>
-        public static UUID BLANK_TEXTURE_UUID = new UUID("5748decc-f629-461c-9a36-a35a221fe21f");
+        public static UUID BLANK_TEXTURE_UUID = new("5748decc-f629-461c-9a36-a35a221fe21f");
 
         #region Vector Equations
 
@@ -275,7 +314,7 @@ namespace OpenSim.Framework
         /// <returns>The distance between the two vectors</returns>
         public static double GetDistanceTo(Vector3 a, Vector3 b)
         {
-            return Vector3.Distance(a,b);
+            return Vector3.Distance(a, b);
         }
 
         /// <summary>
@@ -287,7 +326,7 @@ namespace OpenSim.Framework
         /// <returns></returns>
         public static bool DistanceLessThan(Vector3 a, Vector3 b, double amount)
         {
-            return Vector3.DistanceSquared(a,b) < (amount * amount);
+            return Vector3.DistanceSquared(a, b) < (amount * amount);
         }
 
         /// <summary>
@@ -308,7 +347,7 @@ namespace OpenSim.Framework
 
         public static Vector3 GetNormalizedVector(Vector3 a)
         {
-            Vector3 v = new Vector3(a.X, a.Y, a.Z);
+            Vector3 v = new(a.X, a.Y, a.Z);
             v.Normalize();
             return v;
         }
@@ -332,16 +371,16 @@ namespace OpenSim.Framework
         public static Quaternion Axes2Rot(Vector3 fwd, Vector3 left, Vector3 up)
         {
             float s;
-            float tr = (float) (fwd.X + left.Y + up.Z + 1.0);
+            float tr = (fwd.X + left.Y + up.Z + 1.0f);
 
             if (tr >= 1.0)
             {
-                s = (float) (0.5 / Math.Sqrt(tr));
+                s = 0.5f / MathF.Sqrt(tr);
                 return new Quaternion(
                         (left.Z - up.Y) * s,
                         (up.X - fwd.Z) * s,
                         (fwd.Y - left.X) * s,
-                        (float) 0.25 / s);
+                        (float)0.25 / s);
             }
             else
             {
@@ -349,9 +388,9 @@ namespace OpenSim.Framework
 
                 if (max < fwd.X)
                 {
-                    s = (float) (Math.Sqrt(fwd.X - (left.Y + up.Z) + 1.0));
-                    float x = (float) (s * 0.5);
-                    s = (float) (0.5 / s);
+                    s = MathF.Sqrt(fwd.X - (left.Y + up.Z) + 1.0f);
+                    float x = s * 0.5f;
+                    s = 0.5f / s;
                     return new Quaternion(
                             x,
                             (fwd.Y + left.X) * s,
@@ -360,9 +399,9 @@ namespace OpenSim.Framework
                 }
                 else if (max == left.Y)
                 {
-                    s = (float) (Math.Sqrt(left.Y - (up.Z + fwd.X) + 1.0));
-                    float y = (float) (s * 0.5);
-                    s = (float) (0.5 / s);
+                    s = MathF.Sqrt(left.Y - (up.Z + fwd.X) + 1.0f);
+                    float y = s * 0.5f;
+                    s = 0.5f / s;
                     return new Quaternion(
                             (fwd.Y + left.X) * s,
                             y,
@@ -371,9 +410,9 @@ namespace OpenSim.Framework
                 }
                 else
                 {
-                    s = (float) (Math.Sqrt(up.Z - (fwd.X + left.Y) + 1.0));
-                    float z = (float) (s * 0.5);
-                    s = (float) (0.5 / s);
+                    s = MathF.Sqrt(up.Z - (fwd.X + left.Y) + 1.0f);
+                    float z = s * 0.5f;
+                    s = 0.5f / s;
                     return new Quaternion(
                             (up.X + fwd.Z) * s,
                             (left.Z + up.Y) * s,
@@ -383,9 +422,11 @@ namespace OpenSim.Framework
             }
         }
 
+        // legacy, do not use
         public static Random RandomClass
         {
-            get { return randomClass; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get {  return Random.Shared;}
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -401,10 +442,10 @@ namespace OpenSim.Framework
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ulong RegionWorldLocToHandle(uint X, uint Y)
         {
-           ulong handle = X & 0xffffff00; // make sure it matchs grid coord points.
-           handle <<= 32; // to higher half
-           handle |= (Y & 0xffffff00);
-           return handle;
+            ulong handle = X & 0xffffff00; // make sure it matches grid coord points.
+            handle <<= 32; // to higher half
+            handle |= (Y & 0xffffff00);
+            return handle;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -491,21 +532,20 @@ namespace OpenSim.Framework
 
         public static bool checkServiceURI(string uristr, out string serviceURI, out string serviceHost, out string serviceIPstr)
         {
-            serviceURI = string.Empty;
             serviceHost = string.Empty;
             serviceIPstr = string.Empty;
             try
             {
-                Uri  uri = new Uri(uristr);
+                Uri uri = new(uristr);
                 serviceURI = uri.AbsoluteUri;
-                if(uri.Port == 80)
-                    serviceURI = serviceURI.Trim(new char[] { '/', ' ' }) +":80/";
-                else if(uri.Port == 443)
-                    serviceURI = serviceURI.Trim(new char[] { '/', ' ' }) +":443/";
+                if (uri.Port == 80)
+                    serviceURI = $"{serviceURI.Trim(SplitSlashSpaceArray)}:80/";
+                else if (uri.Port == 443)
+                    serviceURI = $"{serviceURI.Trim(SplitSlashSpaceArray)}:443/";
                 serviceHost = uri.Host;
 
-                IPEndPoint ep = Util.getEndPoint(serviceHost,uri.Port);
-                if(ep == null)
+                IPEndPoint ep = Util.getEndPoint(serviceHost, uri.Port);
+                if (ep == null)
                     return false;
 
                 serviceIPstr = ep.Address.ToString();
@@ -519,7 +559,7 @@ namespace OpenSim.Framework
         }
 
 
-        
+
         public static bool buildHGRegionURI(string inputName, out string serverURI, out string regionName)
         {
             serverURI = string.Empty;
@@ -537,20 +577,20 @@ namespace OpenSim.Framework
                 string host;
                 int port = 80;
 
-                string[] parts = inputName.Split(new char[] { ':' });
+                string[] parts = inputName.Split(Util.SplitColonArray);
                 int indx;
-                if(parts.Length == 0)
+                if (parts.Length == 0)
                     return false;
                 if (parts.Length == 1)
                 {
                     indx = inputName.IndexOf('/');
                     if (indx < 0)
-                        serverURI = "http://"+ inputName + "/";
+                        serverURI = $"http://{inputName}/";
                     else
                     {
-                        serverURI = "http://"+ inputName.Substring(0,indx + 1);
-                        if(indx + 2 < inputName.Length)
-                            regionName = inputName.Substring(indx + 1);
+                        serverURI = $"http://{inputName[..(indx + 1)]}";
+                        if (indx + 2 < inputName.Length)
+                            regionName = inputName[(indx + 1)..];
                     }
                 }
                 else
@@ -560,7 +600,7 @@ namespace OpenSim.Framework
                     if (parts.Length >= 2)
                     {
                         indx = parts[1].IndexOf('/');
-                        if(indx < 0)
+                        if (indx < 0)
                         {
                             // If it's a number then assume it's a port. Otherwise, it's a region name.
                             if (!int.TryParse(parts[1], out port))
@@ -571,9 +611,9 @@ namespace OpenSim.Framework
                         }
                         else
                         {
-                            string portstr = parts[1].Substring(0, indx);
-                            if(indx + 2 < parts[1].Length)
-                                regionName = parts[1].Substring(indx + 1);
+                            string portstr = parts[1][..indx];
+                            if (indx + 2 < parts[1].Length)
+                                regionName = parts[1][(indx + 1)..];
                             if (!int.TryParse(portstr, out port))
                                 port = 80;
                         }
@@ -581,10 +621,10 @@ namespace OpenSim.Framework
                     // always take the last one
                     if (parts.Length >= 3)
                     {
-                       regionName = parts[2];
+                        regionName = parts[2];
                     }
 
-                    serverURI = "http://"+ host +":"+ port.ToString() + "/";
+                    serverURI = $"http://{host}:{port}/";
                 }
             }
             else
@@ -593,7 +633,7 @@ namespace OpenSim.Framework
                 //          http://grid.example.com "region name"
                 //          http://grid.example.com
 
-                string[] parts = inputName.Split(new char[] { ' ' });
+                string[] parts = inputName.Split();
 
                 if (parts.Length == 0)
                     return false;
@@ -601,15 +641,15 @@ namespace OpenSim.Framework
                 serverURI = parts[0];
 
                 int indx = serverURI.LastIndexOf('/');
-                if(indx > 10)
+                if (indx > 10)
                 {
-                    if(indx + 2 < inputName.Length)
-                        regionName = inputName.Substring(indx + 1);
-                    serverURI = inputName.Substring(0, indx + 1);
+                    if (indx + 2 < inputName.Length)
+                        regionName = inputName[(indx + 1)..];
+                    serverURI = inputName[..(indx + 1)];
                 }
                 else if (parts.Length >= 2)
                 {
-                    regionName = inputName.Substring(serverURI.Length);
+                    regionName = inputName[serverURI.Length..];
                 }
             }
 
@@ -617,33 +657,34 @@ namespace OpenSim.Framework
             Uri uri;
             try
             {
-                    uri = new Uri(serverURI);
+                uri = new Uri(serverURI);
             }
             catch
             {
                 return false;
             }
 
-            if(!string.IsNullOrEmpty(regionName))
-                regionName = regionName.Trim(new char[] { '"', ' ' });
+            if (!string.IsNullOrEmpty(regionName))
+                regionName = regionName.Trim(SplitDoubleQuoteSpaceArray);
             serverURI = uri.AbsoluteUri;
-            if(uri.Port == 80)
-                serverURI = serverURI.Trim(new char[] { '/', ' ' }) +":80/";
-            else if(uri.Port == 443)
-                serverURI = serverURI.Trim(new char[] { '/', ' ' }) +":443/";
+            if (uri.Port == 80)
+                serverURI = $"{serverURI.Trim(SplitSlashSpaceArray)}:80/";
+            else if (uri.Port == 443)
+                serverURI = $"{serverURI.Trim(SplitSlashSpaceArray)}:443/";
             return true;
         }
 
+        //obsolete  use Math.Clamp
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static T Clamp<T>(T x, T min, T max)
             where T : IComparable<T>
         {
-            if(x.CompareTo(max) > 0)
+            if (x.CompareTo(max) > 0)
                 return max;
 
-             if(x.CompareTo(min) < 0)
+            if (x.CompareTo(min) < 0)
                 return min;
-             return x;
+            return x;
         }
 
         // Clamp the maximum magnitude of a vector
@@ -653,8 +694,8 @@ namespace OpenSim.Framework
             float lenSq = x.LengthSquared();
             if (lenSq > (max * max))
             {
-                lenSq = max / (float)Math.Sqrt(lenSq);
-                x = x * lenSq;
+                lenSq = max / MathF.Sqrt(lenSq);
+                x *= lenSq;
             }
             return x;
         }
@@ -743,14 +784,14 @@ namespace OpenSim.Framework
         /// <returns></returns>
         public static string GetFormattedXml(string rawXml)
         {
-            XmlDocument xd = new XmlDocument();
+            XmlDocument xd = new();
 
             xd.LoadXml(rawXml);
 
-            StringBuilder sb = new StringBuilder();
-            StringWriter sw = new StringWriter(sb);
+            StringBuilder sb = new();
+            StringWriter sw = new(sb);
 
-            XmlTextWriter xtw = new XmlTextWriter(sw)
+            XmlTextWriter xtw = new(sw)
             {
                 Formatting = Formatting.Indented
             };
@@ -775,7 +816,7 @@ namespace OpenSim.Framework
         public static byte[] ResultFailureMessageEnd = osUTF8.GetASCIIBytes("</Message></ServerResponse>");
         public static byte[] ResultFailureMessage(string message)
         {
-            osUTF8  res = new osUTF8(ResultFailureMessageStart.Length + ResultFailureMessageEnd.Length + message.Length);
+            osUTF8 res = new(ResultFailureMessageStart.Length + ResultFailureMessageEnd.Length + message.Length);
             res.Append(ResultFailureMessageStart);
             res.Append(message);
             res.Append(ResultFailureMessageEnd);
@@ -784,15 +825,13 @@ namespace OpenSim.Framework
 
         public static byte[] DocToBytes(XmlDocument doc)
         {
-            using (MemoryStream ms = new MemoryStream())
-            using (XmlTextWriter xw = new XmlTextWriter(ms, null))
-            {
-                xw.Formatting = Formatting.Indented;
-                doc.WriteTo(xw);
-                xw.Flush();
+            using MemoryStream ms = new();
+            using XmlTextWriter xw = new(ms, null);
+            xw.Formatting = Formatting.Indented;
+            doc.WriteTo(xw);
+            xw.Flush();
 
-                return ms.ToArray();
-            }
+            return ms.ToArray();
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -813,7 +852,7 @@ namespace OpenSim.Framework
             var ids = new List<UUID>();
 
             int endA = indx + len;
-            if(endA > s.Length)
+            if (endA > s.Length)
                 endA = s.Length;
             if (endA - indx < 36)
                 return ids;
@@ -898,7 +937,7 @@ namespace OpenSim.Framework
                     continue;
                 }
                 ++indx;
-                retry = indx;
+                //retry = indx;
 
                 next = indx + 12;
                 for (; indx < next; ++indx)
@@ -909,7 +948,7 @@ namespace OpenSim.Framework
                 if (indx != next)
                     continue;
 
-                if (UUID.TryParse(s.Substring(idbase, 36), out UUID u))
+                if (UUID.TryParse(s.AsSpan(idbase, 36), out UUID u))
                 {
                     ids.Add(u);
                 }
@@ -918,7 +957,33 @@ namespace OpenSim.Framework
 
             return ids;
         }
+        public static List<UUID> GetUUIDsOnString(ReadOnlySpan<char> s)
+        {
+            var ids = new List<UUID>();
+            if (s.Length < 36)
+                return ids;
 
+            int indx = 8;
+            while (indx < s.Length - 28)
+            {
+                if (s[indx] == '-')
+                {
+                    if (UUID.TryParse(s.Slice(indx - 8, 36), out UUID id))
+                    {
+                        if (id.IsNotZero())
+                            ids.Add(id);
+                        indx += 37;
+                    }
+                    else
+                        indx += 9;
+                }
+                else
+                    indx++;
+            }
+            return ids;
+        }
+
+        /*
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static bool IsHexa(byte c)
         {
@@ -1022,7 +1087,7 @@ namespace OpenSim.Framework
                     continue;
                 }
                 ++indx;
-                retry = indx;
+                //retry = indx;
 
                 next = indx + 12;
                 for (; indx < next; ++indx)
@@ -1042,19 +1107,24 @@ namespace OpenSim.Framework
 
             return ids;
         }
+        */
 
         /// <summary>
         /// Is the platform Windows?
         /// </summary>
         /// <returns>true if so, false otherwise</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsWindows()
         {
+            return RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+            /*
             PlatformID platformId = Environment.OSVersion.Platform;
 
             return (platformId == PlatformID.Win32NT
                 || platformId == PlatformID.Win32S
                 || platformId == PlatformID.Win32Windows
                 || platformId == PlatformID.WinCE);
+            */
         }
 
         public static bool LoadArchSpecificWindowsDll(string libraryName)
@@ -1077,12 +1147,11 @@ namespace OpenSim.Framework
             else
                 nativeLibraryPath = Path.Combine(Path.Combine(path, "lib32"), libraryName);
 
-            m_log.DebugFormat("[UTIL]: Loading native Windows library at {0}", nativeLibraryPath);
+            m_log.Debug($"[UTIL]: Loading native Windows library at {nativeLibraryPath}");
 
-            if (Util.LoadLibrary(nativeLibraryPath) == IntPtr.Zero)
+            if (!NativeLibrary.TryLoad(nativeLibraryPath, out _))
             {
-                m_log.ErrorFormat(
-                    "[UTIL]: Couldn't find native Windows library at {0}", nativeLibraryPath);
+                m_log.Error($"[UTIL]: Couldn't find native Windows library at {nativeLibraryPath}");
                 return false;
             }
             return true;
@@ -1090,61 +1159,49 @@ namespace OpenSim.Framework
 
         public static bool IsEnvironmentSupported(ref string reason)
         {
-            // Must have .NET 2.0 (Generics / libsl)
-            if (Environment.Version.Major < 2)
+            if (Environment.Version.Major < 8)
             {
-                reason = ".NET 1.0/1.1 lacks components that is used by OpenSim";
+                reason = "Dotnet 8.0 is required";
                 return false;
             }
-
-            // Windows 95/98/ME are unsupported
-            if (Environment.OSVersion.Platform == PlatformID.Win32Windows &&
-                Environment.OSVersion.Platform != PlatformID.Win32NT)
-            {
-                reason = "Windows 95/98/ME will not run OpenSim";
-                return false;
-            }
-
-            // Windows 2000 / Pre-SP2 XP
-            if (Environment.OSVersion.Version.Major == 5 &&
-                Environment.OSVersion.Version.Minor == 0)
-            {
-                reason = "Please update to Windows XP Service Pack 2 or Server2003";
-                return false;
-            }
-
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double UnixTimeSinceEpochSecs()
         {
             TimeSpan t = DateTime.UtcNow - UnixEpoch;
             return t.TotalSeconds;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int UnixTimeSinceEpoch()
         {
             TimeSpan t = DateTime.UtcNow - UnixEpoch;
             return (int)t.TotalSeconds;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ulong UnixTimeSinceEpoch_uS()
         {
             TimeSpan t = DateTime.UtcNow - UnixEpoch;
             return (ulong)(t.TotalMilliseconds * 1000);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int ToUnixTime(DateTime stamp)
         {
             TimeSpan t = stamp.ToUniversalTime() - UnixEpoch;
             return (int)t.TotalSeconds;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static DateTime ToDateTime(ulong seconds)
         {
             return UnixEpoch.AddSeconds(seconds);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static DateTime ToDateTime(int seconds)
         {
             return UnixEpoch.AddSeconds(seconds);
@@ -1155,7 +1212,7 @@ namespace OpenSim.Framework
         /// </summary>
         /// <param name="data"></param>
         /// <returns></returns>
-
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string Md5Hash(string data)
         {
             return Md5Hash(data, Encoding.Default);
@@ -1164,16 +1221,29 @@ namespace OpenSim.Framework
         public static string Md5Hash(string data, Encoding encoding)
         {
             byte[] dataMd5 = ComputeMD5Hash(data, encoding);
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = new();
             for (int i = 0; i < dataMd5.Length; i++)
                 sb.AppendFormat("{0:x2}", dataMd5[i]);
             return sb.ToString();
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static byte[] ComputeMD5Hash(string data, Encoding encoding)
         {
-            using(MD5 md5 = MD5.Create())
-                return md5.ComputeHash(encoding.GetBytes(data));
+            return MD5.HashData(encoding.GetBytes(data));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static UUID ComputeASCIIMD5UUID(string data)
+        {
+            byte[] bytes = MD5.HashData(Encoding.ASCII.GetBytes(data));
+            UUID uuid = new(bytes, 2);
+            uuid.c &= 0x0fff;
+            uuid.c |= 0x3000;
+            uuid.d &= 0x3f;
+            uuid.d |= 0x80;
+
+            return uuid;
         }
 
         /// <summary>
@@ -1210,38 +1280,67 @@ namespace OpenSim.Framework
             return (char)(b > 9 ? b + 0x37 : b + '0');
         }
 
-        public static string bytesToHexString(byte[] bytes, bool lowerCaps)
+        public static unsafe string bytesToHexString(byte[] bytes, bool lowerCaps)
         {
-            if(bytes == null || bytes.Length == 0)
+            if (bytes == null || bytes.Length == 0)
                 return string.Empty;
 
-            char[] chars = new char[2* bytes.Length];
-            if(lowerCaps)
+            return string.Create(2 * bytes.Length, bytes, (chars, bytes) =>
             {
-                for (int i = 0, j = 0; i < bytes.Length; ++i)
+                fixed (char* dstb = chars)
+                fixed (byte* srcb = bytes)
                 {
-                    byte b = bytes[i];
-                    chars[j++] = HighNibbleToHexByteCharLowcaps(b);
-                    chars[j++] = LowNibbleToHexByteCharLowcaps(b);
+                    char* dst = dstb;
+                    if (lowerCaps)
+                    {
+                        for (int i = 0; i < bytes.Length; ++i)
+                        {
+                            byte b = srcb[i];
+                            *dst++ = HighNibbleToHexByteCharLowcaps(b);
+                            *dst++ = LowNibbleToHexByteCharLowcaps(b);
+                        }
+                    }
+                    else
+                    {
+                        for (int i = 0; i < bytes.Length; ++i)
+                        {
+                            byte b = srcb[i];
+                            *dst++ = HighNibbleToHexByteCharLowcaps(b);
+                            *dst++ = LowNibbleToHexByteCharLowcaps(b);
+                        }
+                    }
                 }
-            }
-            else
-            {
-                for (int i = 0, j = 0; i < bytes.Length; ++i)
-                {
-                    byte b = bytes[i];
-                    chars[j++] = HighNibbleToHexByteCharHighcaps(b);
-                    chars[j++] = LowNibbleToHexByteCharHighcaps(b);
-                }
-            }
-            return new string(chars);
+            });
         }
 
+        public static unsafe string bytesToLowcaseHexString(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0)
+                return string.Empty;
+
+            return string.Create(2 * bytes.Length, bytes, (chars, bytes) =>
+            {
+                fixed (char* dstb = chars)
+                fixed (byte* srcb = bytes)
+                {
+                    char* dst = dstb;
+                    for (int i = 0; i < bytes.Length; ++i)
+                    {
+                        byte b = srcb[i];
+                        *dst++ = HighNibbleToHexByteCharLowcaps(b);
+                        *dst++ = LowNibbleToHexByteCharLowcaps(b);
+                    }
+                }
+            });
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string SHA1Hash(string data, Encoding enc)
         {
             return SHA1Hash(enc.GetBytes(data));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string SHA1Hash(string data)
         {
             return SHA1Hash(Encoding.Default.GetBytes(data));
@@ -1252,31 +1351,318 @@ namespace OpenSim.Framework
         /// </summary>
         /// <param name="data"></param>
         /// <returns></returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string SHA1Hash(byte[] data)
         {
             byte[] hash = ComputeSHA1Hash(data);
             return bytesToHexString(hash, false);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static byte[] ComputeSHA1Hash(byte[] src)
         {
-            byte[] ret;
-            using (SHA1CryptoServiceProvider SHA1 = new SHA1CryptoServiceProvider())
-                ret = SHA1.ComputeHash(src);
-            return ret;
+            return SHA1.HashData(src);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static string SHA256Hash(byte[] data)
+        {
+            return SHA256Hash(data.AsSpan());
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static string SHA256Hash(ReadOnlySpan<byte> data)
+        {
+            byte[] hash = SHA256.HashData(data);
+            return bytesToHexString(hash, false);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static UUID ComputeSHA1UUID(string src)
         {
             return ComputeSHA1UUID(Encoding.Default.GetBytes(src));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static UUID ComputeASCIISHA1UUID(string src)
+        {
+            return ComputeSHA1UUID(Encoding.ASCII.GetBytes(src));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static UUID ComputeSHA1UUID(byte[] src)
         {
+            byte[] ret = SHA1.HashData(src);
+            UUID uuid = new(ret, 2);
+            uuid.c &= 0x0fff;
+            uuid.c |= 0x5000;
+            uuid.d &= 0x3f;
+            uuid.d |= 0x80;
+            return uuid;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static UUID ComputeShake128UUID(string src)
+        {
+            return ComputeShake128UUID(Encoding.ASCII.GetBytes(src));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static UUID ComputeShake128UUID(ReadOnlySpan<byte> src)
+        {
             byte[] ret;
-            using (SHA1CryptoServiceProvider SHA1 = new SHA1CryptoServiceProvider())
-                ret = SHA1.ComputeHash(src);
-            return new UUID(ret, 2);
+            UUID uuid;
+            if(Shake128.IsSupported)
+            {
+                ret = Shake128.HashData(src, 16);
+                uuid = new(ret, 0);
+            }
+            else
+            { 
+                ret = SHA1.HashData(src);
+                uuid = new(ret, 2);
+            }
+            uuid.c &= 0x0fff;
+            uuid.c |= 0x5000;
+            uuid.d &= 0x3f;
+            uuid.d |= 0x80;
+            return uuid;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static string AESEncrypt(ReadOnlySpan<char> secret, ReadOnlySpan<char> plainText)
+        {
+            return AESEncryptString(secret, plainText, string.Empty);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static string AESEncryptTo(ReadOnlySpan<char> secret, ReadOnlySpan<char> plainText, ReadOnlySpan<char> ivString)
+        {
+            return AESEncryptString(secret, plainText, ivString);
+        }
+        /// <summary>
+        /// AES Encrypt a string using a password and a random or custom Initialization 
+        /// Vector
+        /// </summary>
+        /// <param name="secret">The secret encryption password or key.</param>
+        /// <param name="plainText">The string or text to encrypt.</param>
+        /// <param name="ivString">(optional) A string used to generate the Initialization Vector eg; an avatarID, a SecureSessionID, an object or script 
+        /// ID...</param>
+        /// <returns>A string composed by the Initialization Vector bytes and the 
+        /// encrypted text bytes converted to lower case HexString and separated by " : " </returns>
+        private static string AESEncryptString(ReadOnlySpan<char> secret, ReadOnlySpan<char> plainText, ReadOnlySpan<char> ivString)
+        {
+            if(secret.Length == 0 || plainText.Length == 0)
+                return string.Empty;
+
+            byte[] iv = ivString.Length == 0 ?
+                    MD5.Create().ComputeHash(UUID.Random().GetBytes()) :
+                    MD5.Create().ComputeHash(Utils.StringToBytesNoTerm(ivString)); 
+            byte[] aesKey = SHA256.Create().ComputeHash(Utils.StringToBytesNoTerm(secret));
+            byte[] encryptedText;
+ 
+            using (Aes aes = Aes.Create())
+            {
+                aes.Key = aesKey;
+                aes.IV = iv;
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.PKCS7;
+
+                ICryptoTransform encryptor = aes.CreateEncryptor(aes.Key, aes.IV);
+                using (MemoryStream memoryStream = new())
+                {
+                    using (CryptoStream cryptoStream = new(memoryStream, encryptor, CryptoStreamMode.Write))
+                        using (StreamWriter streamWriter = new(cryptoStream))
+                            streamWriter.Write(plainText);
+                    encryptedText = memoryStream.ToArray();
+                }
+            }
+
+            return $"{Convert.ToHexString(iv)}:{Convert.ToHexString(encryptedText).ToLower()}";
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ReadOnlySpan<char> AESDecrypt(ReadOnlySpan<char> secret, ReadOnlySpan<char> encryptedText)
+        {
+            return AESDecryptString(secret, encryptedText, new ReadOnlySpan<char>());
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ReadOnlySpan<char> AESDecryptFrom(ReadOnlySpan<char> secret, ReadOnlySpan<char> encryptedText, ReadOnlySpan<char> ivString)
+        {
+            return AESDecryptString(secret, encryptedText, ivString);
+        }
+
+        /// <summary>
+        /// AES Decrypt the string encrypted by AESEncryptString with the same password 
+        /// and ivString used in the encryption.
+        /// </summary>
+        /// <param name="secret">The secret decryption password or key.</param>
+        /// <param name="encryptedText">The encrypted string or text.</param>
+        /// <param name="ivString">The string used to generate the Initialization Vector 
+        /// if used in the encription. eg; an avatarID, a SecureSessionID, an object or 
+        /// script ID...</param>
+        /// <returns>The decrypted string.</returns>
+        private static ReadOnlySpan<char> AESDecryptString(ReadOnlySpan<char> secret, ReadOnlySpan<char> encryptedText, ReadOnlySpan<char> ivString)
+        {
+            if(secret.Length == 0 || encryptedText.Length == 0)
+                return string.Empty;
+
+            int sep = encryptedText.IndexOf(':');
+            if(sep < 0)
+                return string.Empty;
+
+            byte[] iv;
+            byte[] buffer;
+            try
+            {
+                iv = ivString.Length == 0 ?
+                    Convert.FromHexString(encryptedText[..sep]):
+                    MD5.HashData(Utils.StringToBytesNoTerm(ivString));
+                buffer = Convert.FromHexString(encryptedText[(sep + 1)..]);
+            }
+            catch
+            {
+                return string.Empty;
+            }
+
+            byte[] aesKey = SHA256.HashData(Utils.StringToBytesNoTerm(secret));
+
+            using Aes aes = Aes.Create();
+            aes.Key = aesKey;
+            aes.IV = iv;
+            aes.Mode = CipherMode.CBC;
+            aes.Padding = PaddingMode.PKCS7;
+
+            ICryptoTransform decryptor = aes.CreateDecryptor(aes.Key, aes.IV);
+            using MemoryStream memoryStream = new(buffer);
+            using CryptoStream cryptoStream = new(memoryStream, decryptor, CryptoStreamMode.Read);
+            using StreamReader streamReader = new(cryptoStream);
+          
+            return streamReader.ReadToEnd();
+        }
+
+        private static readonly string pathSSLRsaPriv = Path.Combine("SSL","src");
+        private static readonly string pathSSLcerts = Path.Combine("SSL","ssl");
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void CreateOrUpdateSelfsignedCert(string certFileName, string certHostName, string certHostIp, string certPassword)
+        {
+            CreateOrUpdateSelfsignedCertificate(certFileName, certHostName, certHostIp, certPassword);
+        }
+
+        /// <summary>
+        /// Create or renew an SSL selfsigned certificate using the parameters set in the startup section of OpenSim.ini
+        /// </summary>
+        /// <param name="certFileName">The certificate file name.</param>
+        /// <param name="certHostName">The certificate host DNS name (CN).</param>
+        /// <param name="certHostIp">The certificate host IP address.</param>
+        /// <param name="certPassword">The certificate password.</param>
+        private static void CreateOrUpdateSelfsignedCertificate(string certFileName, string certHostName, string certHostIp, string certPassword)
+        {
+            SubjectAlternativeNameBuilder san = new();
+            san.AddDnsName(certHostName);
+            san.AddIpAddress(IPAddress.Parse(certHostIp));
+
+            // What OpenSim check (CN).
+            X500DistinguishedName dn = new($"CN={certHostName}");
+
+            using (RSA rsa = RSA.Create(2048))
+            {
+                CertificateRequest request = new(dn, rsa, HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
+
+                // (Optional)...
+                request.CertificateExtensions.Add(
+                    new X509KeyUsageExtension(X509KeyUsageFlags.DataEncipherment | X509KeyUsageFlags.KeyEncipherment | X509KeyUsageFlags.DigitalSignature , false));
+
+                // (Optional) SSL Server Authentication...
+                request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
+
+                request.CertificateExtensions.Add(san.Build());
+
+                X509Certificate2 certificate = request.CreateSelfSigned(new DateTimeOffset(DateTime.UtcNow), new DateTimeOffset(DateTime.UtcNow.AddDays(3650)));
+
+                string privateKey = Convert.ToBase64String(rsa.ExportRSAPrivateKey(), Base64FormattingOptions.InsertLineBreaks);
+
+                // Create the SSL folder and sub folders if not exists.
+                if (!Directory.Exists(pathSSLRsaPriv))
+                    Directory.CreateDirectory(pathSSLRsaPriv);
+                if (!Directory.Exists(pathSSLcerts))
+                    Directory.CreateDirectory(pathSSLcerts);
+
+                // Store the RSA key in SSL\src\
+                File.WriteAllText(Path.Combine(pathSSLRsaPriv, certFileName) + ".txt", privateKey);
+                // Export and store the .pfx and .p12 certificates in SSL\ssl\.
+                // Note: Pfx is a Pkcs12 certificate and both files work for OpenSim.
+                string sslFileNames = Path.Combine(pathSSLcerts, certFileName);
+                byte[] pfxCertBytes = string.IsNullOrEmpty(certPassword) 
+                                    ? certificate.Export(X509ContentType.Pfx) 
+                                    : certificate.Export(X509ContentType.Pfx, certPassword);
+                File.WriteAllBytes(sslFileNames + ".pfx", pfxCertBytes);
+
+                byte[] p12CertBytes = string.IsNullOrEmpty(certPassword) 
+                                    ? certificate.Export(X509ContentType.Pkcs12) 
+                                    : certificate.Export(X509ContentType.Pkcs12, certPassword);
+                File.WriteAllBytes(sslFileNames + ".p12", p12CertBytes);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ConvertPemToPKCS12(string certFileName, string fullChainPath, string privateKeyPath)
+        {
+            ConvertPemToPKCS12Certificate(certFileName, fullChainPath, privateKeyPath, null);
+        }
+        
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ConvertPemToPKCS12(string certFileName, string fullChainPath, string privateKeyPath, string outputPassword)
+        {
+            ConvertPemToPKCS12Certificate(certFileName, fullChainPath, privateKeyPath, outputPassword);
+        }
+
+        /// <summary>
+        /// Convert or renew .pem certificate to PKCS12 .pfx and .p12 usable by OpenSim.
+        /// the parameters are set in the startup section of OpenSim.ini
+        /// </summary>
+        /// <param name="certFileName">The output certificate file name.</param>
+        /// <param name="certPath">The path of fullchain.pem. If your CA don't provide 
+        /// the fullchain file, you can set the cert.pem instead.</param>
+        /// <param name="keyPath">The path of the private key (privkey.pem).</param>
+        /// <param name="outputPassword">The output certificates password.</param>
+        private static void ConvertPemToPKCS12Certificate(string certFileName, string certPath, string keyPath, string outputPassword)
+        {
+            if(string.IsNullOrEmpty(certPath) || string.IsNullOrEmpty(keyPath)){
+                m_log.Error($"[UTIL PemToPKCS12]: Missing fullchain.pem or privkey.pem path!.");
+                return;
+            }
+
+            // Convert .pem (like Let's Encrypt files) to X509Certificate2 certificate.
+            X509Certificate2 certificate;
+            try
+            {
+                certificate = X509Certificate2.CreateFromPemFile(certPath, keyPath);
+            }
+            catch(CryptographicException e)
+            {
+                m_log.Error($"[UTIL PemToPKCS12]: {e.Message}" );
+                return;
+            }
+
+            // Create the SSL folder and ssl sub folder if not exists.
+            if (!Directory.Exists(pathSSLcerts))
+                Directory.CreateDirectory(pathSSLcerts);
+
+            string sslFileNames = System.IO.Path.Combine(pathSSLcerts, certFileName);
+            // Export and store the .pfx and .p12 certificates in SSL\ssl\.
+            byte[] pfxCertBytes = string.IsNullOrEmpty(outputPassword)
+                                ? certificate.Export(X509ContentType.Pfx)
+                                : certificate.Export(X509ContentType.Pfx, outputPassword);
+            File.WriteAllBytes(sslFileNames + ".pfx", pfxCertBytes);
+
+            byte[] p12CertBytes = string.IsNullOrEmpty(outputPassword) 
+                                ? certificate.Export(X509ContentType.Pkcs12) 
+                                : certificate.Export(X509ContentType.Pkcs12, outputPassword);
+            File.WriteAllBytes(sslFileNames + ".p12", p12CertBytes);
+            
         }
 
         public static int fast_distance2d(int x, int y)
@@ -1332,9 +1718,16 @@ namespace OpenSim.Framework
             return false;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string FieldToString(byte[] bytes)
         {
             return FieldToString(bytes, String.Empty);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static string FieldToASCIIString(byte[] bytes, int limit)
+        {
+            return CleanString(Encoding.ASCII.GetString(bytes, 0, limit < bytes.Length ? limit : bytes.Length));
         }
 
         /// <summary>
@@ -1352,7 +1745,7 @@ namespace OpenSim.Framework
             // Check for a common case
             if (bytes.Length == 0) return String.Empty;
 
-            StringBuilder output = new StringBuilder();
+            StringBuilder output = new();
             bool printable = true;
 
             for (int i = 0; i < bytes.Length; ++i)
@@ -1391,7 +1784,7 @@ namespace OpenSim.Framework
                     for (int j = 0; j < 16; j++)
                     {
                         if ((i + j) < bytes.Length)
-                            output.Append(String.Format("{0:X2} ", bytes[i + j]));
+                            output.Append($"{bytes[i + j]:X2} ");
                         else
                             output.Append("   ");
                     }
@@ -1399,9 +1792,9 @@ namespace OpenSim.Framework
                     for (int j = 0; j < 16 && (i + j) < bytes.Length; j++)
                     {
                         if (bytes[i + j] >= 0x20 && bytes[i + j] < 0x7E)
-                            output.Append((char) bytes[i + j]);
+                            output.Append((char)bytes[i + j]);
                         else
-                            output.Append(".");
+                            output.Append('.');
                     }
                 }
             }
@@ -1409,16 +1802,30 @@ namespace OpenSim.Framework
             return output.ToString();
         }
 
-        private static ExpiringCacheOS<string, IPAddress> dnscache = new ExpiringCacheOS<string, IPAddress>(10000);
+        private static readonly IPEndPoint dummyIPEndPoint = new IPEndPoint(IPAddress.Any, 0);
+        private static readonly ExpiringCacheOS<string, IPAddress> dnscache = new(30000);
+        private static readonly ExpiringCacheOS<SocketAddress, EndPoint> EndpointsCache = new(300000);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static EndPoint GetEndPoint(SocketAddress sckaddr)
+        {
+            if (!EndpointsCache.TryGetValue(sckaddr, 300000, out EndPoint ep))
+            {
+                ep = dummyIPEndPoint.Create(sckaddr);
+                EndpointsCache.AddOrUpdate(sckaddr, ep, 300);
+            }
+            return ep;
+        }
 
         /// <summary>
         /// Converts a URL to a IPAddress
         /// </summary>
         /// <param name="url">URL Standard Format</param>
         /// <returns>A resolved IP Address</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static IPAddress GetHostFromURL(string url)
         {
-            return GetHostFromDNS(url.Split(new char[] {'/', ':'})[3]);
+            return GetHostFromDNS(url.Split(SplitSlashColonArray)[3]);
         }
 
         /// <summary>
@@ -1428,15 +1835,14 @@ namespace OpenSim.Framework
         /// <returns>An IP address, or null</returns>
         public static IPAddress GetHostFromDNS(string dnsAddress)
         {
-            if(String.IsNullOrWhiteSpace(dnsAddress))
+            if (String.IsNullOrWhiteSpace(dnsAddress))
                 return null;
 
-            if(dnscache.TryGetValue(dnsAddress, 300000, out IPAddress ia) && ia != null)
+            if (dnscache.TryGetValue(dnsAddress, 300000, out IPAddress ia) && ia != null)
                 return ia;
 
-            ia = null;
             // If it is already an IP, don't let GetHostEntry see it
-            if (IPAddress.TryParse(dnsAddress, out ia) && ia != null)
+            if (IPAddress.TryParse(dnsAddress, out ia))
             {
                 if (ia.Equals(IPAddress.Any) || ia.Equals(IPAddress.IPv6Any))
                     return null;
@@ -1454,14 +1860,13 @@ namespace OpenSim.Framework
                 return null;
             }
 
-            if(IPH == null || IPH.AddressList.Length == 0)
+            if (IPH == null || IPH.AddressList.Length == 0)
                 return null;
 
             ia = null;
             foreach (IPAddress Adr in IPH.AddressList)
             {
-                if (ia == null)
-                    ia = Adr;
+                ia ??= Adr;
 
                 if (Adr.AddressFamily == AddressFamily.InterNetwork)
                 {
@@ -1469,37 +1874,33 @@ namespace OpenSim.Framework
                     break;
                 }
             }
-            if(ia != null)
+            if (ia != null)
                 dnscache.AddOrUpdate(dnsAddress, ia, 300);
             return ia;
         }
 
         public static IPEndPoint getEndPoint(IPAddress ia, int port)
         {
-            if(ia == null)
+            if (ia == null)
                 return null;
 
-            IPEndPoint newEP = null;
             try
             {
-                newEP = new IPEndPoint(ia, port);
+                return  new IPEndPoint(ia, port);
             }
             catch
             {
-                newEP = null;
+                return null;
             }
-            return newEP;
         }
 
         public static IPEndPoint getEndPoint(string hostname, int port)
         {
-            if(String.IsNullOrWhiteSpace(hostname))
+            if (String.IsNullOrWhiteSpace(hostname))
                 return null;
 
-            if(dnscache.TryGetValue(hostname, 300000, out IPAddress ia) && ia != null)
+            if (dnscache.TryGetValue(hostname, 300000, out IPAddress ia) && ia != null)
                 return getEndPoint(ia, port);
-
-            ia = null;
 
             // If it is already an IP, don't let GetHostEntry see it
             if (IPAddress.TryParse(hostname, out ia) && ia != null)
@@ -1522,14 +1923,13 @@ namespace OpenSim.Framework
                 return null;
             }
 
-            if(IPH == null || IPH.AddressList.Length == 0)
+            if (IPH == null || IPH.AddressList.Length == 0)
                 return null;
 
             ia = null;
             foreach (IPAddress Adr in IPH.AddressList)
             {
-                if (ia == null)
-                    ia = Adr;
+                ia ??= Adr;
 
                 if (Adr.AddressFamily == AddressFamily.InterNetwork)
                 {
@@ -1538,12 +1938,31 @@ namespace OpenSim.Framework
                 }
             }
 
-            if(ia != null)
+            if (ia != null)
                 dnscache.AddOrUpdate(hostname, ia, 300);
 
-            return getEndPoint(ia,port);
+            return getEndPoint(ia, port);
         }
 
+        public static bool IsPrivateNetwork(IPAddress ip)
+        {
+            if(ip.AddressFamily == AddressFamily.InterNetworkV6)
+                 return ip.IsIPv6UniqueLocal;
+
+            byte[] b = ip.GetAddressBytes();
+            return b[0] switch
+            {
+                10 => true,
+                100 => b[1] >= 64 && b[1] < 128,
+                127 => true,
+                169 => b[1] == 254,
+                172 => b[1] >= 16 && b[1] < 32,
+                192 => b[1] == 168,
+                _ => false,
+            };
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Uri GetURI(string protocol, string hostname, int port, string path)
         {
             return new UriBuilder(protocol, hostname, port, path).Uri;
@@ -1553,6 +1972,7 @@ namespace OpenSim.Framework
         /// Gets a list of all local system IP addresses
         /// </summary>
         /// <returns></returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static IPAddress[] GetLocalHosts()
         {
             return Dns.GetHostAddresses(Dns.GetHostName());
@@ -1607,9 +2027,9 @@ namespace OpenSim.Framework
             if (id.Length == 0)
                 return -1;
 
-            if(id[0] != 'h' && id[0] != 'H')
+            if (id[0] != 'h' && id[0] != 'H')
             {
-                if (UUID.TryParse(id, out UUID luuid))
+                if (UUID.TryParse(id, out _))
                 {
                     assetID = id;
                     return 0;
@@ -1617,16 +2037,16 @@ namespace OpenSim.Framework
                 return -1;
             }
 
-            OSHTTPURI uri = new OSHTTPURI(id, true);
-            if(uri.IsResolvedHost)
+            OSHTTPURI uri = new(id, true);
+            if (uri.IsResolvedHost)
             {
                 url = uri.URL;
                 string tmp = uri.Path;
-                if(tmp.Length < 36)
+                if (tmp.Length < 36)
                     return -3;
-                if(tmp[0] =='/')
-                    tmp = tmp.Substring(1);
-                if (UUID.TryParse(tmp, out UUID uuid))
+                if (tmp[0] == '/')
+                    tmp = tmp[1..];
+                if (UUID.TryParse(tmp, out _))
                 {
                     assetID = tmp;
                     return 1;
@@ -1641,6 +2061,7 @@ namespace OpenSim.Framework
         /// </summary>
         /// <param name="path">path</param>
         /// <returns>safe path</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string SafePath(string path)
         {
             return Regex.Replace(path, regexInvalidPathChars, String.Empty);
@@ -1651,6 +2072,7 @@ namespace OpenSim.Framework
         /// </summary>
         /// <param name="path">filename</param>
         /// <returns>safe filename</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string SafeFileName(string filename)
         {
             return Regex.Replace(filename, regexInvalidFileChars, String.Empty);
@@ -1669,21 +2091,25 @@ namespace OpenSim.Framework
             return temp;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string assetsDir()
         {
             return Path.Combine(configDir(), "assets");
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string inventoryDir()
         {
             return Path.Combine(configDir(), "inventory");
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string configDir()
         {
             return ".";
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string dataDir()
         {
             return ".";
@@ -1693,9 +2119,9 @@ namespace OpenSim.Framework
         {
             foreach (IAppender appender in LogManager.GetRepository().GetAppenders())
             {
-                if (appender is FileAppender && appender.Name == "LogFileAppender")
+                if (appender is FileAppender appender1 && appender1.Name == "LogFileAppender")
                 {
-                    return ((FileAppender)appender).File;
+                    return appender1.File;
                 }
             }
 
@@ -1706,15 +2132,16 @@ namespace OpenSim.Framework
         {
             foreach (IAppender appender in LogManager.GetRepository().GetAppenders())
             {
-                if (appender is FileAppender && appender.Name == "StatsLogFileAppender")
+                if (appender is FileAppender appender1 && appender1.Name == "StatsLogFileAppender")
                 {
-                    return ((FileAppender)appender).File;
+                    return appender1.File;
                 }
             }
 
             return "./OpenSimStats.log";
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static string logDir()
         {
             return Path.GetDirectoryName(logFile());
@@ -1728,11 +2155,11 @@ namespace OpenSim.Framework
 
             if (File.Exists(FileName))
             {
-                FileInfo f = new FileInfo(FileName);
+                FileInfo f = new(FileName);
 
                 if (!String.IsNullOrEmpty(f.Extension))
                 {
-                    Name = f.FullName.Substring(0, f.FullName.LastIndexOf('.'));
+                    Name = f.FullName[..f.FullName.LastIndexOf('.')];
                 }
                 else
                 {
@@ -1756,7 +2183,7 @@ namespace OpenSim.Framework
             {
                 // create new file
             }
-            XmlConfigSource config = new XmlConfigSource(fileName);
+            XmlConfigSource config = new(fileName);
             AddDataRowToConfig(config, row);
             config.Save();
 
@@ -1765,10 +2192,10 @@ namespace OpenSim.Framework
 
         public static void AddDataRowToConfig(IConfigSource config, DataRow row)
         {
-            config.Configs.Add((string) row[0]);
+            config.Configs.Add((string)row[0]);
             for (int i = 0; i < row.Table.Columns.Count; i++)
             {
-                config.Configs[(string) row[0]].Set(row.Table.Columns[i].ColumnName, row[i]);
+                config.Configs[(string)row[0]].Set(row.Table.Columns[i].ColumnName, row[i]);
             }
         }
 
@@ -1822,9 +2249,9 @@ namespace OpenSim.Framework
         /// <returns></returns>
         public static T GetConfigVarFromSections<T>(IConfigSource config, string varname, string[] sections, object val)
         {
-            foreach (string section in sections)
+            for (int i = 0 ; i < sections.Length; i++)
             {
-                IConfig cnf = config.Configs[section];
+                IConfig cnf = config.Configs[sections[i]];
                 if (cnf == null)
                     continue;
 
@@ -1839,21 +2266,133 @@ namespace OpenSim.Framework
                 else
                     m_log.ErrorFormat("[UTIL]: Unhandled type {0}", typeof(T));
             }
-
             return (T)val;
         }
+
+        /// <summary>
+        /// Gets the value of a configuration variable by looking into
+        /// multiple sections in order. Returns as soon one is found, ignoring other sections
+        /// </summary>
+        /// <remarks>
+        /// If no value is found then the given default value is returned
+        /// </remarks>
+        /// <typeparam name="T">Type of the variable</typeparam>
+        /// <param name="config">The configuration object</param>
+        /// <param name="varname">The configuration variable</param>
+        /// <param name="sections">Ordered sequence of sections to look at</param>
+        /// <param name="val">Default value</param>
+        /// <returns></returns>
+        public static T GetFirstConfigVarFromSections<T>(IConfigSource config, string varname, string[] sections, object val)
+        {
+            for (int i = 0 ; i < sections.Length; i++)
+            {
+                IConfig cnf = config.Configs[sections[i]];
+                if (cnf == null)
+                    continue;
+
+                string text = cnf.Get(varname);
+                if (!string.IsNullOrEmpty(text))
+                {
+                    if (typeof(T) == typeof(string))
+                        return Unsafe.As<string, T>(ref text);
+
+                    if (typeof(T) == typeof(bool))
+                    {
+                        bool b = bool.Parse(text);
+                        return Unsafe.As<bool, T>(ref b);
+                    }
+
+                    if (typeof(T) == typeof(int))
+                    {
+                        int ti = int.Parse(text);
+                        return Unsafe.As<int, T>(ref ti);
+                    }
+
+                    if (typeof(T) == typeof(float))
+                    {
+                        float f = float.Parse(text);
+                        return Unsafe.As<float, T>(ref f);
+                    }
+
+                    if (typeof(T) == typeof(double))
+                    {
+                        double d = double.Parse(text);
+                        return Unsafe.As<double, T>(ref d);
+                    }
+                }
+            }
+
+            return val == null ? default : (T) val;
+        }
+
+        /// <summary>
+        /// Gets the value of a configuration variable by looking into
+        /// multiple sections in order. Returns as soon one is found, ignoring other sections
+        /// </summary>
+        /// <remarks>
+        /// If no value is found then the default value of T is returned
+        /// </remarks>
+        /// <typeparam name="T">Type of the variable</typeparam>
+        /// <param name="config">The configuration object</param>
+        /// <param name="varname">The configuration variable</param>
+        /// <param name="sections">Ordered sequence of sections to look at</param>
+        /// <returns></returns>
+
+        public static T GetFirstConfigVarFromSections<T>(IConfigSource config, string varname, string[] sections)
+        {
+            for (int i = 0 ; i < sections.Length; i++)
+            {
+                IConfig cnf = config.Configs[sections[i]];
+                if (cnf == null)
+                    continue;
+
+                string text = cnf.Get(varname);
+                if (!string.IsNullOrEmpty(text))
+                {
+                    if (typeof(T) == typeof(string))
+                        return Unsafe.As<string, T>(ref text);
+
+                    if (typeof(T) == typeof(bool))
+                    {
+                        bool b = bool.Parse(text);
+                        return Unsafe.As<bool, T>(ref b);
+                    }
+
+                    if (typeof(T) == typeof(int))
+                    {
+                        int ti = int.Parse(text);
+                        return Unsafe.As<int, T>(ref ti);
+                    }
+
+                    if (typeof(T) == typeof(float))
+                    {
+                        float f = float.Parse(text);
+                        return Unsafe.As<float, T>(ref f);
+                    }
+
+                    if (typeof(T) == typeof(double))
+                    {
+                        double d = double.Parse(text);
+                        return Unsafe.As<double, T>(ref d);
+                    }
+                }
+            }
+
+            return default;
+        }
+
 
         public static void MergeEnvironmentToConfig(IConfigSource ConfigSource)
         {
             IConfig enVars = ConfigSource.Configs["Environment"];
             // if section does not exist then user isn't expecting them, so don't bother.
-            if( enVars != null )
+            if (enVars != null)
             {
                 // load the values from the environment
-                EnvConfigSource envConfigSource = new EnvConfigSource();
+                EnvConfigSource envConfigSource = new();
                 // add the requested keys
                 string[] env_keys = enVars.GetKeys();
-                foreach ( string key in env_keys )
+                foreach (string key in env_keys)
                 {
                     envConfigSource.AddEnv(key, string.Empty);
                 }
@@ -1947,7 +2486,7 @@ namespace OpenSim.Framework
             IConfig cnf = config.Configs["Startup"];
             if (cnf == null)
             {
-                m_log.WarnFormat("[UTILS]: Startup section doesn't exist");
+                m_log.Warn("[UTILS]: Startup section doesn't exist");
                 return false;
             }
 
@@ -1968,7 +2507,7 @@ namespace OpenSim.Framework
                 }
                 catch (Exception e)
                 {
-                    m_log.WarnFormat("[UTILS]: Exception copying configuration file {0} to {1}: {2}", configFile, exampleConfigFile, e.Message);
+                    m_log.Warn($"[UTILS]: Exception copying configuration file {configFile} to {exampleConfigFile}: {e.Message}");
                     return false;
                 }
             }
@@ -1987,22 +2526,6 @@ namespace OpenSim.Framework
 
         #endregion
 
-        public static float Clip(float x, float min, float max)
-        {
-            return Math.Min(Math.Max(x, min), max);
-        }
-
-        public static int Clip(int x, int min, int max)
-        {
-            return Math.Min(Math.Max(x, min), max);
-        }
-
-        public static Vector3 Clip(Vector3 vec, float min, float max)
-        {
-            return new Vector3(Clip(vec.X, min, max), Clip(vec.Y, min, max),
-                Clip(vec.Z, min, max));
-        }
-
         /// <summary>
         /// Convert an UUID to a raw uuid string.  Right now this is a string without hyphens.
         /// </summary>
@@ -2015,28 +2538,12 @@ namespace OpenSim.Framework
 
         public static string CleanString(string input)
         {
-            if (input.Length == 0)
-                return input;
-
-            int clip = input.Length;
-
-            // Test for ++ string terminator
-            int pos = input.IndexOf("\0");
-            if (pos != -1 && pos < clip)
-                clip = pos;
-
-            // Test for CR
-            pos = input.IndexOf("\r");
-            if (pos != -1 && pos < clip)
-                clip = pos;
-
-            // Test for LF
-            pos = input.IndexOf("\n");
-            if (pos != -1 && pos < clip)
-                clip = pos;
-
-            // Truncate string before first end-of-line character found
-            return input.Substring(0, clip);
+            for (int i = 0; i < input.Length; i++)
+            {
+                if (input[i] == '\0' || input[i] == '\r' || input[i] == '\n')
+                    return input[..i];
+            }
+            return input;
         }
 
         /// <summary>
@@ -2048,83 +2555,25 @@ namespace OpenSim.Framework
         {
             try
             {
-                StreamReader sr = new StreamReader("/etc/issue.net");
+                using StreamReader sr = new("/etc/issue.net");
                 string issue = sr.ReadToEnd();
-                sr.Close();
                 return issue;
             }
-            catch (Exception)
+            catch
             {
                 return "";
             }
         }
 
-        public static void SerializeToFile(string filename, Object obj)
-        {
-            IFormatter formatter = new BinaryFormatter();
-            Stream stream = null;
-
-            try
-            {
-                stream = new FileStream(
-                    filename, FileMode.Create,
-                    FileAccess.Write, FileShare.None);
-
-                formatter.Serialize(stream, obj);
-            }
-            catch (Exception e)
-            {
-                m_log.Error(e.ToString());
-            }
-            finally
-            {
-                if (stream != null)
-                {
-                    stream.Close();
-                }
-            }
-        }
-
-        public static Object DeserializeFromFile(string filename)
-        {
-            IFormatter formatter = new BinaryFormatter();
-            Stream stream = null;
-            Object ret = null;
-
-            try
-            {
-                stream = new FileStream(
-                    filename, FileMode.Open,
-                    FileAccess.Read, FileShare.None);
-
-                ret = formatter.Deserialize(stream);
-            }
-            catch (Exception e)
-            {
-                m_log.Error(e.ToString());
-            }
-            finally
-            {
-                if (stream != null)
-                {
-                    stream.Close();
-                }
-            }
-
-            return ret;
-        }
-
         public static string Compress(string text)
         {
+            using MemoryStream memory = new();
+            using GZipStream compressor = new(memory, CompressionMode.Compress, true);
+
             byte[] buffer = Util.UTF8.GetBytes(text);
-            MemoryStream memory = new MemoryStream();
-            using (GZipStream compressor = new GZipStream(memory, CompressionMode.Compress, true))
-            {
-                compressor.Write(buffer, 0, buffer.Length);
-            }
+            compressor.Write(buffer, 0, buffer.Length);
 
             memory.Position = 0;
-
             byte[] compressed = new byte[memory.Length];
             memory.Read(compressed, 0, compressed.Length);
 
@@ -2137,21 +2586,18 @@ namespace OpenSim.Framework
         public static string Decompress(string compressedText)
         {
             byte[] compressedBuffer = Convert.FromBase64String(compressedText);
-            using (MemoryStream memory = new MemoryStream())
-            {
-                int msgLength = BitConverter.ToInt32(compressedBuffer, 0);
-                memory.Write(compressedBuffer, 4, compressedBuffer.Length - 4);
+            int msgLength = BitConverter.ToInt32(compressedBuffer, 0);
 
-                byte[] buffer = new byte[msgLength];
+            using MemoryStream memory = new();
+            memory.Write(compressedBuffer, 4, compressedBuffer.Length - 4);
 
-                memory.Position = 0;
-                using (GZipStream decompressor = new GZipStream(memory, CompressionMode.Decompress))
-                {
-                    decompressor.Read(buffer, 0, buffer.Length);
-                }
+            byte[] buffer = new byte[msgLength];
 
-                return Util.UTF8.GetString(buffer);
-            }
+            memory.Position = 0;
+            using GZipStream decompressor = new(memory, CompressionMode.Decompress);
+            decompressor.ReadExactly(buffer);
+
+            return Util.UTF8.GetString(buffer);
         }
 
         /// <summary>
@@ -2170,7 +2616,8 @@ namespace OpenSim.Framework
 
             const int readSize = 256;
             byte[] buffer = new byte[readSize];
-            MemoryStream ms = new MemoryStream();
+
+            MemoryStream ms = new();
 
             int count = inputStream.Read(buffer, 0, readSize);
 
@@ -2186,6 +2633,7 @@ namespace OpenSim.Framework
             return ms;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static XmlRpcResponse XmlRpcCommand(string url, string methodName, params object[] args)
         {
             return SendXmlRpcCommand(url, methodName, args);
@@ -2193,8 +2641,9 @@ namespace OpenSim.Framework
 
         public static XmlRpcResponse SendXmlRpcCommand(string url, string methodName, object[] args)
         {
-            XmlRpcRequest client = new XmlRpcRequest(methodName, args);
-            return client.Send(url, 6000);
+            XmlRpcRequest xmlclient = new(methodName, args);
+            using HttpClient hclient = WebUtil.GetNewGlobalHttpClient(10000);
+            return xmlclient.Send(url, hclient);
         }
 
         /// <summary>
@@ -2203,14 +2652,16 @@ namespace OpenSim.Framework
         /// <returns>XML string consisting of a error element containing individual error(s)</returns>
         public static XmlRpcResponse CreateUnknownUserErrorResponse()
         {
-            XmlRpcResponse response = new XmlRpcResponse();
-            Hashtable responseData = new Hashtable()
+            Hashtable responseData = new()
             {
                 ["error_type"] = "unknown_user",
                 ["error_desc"] = "The user requested is not in the database"
             };
 
-            response.Value = responseData;
+            XmlRpcResponse response = new()
+            {
+                Value = responseData
+            };
             return response;
         }
 
@@ -2238,7 +2689,9 @@ namespace OpenSim.Framework
                 (byte)regionHandle, (byte)(regionHandle >> 8), (byte)(regionHandle >> 16), (byte)(regionHandle >> 24),
                 (byte)(regionHandle >> 32), (byte)(regionHandle >> 40), (byte)(regionHandle >> 48), (byte)(regionHandle >> 56),
                 (byte)x, (byte)(x >> 8), 0, 0,
-                (byte)y, (byte)(y >> 8), 0, 0 };
+                (byte)y, (byte)(y >> 8), 0, 0
+            };
+
             return new UUID(bytes, 0);
         }
 
@@ -2249,7 +2702,8 @@ namespace OpenSim.Framework
                 (byte)regionHandle, (byte)(regionHandle >> 8), (byte)(regionHandle >> 16), (byte)(regionHandle >> 24),
                 (byte)(regionHandle >> 32), (byte)(regionHandle >> 40), (byte)(regionHandle >> 48), (byte)(regionHandle >> 56),
                 (byte)x, (byte)(x >> 8), (byte)z, (byte)(z >> 8),
-                (byte)y, (byte)(y >> 8), 0, 0 };
+                (byte)y, (byte)(y >> 8), 0, 0
+            };
             return new UUID(bytes, 0);
         }
 
@@ -2260,7 +2714,7 @@ namespace OpenSim.Framework
             x = Utils.BytesToUInt(bytes, 8) & 0xffff;
             y = Utils.BytesToUInt(bytes, 12) & 0xffff;
             // validation may fail, just reducing the odds of using a real UUID as encoded parcel
-            return  ( bytes[0] == 0 && bytes[4] == 0 && // handler x,y multiples of 256
+            return (bytes[0] == 0 && bytes[4] == 0 && // handler x,y multiples of 256
                          bytes[9] < 64 && bytes[13] < 64 && // positions < 16km
                          bytes[14] == 0 && bytes[15] == 0);
         }
@@ -2291,46 +2745,36 @@ namespace OpenSim.Framework
         /// </returns>
         public static string GetOperatingSystemInformation()
         {
-            string os = String.Empty;
+            return String.Empty;
+            //string os;
+            //if (Environment.OSVersion.Platform != PlatformID.Unix)
+            //{
+            //   os = Environment.OSVersion.ToString();
+            //}
+            //else
+            //{
+            //   os = ReadEtcIssue();
+            //}
 
-//            if (Environment.OSVersion.Platform != PlatformID.Unix)
-//            {
-//                os = Environment.OSVersion.ToString();
-//            }
-//            else
-//            {
-//                os = ReadEtcIssue();
-//            }
-//
-//            if (os.Length > 45)
-//            {
-//                os = os.Substring(0, 45);
-//            }
+            //if (os.Length > 45)
+            //{
+            //   os = os.Substring(0, 45);
+            //}
 
-            return os;
+            //return os;
         }
 
-        public static string GetRuntimeInformation()
-        {
-            string ru = String.Empty;
-
-            if (Environment.OSVersion.Platform == PlatformID.Unix)
+         public static readonly string RuntimeInformationStr = RuntimeInformation.ProcessArchitecture.ToString() + "/" + Environment.OSVersion.Platform switch
             {
-               ru = "Unix/Mono";
-            }
-            else
-                if (Environment.OSVersion.Platform == PlatformID.MacOSX)
-                    ru = "OSX/Mono";
-                else
-                {
-                    if (IsPlatformMono)
-                        ru = "Win/Mono";
-                    else
-                        ru = "Win/.NET";
-                }
+                PlatformID.MacOSX or PlatformID.Unix => RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "OSX/DotNet" : "Unix/DotNet",
+                _ => "Win/DotNet"
+            };
 
-            return ru;
-        }
+        public static readonly string RuntimePlatformStr = Environment.OSVersion.Platform switch
+            {
+                PlatformID.MacOSX or PlatformID.Unix => RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "OSX/DotNet" : "Unix/DotNet",
+                _ => "Win/DotNet"
+            };
 
         /// <summary>
         /// Is the given string a UUID?
@@ -2344,24 +2788,19 @@ namespace OpenSim.Framework
 
         public static string GetDisplayConnectionString(string connectionString)
         {
-            int passPosition = 0;
-            int passEndPosition = 0;
-            string displayConnectionString = null;
+            int passPosition;
+            int passEndPosition;
 
             // hide the password in the connection string
             passPosition = connectionString.IndexOf("password", StringComparison.OrdinalIgnoreCase);
             if (passPosition == -1)
                 return connectionString;
-            passPosition = connectionString.IndexOf("=", passPosition);
+            passPosition = connectionString.IndexOf('=', passPosition);
             if (passPosition < connectionString.Length)
                 passPosition += 1;
-            passEndPosition = connectionString.IndexOf(";", passPosition);
+            passEndPosition = connectionString.IndexOf(';', passPosition);
 
-            displayConnectionString = connectionString.Substring(0, passPosition);
-            displayConnectionString += "***";
-            displayConnectionString += connectionString.Substring(passEndPosition, connectionString.Length - passEndPosition);
-
-            return displayConnectionString;
+            return $"{connectionString[..passPosition]}***{connectionString[passEndPosition..]}";
         }
 
         public static string Base64ToString(string str)
@@ -2372,7 +2811,7 @@ namespace OpenSim.Framework
             int charCount = utf8Decode.GetCharCount(todecode_byte, 0, todecode_byte.Length);
             char[] decoded_char = new char[charCount];
             utf8Decode.GetChars(todecode_byte, 0, todecode_byte.Length, decoded_char, 0);
-            string result = new String(decoded_char);
+            string result = new(decoded_char);
             return result;
         }
 
@@ -2419,42 +2858,28 @@ namespace OpenSim.Framework
         public static Guid GetHashGuid(string data, string salt)
         {
             byte[] hash = ComputeMD5Hash(data + salt, Encoding.Default);
-
-            //string s = BitConverter.ToString(hash);
-
-            Guid guid = new Guid(hash);
-
+            Guid guid = new(hash);
             return guid;
         }
 
         public static byte ConvertMaturityToAccessLevel(uint maturity)
         {
-            byte retVal = 0;
-            switch (maturity)
+            return maturity switch
             {
-                case 0: //PG
-                    retVal = 13;
-                    break;
-                case 1: //Mature
-                    retVal = 21;
-                    break;
-                case 2: // Adult
-                    retVal = 42;
-                    break;
-            }
-
-            return retVal;
-
+               //0 => 13, //PG
+               1 =>  21, //Mature
+               2 => 42,  // Adult
+               _ => 13  // PG 
+            };
         }
 
         public static uint ConvertAccessLevelToMaturity(byte maturity)
         {
             if (maturity <= 13)
                 return 0;
-            else if (maturity <= 21)
+            if (maturity <= 21)
                 return 1;
-            else
-                return 2;
+            return 2;
         }
 
         /// <summary>
@@ -2466,9 +2891,9 @@ namespace OpenSim.Framework
         public static OSDMap GetOSDMap(Stream stream, int length)
         {
             byte[] data = new byte[length];
-            stream.Read(data, 0, length);
+            stream.ReadExactly(data, 0, length);
             string strdata = Util.UTF8.GetString(data);
-            OSDMap args = null;
+            OSDMap args;
             OSD buffer;
             buffer = OSDParser.DeserializeJson(strdata);
             if (buffer.Type == OSDType.Map)
@@ -2481,7 +2906,7 @@ namespace OpenSim.Framework
 
         public static OSDMap GetOSDMap(string data)
         {
-            OSDMap args = null;
+            OSDMap args;
             try
             {
                 OSD buffer;
@@ -2495,24 +2920,24 @@ namespace OpenSim.Framework
                 else
                 {
                     // uh?
-                    m_log.Debug(("[UTILS]: Got OSD of unexpected type " + buffer.Type.ToString()));
+                    m_log.Debug($"[UTILS]: Got OSD of unexpected type {buffer.Type}");
                     return null;
                 }
             }
             catch (Exception ex)
             {
-                m_log.Debug("[UTILS]: exception on GetOSDMap " + ex.Message);
+                m_log.Debug($"[UTILS]: exception on GetOSDMap {ex.Message}");
                 return null;
             }
         }
 
         public static string[] Glob(string path)
         {
-            string vol=String.Empty;
+            string vol = String.Empty;
 
             if (Path.VolumeSeparatorChar != Path.DirectorySeparatorChar)
             {
-                string[] vcomps = path.Split(new char[] {Path.VolumeSeparatorChar}, 2, StringSplitOptions.RemoveEmptyEntries);
+                string[] vcomps = path.Split(new char[] { Path.VolumeSeparatorChar }, 2, StringSplitOptions.RemoveEmptyEntries);
 
                 if (vcomps.Length > 1)
                 {
@@ -2521,18 +2946,18 @@ namespace OpenSim.Framework
                 }
             }
 
-            string[] comps = path.Split(new char[] {Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar}, StringSplitOptions.RemoveEmptyEntries);
+            string[] comps = path.Split(new char[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
 
             // Glob
 
             path = vol;
             if (vol != String.Empty)
-                path += new String(new char[] {Path.VolumeSeparatorChar, Path.DirectorySeparatorChar});
+                path += new String(new char[] { Path.VolumeSeparatorChar, Path.DirectorySeparatorChar });
             else
-                path = new String(new char[] {Path.DirectorySeparatorChar});
+                path = new String(new char[] { Path.DirectorySeparatorChar });
 
-            List<string> paths = new List<string>();
-            List<string> found = new List<string>();
+            List<string> paths = new();
+            List<string> found = new();
             paths.Add(path);
 
             int compIndex = -1;
@@ -2540,7 +2965,7 @@ namespace OpenSim.Framework
             {
                 compIndex++;
 
-                List<string> addpaths = new List<string>();
+                List<string> addpaths = new();
                 foreach (string p in paths)
                 {
                     string[] dirs = Directory.GetDirectories(p, c);
@@ -2581,7 +3006,7 @@ namespace OpenSim.Framework
             int len = path.Length;
             --len;
             if (len > 0 && path[len] == '/')
-                return path.Substring(0, len);
+                return path[..len];
             return path;
         }
 
@@ -2603,7 +3028,7 @@ namespace OpenSim.Framework
 
             try
             {
-                port1 = uri.Split(new char[] { ':' })[2];
+                port1 = uri.Split(Util.SplitColonArray)[2];
             }
             catch { }
 
@@ -2622,12 +3047,13 @@ namespace OpenSim.Framework
         /// Arguments to substitute into the string via the {} mechanism.
         /// </param>
         /// <returns></returns>
+        /*
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] StringToBytes256(string str, params object[] args)
         {
             return Utils.StringToBytes(string.Format(str, args), 255);
         }
-
+        */
         /// <summary>
         /// Convert a string to a byte format suitable for transport in an LLUDP packet.  The output is truncated to 256 bytes if necessary.
         /// </summary>
@@ -2637,7 +3063,7 @@ namespace OpenSim.Framework
         /// </param>
         /// <returns></returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static byte[] StringToBytes256(string str)
+        public static byte[] StringToBytes256(ReadOnlySpan<char> str)
         {
             return Utils.StringToBytes(str, 255);
         }
@@ -2653,11 +3079,13 @@ namespace OpenSim.Framework
         /// Arguments to substitute into the string via the {} mechanism.
         /// </param>
         /// <returns></returns>
+        /*
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] StringToBytes1024(string str, params object[] args)
         {
-            return Utils.StringToBytes(string.Format(str, args), 1024);
+            return Utils.StringToBytes(string.Format(str, args).AsSpan(), 1024);
         }
+        */
 
         /// <summary>
         /// Convert a string to a byte format suitable for transport in an LLUDP packet.  The output is truncated to 1024 bytes if necessary.
@@ -2668,7 +3096,7 @@ namespace OpenSim.Framework
         /// </param>
         /// <returns></returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static byte[] StringToBytes1024(string str)
+        public static byte[] StringToBytes1024(ReadOnlySpan<char> str)
         {
             return Utils.StringToBytes(str, 1024);
         }
@@ -2684,11 +3112,13 @@ namespace OpenSim.Framework
         /// Arguments to substitute into the string via the {} mechanism.
         /// </param>
         /// <returns></returns>
+        /*
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] StringToBytes(string str, int MaxLength, params object[] args)
         {
-            return StringToBytes1024(string.Format(str, args), MaxLength);
+            return Utils.StringToBytes(string.Format(str, args).AsSpan(), MaxLength);
         }
+        */
 
         /// <summary>
         /// Convert a string to a byte format suitable for transport in an LLUDP packet.  The output is truncated to MaxLength bytes if necessary.
@@ -2699,26 +3129,26 @@ namespace OpenSim.Framework
         /// </param>
         /// <returns></returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static byte[] StringToBytes(string str, int MaxLength)
+        public static byte[] StringToBytes(ReadOnlySpan<char> str, int MaxLength)
         {
             return Utils.StringToBytes(str, MaxLength);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static byte[] StringToBytesNoTerm(string str, int MaxLength)
+        public static byte[] StringToBytesNoTerm(ReadOnlySpan<char> str, int MaxLength)
         {
             return Utils.StringToBytesNoTerm(str, MaxLength);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int osUTF8Getbytes(string srcstr, byte[] dstarray, int maxdstlen, bool NullTerm = true)
+        public static int osUTF8Getbytes(ReadOnlySpan<char> srcstr, byte[] dstarray, int maxdstlen, bool NullTerm = true)
         {
             return osUTF8Getbytes(srcstr, dstarray, 0, maxdstlen, NullTerm);
         }
 
-        public static unsafe int osUTF8Getbytes(string srcstr, byte* dstarray, int maxdstlen, bool NullTerm = true)
+        public static unsafe int osUTF8Getbytes(ReadOnlySpan<char> srcstr, byte* dstarray, int maxdstlen, bool NullTerm = true)
         {
-            if (string.IsNullOrEmpty(srcstr))
+            if (srcstr.Length == 0)
                 return 0;
 
             fixed (char* srcbase = srcstr)
@@ -2727,9 +3157,9 @@ namespace OpenSim.Framework
             }
         }
 
-        public static unsafe int osUTF8Getbytes(string srcstr, byte[] dstarray, int pos, int maxdstlen, bool NullTerm = true)
+        public static unsafe int osUTF8Getbytes(ReadOnlySpan<char> srcstr, byte[] dstarray, int pos, int maxdstlen, bool NullTerm = true)
         {
-            if (string.IsNullOrEmpty(srcstr))
+            if (srcstr.Length == 0)
                 return 0;
 
             if (pos + maxdstlen > dstarray.Length)
@@ -2834,13 +3264,13 @@ namespace OpenSim.Framework
         /// <param name='ht'></param>
         public static string PrettyFormatToSingleLine(Hashtable ht)
         {
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = new();
 
             int i = 0;
 
             foreach (string key in ht.Keys)
             {
-                sb.AppendFormat("{0}:{1}", key, ht[key]);
+                sb.Append($"{key}:{ht[key]}");
 
                 if (++i < ht.Count)
                     sb.AppendFormat(", ");
@@ -2852,12 +3282,12 @@ namespace OpenSim.Framework
         public static bool TryParseHttpRange(string header, out int start, out int end)
         {
             start = end = 0;
-            if(string.IsNullOrWhiteSpace(header))
+            if (string.IsNullOrWhiteSpace(header))
                 return false;
 
             if (header.StartsWith("bytes="))
             {
-                string[] rangeValues = header.Substring(6).Split('-');
+                string[] rangeValues = header[6..].Split('-');
 
                 if (rangeValues.Length == 2)
                 {
@@ -2883,6 +3313,70 @@ namespace OpenSim.Framework
             return false;
         }
 
+        [DllImport("winmm.dll")]
+        private static extern uint timeBeginPeriod(uint period);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void TimeBeginPeriod(uint period)
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                timeBeginPeriod(period);
+        }
+
+        [DllImport("winmm.dll")]
+        private static extern uint timeEndPeriod(uint period);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void TimeEndPeriod(uint period)
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                timeEndPeriod(period);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ThreadSleep(int period)
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                timeBeginPeriod(1);
+                Thread.Sleep(period);
+                timeEndPeriod(1);
+            }
+            else
+                Thread.Sleep(period);
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetProcessInformation(IntPtr hProcess, int ProcessInformationClass,
+                    IntPtr ProcessInformation, UInt32 ProcessInformationSize);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_POWER_THROTTLING_STATE
+        {
+            public uint Version;
+            public uint ControlMask;
+            public uint StateMask;
+        }
+
+        public static void DisableTimerThrottling()
+        {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                int sz = Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE));
+                PROCESS_POWER_THROTTLING_STATE PwrInfo = new()
+                {
+                    Version = 1,
+                    ControlMask = 4,
+                    StateMask = 0
+                };  // disable that flag explicitly
+                nint PwrInfoPtr = Marshal.AllocHGlobal(sz);
+                Marshal.StructureToPtr(PwrInfo, PwrInfoPtr, false);
+                IntPtr handle = Process.GetCurrentProcess().Handle;
+                bool r = SetProcessInformation(handle, 4, PwrInfoPtr, (uint)sz);
+                Marshal.FreeHGlobal(PwrInfoPtr);
+            }
+        }
+
         /// <summary>
         /// Used to trigger an early library load on Windows systems.
         /// </summary>
@@ -2905,10 +3399,10 @@ namespace OpenSim.Framework
         public static void InitThreadPool(int minThreads, int maxThreads)
         {
             if (maxThreads < 2)
-                throw new ArgumentOutOfRangeException("maxThreads", "maxThreads must be greater than 2");
+                throw new ArgumentOutOfRangeException(nameof(maxThreads), "maxThreads must be greater than 2");
 
             if (minThreads > maxThreads || minThreads < 2)
-                throw new ArgumentOutOfRangeException("minThreads", "minThreads must be greater than 2 and less than or equal to maxThreads");
+                throw new ArgumentOutOfRangeException(nameof(minThreads), "minThreads must be greater than 2 and less than or equal to maxThreads");
 
             if (m_ThreadPool != null)
             {
@@ -2916,7 +3410,7 @@ namespace OpenSim.Framework
                 return;
             }
 
-            STPStartInfo startInfo = new STPStartInfo()
+            STPStartInfo startInfo = new()
             {
                 ThreadPoolName = "Util",
                 IdleTimeout = 20000,
@@ -2936,16 +3430,15 @@ namespace OpenSim.Framework
             switch (FireAndForgetMethod)
             {
                 case FireAndForgetMethod.QueueUserWorkItem:
-                    int workerThreads, iocpThreads;
-                    ThreadPool.GetAvailableThreads(out workerThreads, out iocpThreads);
+                    ThreadPool.GetAvailableThreads(out int workerThreads, out _);
                     return workerThreads;
                 case FireAndForgetMethod.SmartThreadPool:
                     return m_ThreadPool.MaxThreads - m_ThreadPool.InUseThreads;
                 case FireAndForgetMethod.Thread:
-                {
-                    using(Process p = System.Diagnostics.Process.GetCurrentProcess())
+                    {
+                        using Process p = System.Diagnostics.Process.GetCurrentProcess();
                         return MAX_SYSTEM_THREADS - p.Threads.Count;
-                }
+                    }
                 default:
                     throw new NotImplementedException();
             }
@@ -3035,7 +3528,7 @@ namespace OpenSim.Framework
         public static long TotalRunningFireAndForgetCalls { get { return numRunningThreadFuncs; } }
 
         // Maps (ThreadFunc number -> Thread)
-        private static ConcurrentDictionary<long, ThreadInfo> activeThreads = new ConcurrentDictionary<long, ThreadInfo>();
+        private static readonly ConcurrentDictionary<long, ThreadInfo> activeThreads = new();
 
         private static readonly int THREAD_TIMEOUT = 10 * 60 * 1000;    // 10 minutes
 
@@ -3049,14 +3542,13 @@ namespace OpenSim.Framework
                 ThreadInfo t = entry.Value;
                 if (t.DoTimeout && t.Running && !t.Aborted && (t.Elapsed() >= THREAD_TIMEOUT))
                 {
-                    m_log.WarnFormat("Timeout in threadfunc {0} ({1}) {2}", t.ThreadFuncNum, t.Thread.Name, t.GetStackTrace());
+                    m_log.Warn($"Timeout in threadfunc {t.ThreadFuncNum} ({t.Thread.Name}) {t.GetStackTrace()}");
                     t.Abort();
-
-                    activeThreads.TryRemove(entry.Key, out ThreadInfo dummy);
+                    activeThreads.TryRemove(entry.Key, out _);
 
                     // It's possible that the thread won't abort. To make sure the thread pool isn't
                     // depleted, increase the pool size.
-//                    m_ThreadPool.MaxThreads++;
+                    //                    m_ThreadPool.MaxThreads++;
                 }
             }
         }
@@ -3068,14 +3560,14 @@ namespace OpenSim.Framework
             return new Dictionary<string, int>(m_fireAndForgetCallsMade);
         }
 
-        private static readonly Dictionary<string, int> m_fireAndForgetCallsMade = new Dictionary<string, int>();
+        private static readonly Dictionary<string, int> m_fireAndForgetCallsMade = new();
 
         public static Dictionary<string, int> GetFireAndForgetCallsInProgress()
         {
             return new Dictionary<string, int>(m_fireAndForgetCallsInProgress);
         }
 
-        private static readonly Dictionary<string, int> m_fireAndForgetCallsInProgress = new Dictionary<string, int>();
+        private static readonly Dictionary<string, int> m_fireAndForgetCallsInProgress = new();
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void FireAndForget(System.Threading.WaitCallback callback)
@@ -3097,7 +3589,7 @@ namespace OpenSim.Framework
             bool loggingEnabled = LogThreadPool > 0;
 
             long threadFuncNum = Interlocked.Increment(ref nextThreadFuncNum);
-            ThreadInfo threadInfo = new ThreadInfo(threadFuncNum, context, dotimeout);
+            ThreadInfo threadInfo = new(threadFuncNum, context, dotimeout);
 
             if (FireAndForgetMethod == FireAndForgetMethod.RegressionTest)
             {
@@ -3123,7 +3615,7 @@ namespace OpenSim.Framework
 
                     try
                     {
-                        if (loggingEnabled  && threadInfo.LogThread)
+                        if (loggingEnabled && threadInfo.LogThread)
                             m_log.DebugFormat("Run threadfunc {0} (Queued {1}, Running {2})", threadFuncNum, numQueued1, numRunning1);
 
                         Culture.SetCurrentCulture();
@@ -3134,14 +3626,14 @@ namespace OpenSim.Framework
                     }
                     catch (Exception e)
                     {
-                        m_log.Error(string.Format("[UTIL]: Util STP threadfunc {0} terminated with error ", threadFuncNum), e);
+                        m_log.Error($"[UTIL]: Util STP threadfunc {threadFuncNum} terminated with error {e.Message}");
                     }
                     finally
                     {
                         Interlocked.Decrement(ref numRunningThreadFuncs);
-                        activeThreads.TryRemove(threadFuncNum, out ThreadInfo dummy);
+                        activeThreads.TryRemove(threadFuncNum, out _);
                         if (loggingEnabled && threadInfo.LogThread)
-                            m_log.DebugFormat("Exit threadfunc {0} ({1})", threadFuncNum, FormatDuration(threadInfo.Elapsed()));
+                            m_log.Debug($"Exit threadfunc {threadFuncNum} ({FormatDuration(threadInfo.Elapsed())}");
                         callback = null;
                         o = null;
                         threadInfo = null;
@@ -3169,7 +3661,7 @@ namespace OpenSim.Framework
                         threadInfo.WorkItem = m_ThreadPool.QueueWorkItem(realCallback, obj);
                         break;
                     case FireAndForgetMethod.Thread:
-                        Thread thread = new Thread(delegate(object o) { realCallback(o); realCallback = null;});
+                        Thread thread = new(delegate (object o) { realCallback(o); realCallback = null; });
                         thread.Start(obj);
                         break;
                     default:
@@ -3179,7 +3671,7 @@ namespace OpenSim.Framework
             catch (Exception)
             {
                 Interlocked.Decrement(ref numQueuedThreadFuncs);
-                activeThreads.TryRemove(threadFuncNum, out ThreadInfo dummy);
+                activeThreads.TryRemove(threadFuncNum, out _);
                 throw;
             }
         }
@@ -3211,7 +3703,7 @@ namespace OpenSim.Framework
             string src = Environment.StackTrace;
             string[] lines = src.Split(new string[] { Environment.NewLine }, StringSplitOptions.None);
 
-            StringBuilder dest = new StringBuilder(src.Length);
+            StringBuilder dest = new(src.Length);
 
             bool started = false;
             bool first = true;
@@ -3246,7 +3738,6 @@ namespace OpenSim.Framework
             full = dest.ToString();
         }
 
-#pragma warning disable 0618
         /// <summary>
         /// Return the stack trace of a different thread.
         /// </summary>
@@ -3264,77 +3755,75 @@ namespace OpenSim.Framework
         /// <returns>The stack trace, or null if failed to get it</returns>
         private static StackTrace GetStackTrace(Thread targetThread)
         {
-
             return null;
-/*
-        not only this does not work on mono but it is not longer recomended on windows.
-        can cause deadlocks etc.
+            /*
+                    not only this does not work on mono but it is not longer recomended on windows.
+                    can cause deadlocks etc.
 
-            if (IsPlatformMono)
-            {
-                // This doesn't work in Mono
-                return null;
-            }
+                        if (IsPlatformMono)
+                        {
+                            // This doesn't work in Mono
+                            return null;
+                        }
 
-            ManualResetEventSlim fallbackThreadReady = new ManualResetEventSlim();
-            ManualResetEventSlim exitedSafely = new ManualResetEventSlim();
+                        ManualResetEventSlim fallbackThreadReady = new ManualResetEventSlim();
+                        ManualResetEventSlim exitedSafely = new ManualResetEventSlim();
 
-            try
-            {
-                new Thread(delegate()
-                {
-                    fallbackThreadReady.Set();
-                    while (!exitedSafely.Wait(200))
-                    {
                         try
                         {
-                            targetThread.Resume();
+                            new Thread(delegate()
+                            {
+                                fallbackThreadReady.Set();
+                                while (!exitedSafely.Wait(200))
+                                {
+                                    try
+                                    {
+                                        targetThread.Resume();
+                                    }
+                                    catch (Exception)
+                                    {
+                                        // Whatever happens, do never stop to resume the main-thread regularly until the main-thread has exited safely.
+                                    }
+                                }
+                            }).Start();
+
+                            fallbackThreadReady.Wait();
+                            // From here, you have about 200ms to get the stack-trace
+
+                            targetThread.Suspend();
+
+                            StackTrace trace = null;
+                            try
+                            {
+                                trace = new StackTrace(targetThread, true);
+                            }
+                            catch (ThreadStateException)
+                            {
+                                //failed to get stack trace, since the fallback-thread resumed the thread
+                                //possible reasons:
+                                //1.) This thread was just too slow
+                                //2.) A deadlock ocurred
+                                //Automatic retry seems too risky here, so just return null.
+                            }
+
+                            try
+                            {
+                                targetThread.Resume();
+                            }
+                            catch (ThreadStateException)
+                            {
+                                // Thread is running again already
+                            }
+
+                            return trace;
                         }
-                        catch (Exception)
+                        finally
                         {
-                            // Whatever happens, do never stop to resume the main-thread regularly until the main-thread has exited safely.
+                            // Signal the fallack-thread to stop
+                            exitedSafely.Set();
                         }
-                    }
-                }).Start();
-
-                fallbackThreadReady.Wait();
-                // From here, you have about 200ms to get the stack-trace
-
-                targetThread.Suspend();
-
-                StackTrace trace = null;
-                try
-                {
-                    trace = new StackTrace(targetThread, true);
-                }
-                catch (ThreadStateException)
-                {
-                    //failed to get stack trace, since the fallback-thread resumed the thread
-                    //possible reasons:
-                    //1.) This thread was just too slow
-                    //2.) A deadlock ocurred
-                    //Automatic retry seems too risky here, so just return null.
-                }
-
-                try
-                {
-                    targetThread.Resume();
-                }
-                catch (ThreadStateException)
-                {
-                    // Thread is running again already
-                }
-
-                return trace;
-            }
-            finally
-            {
-                // Signal the fallack-thread to stop
-                exitedSafely.Set();
-            }
-*/
+            */
         }
-#pragma warning restore 0618
 
         /// <summary>
         /// Get information about the current state of the smart thread pool.
@@ -3368,7 +3857,7 @@ namespace OpenSim.Framework
             SmartThreadPool pool = m_ThreadPool;
             m_ThreadPool = null;
 
-            try { pool.Shutdown(); } catch {}          
+            try { pool.Shutdown(); } catch { }
         }
 
         #endregion FireAndForget Threading Pattern
@@ -3431,8 +3920,8 @@ namespace OpenSim.Framework
 
         public static long GetPhysicalMemUse()
         {
-            using (Process p = System.Diagnostics.Process.GetCurrentProcess())
-                return p.WorkingSet64;
+            using Process p = System.Diagnostics.Process.GetCurrentProcess();
+            return p.WorkingSet64;
         }
 
         // returns a timestamp in seconds as double
@@ -3476,7 +3965,7 @@ namespace OpenSim.Framework
         /// </summary>
         public static string FormatDuration(int ms)
         {
-            TimeSpan span = new TimeSpan(ms * TimeSpan.TicksPerMillisecond);
+            TimeSpan span = new(ms * TimeSpan.TicksPerMillisecond);
 
             string str = "";
             string suffix = null;
@@ -3493,8 +3982,7 @@ namespace OpenSim.Framework
                 if (str.Length > 0)
                     str += ":";
                 str += span.Minutes.ToString(str.Length == 0 ? "0" : "00");
-                if (suffix == null)
-                    suffix = "min";
+                suffix ??= "min";
             }
 
             if ((hours > 0) || (span.Minutes > 0) || (span.Seconds > 0))
@@ -3502,12 +3990,10 @@ namespace OpenSim.Framework
                 if (str.Length > 0)
                     str += ":";
                 str += span.Seconds.ToString(str.Length == 0 ? "0" : "00");
-                if (suffix == null)
-                    suffix = "sec";
+                suffix ??= "sec";
             }
 
-            if (suffix == null)
-                suffix = "ms";
+            suffix ??= "ms";
 
             if (span.TotalMinutes < 1)
             {
@@ -3536,14 +4022,14 @@ namespace OpenSim.Framework
         public delegate void DebugPrinter(string msg, params Object[] parm);
         public static void PrintCallStack(DebugPrinter printer)
         {
-            StackTrace stackTrace = new StackTrace(true);           // get call stack
+            StackTrace stackTrace = new(true);           // get call stack
             StackFrame[] stackFrames = stackTrace.GetFrames();  // get method calls (frames)
 
             // write call stack method names
             foreach (StackFrame stackFrame in stackFrames)
             {
                 MethodBase mb = stackFrame.GetMethod();
-                printer("{0}.{1}:{2}", mb.DeclaringType, mb.Name, stackFrame.GetFileLineNumber()); // write method name
+                printer($"{mb.DeclaringType}.{mb.Name}:{stackFrame.GetFileLineNumber()}"); // write method name
             }
         }
 
@@ -3557,7 +4043,7 @@ namespace OpenSim.Framework
             if (xff.Length == 0)
                 return null;
 
-            string[] parts = xff.Split(new char[] { ',' });
+            string[] parts = xff.Split(Util.SplitCommaArray);
             if (parts.Length > 0)
             {
                 try
@@ -3566,7 +4052,7 @@ namespace OpenSim.Framework
                 }
                 catch (Exception e)
                 {
-                    m_log.WarnFormat("[UTIL]: Exception parsing XFF header {0}: {1}", xff, e.Message);
+                    m_log.Warn($"[UTIL]: Exception parsing XFF header {xff}: {e.Message}");
                 }
             }
 
@@ -3585,7 +4071,7 @@ namespace OpenSim.Framework
                 }
                 catch (Exception e)
                 {
-                    m_log.WarnFormat("[UTIL]: exception in GetCallerIP: {0}", e.Message);
+                    m_log.Warn($"[UTIL]: exception in GetCallerIP: {e.Message}");
                 }
             }
             return string.Empty;
@@ -3605,20 +4091,17 @@ namespace OpenSim.Framework
 
         public static UUID ReadUUID(XmlReader reader, string name)
         {
-            string idStr;
-
             reader.ReadStartElement(name);
-
-            if (reader.Name == "Guid")
-                idStr = reader.ReadElementString("Guid");
-            else if (reader.Name == "UUID")
-                idStr = reader.ReadElementString("UUID");
-            else // no leading tag
-                idStr = reader.ReadContentAsString();
-
-            UUID.TryParse(idStr, out UUID id);
+            string idStr = reader.Name switch
+            {
+                "Guid" => reader.ReadElementString("Guid"),
+                "UUID" => reader.ReadElementString("UUID"),
+                // no leading tag
+                _ => reader.ReadContentAsString(),
+            };
             reader.ReadEndElement();
 
+            _ = UUID.TryParse(idStr, out UUID id);
             return id;
         }
 
@@ -3637,7 +4120,7 @@ namespace OpenSim.Framework
 
         public static Quaternion ReadQuaternion(XmlReader reader, string name)
         {
-            Quaternion quat = new Quaternion();
+            Quaternion quat = new();
 
             reader.ReadStartElement(name);
             while (reader.NodeType != XmlNodeType.EndElement)
@@ -3668,10 +4151,10 @@ namespace OpenSim.Framework
         {
             string value = reader.ReadElementContentAsString(name, String.Empty);
             // !!!!! to deal with flags without commas
-            if (value.Contains(" ") && !value.Contains(","))
+            if (value.Contains(' ') && !value.Contains(','))
                 value = value.Replace(" ", ", ");
 
-            return (T)Enum.Parse(typeof(T), value); ;
+            return (T)Enum.Parse(typeof(T), value);
         }
         #endregion
 
@@ -3686,57 +4169,435 @@ namespace OpenSim.Framework
         /// <param name="firstname">the first name part (e.g. Test)</param>
         /// <param name="lastname">the last name part (e.g User)</param>
         /// <param name="secret">the secret part</param>
-        public static bool ParseUniversalUserIdentifier(string value, out UUID uuid, out string url, out string firstname, out string lastname, out string secret)
+        public static unsafe bool ParseUniversalUserIdentifier(string value, out UUID uuid, out string url, out string firstname, out string lastname, out string secret)
         {
-            uuid = UUID.Zero;
-            url = string.Empty;
-            firstname = "Unknown";
-            lastname = "UserUPUUI";
             secret = string.Empty;
 
-            string[] parts = value.Split(';');
-            if (parts.Length < 1)
-                return false;
-
-            if (!UUID.TryParse(parts[0], out uuid))
-                return false;
-
-            if (parts.Length >= 2)
+            if (value == null || value.Length == 36)
             {
-                url = parts[1].ToLower();
-
-                if (parts.Length >= 3)
-                {
-                    string[] name = parts[2].Split(new char[] {' ' },StringSplitOptions.RemoveEmptyEntries);
-                    if(name.Length > 0)
-                    {
-                        firstname = name[0];
-                        if (name.Length > 1)
-                            lastname = name[1];
-                    }
-
-                    if (parts.Length >= 4)
-                        secret = parts[3];
-                }
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return UUID.TryParse(value, out uuid);
             }
+
+            if (value.Length < 38)
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            if (!UUID.TryParse(value[..36], out uuid))
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            int* seps = stackalloc int[3];
+            int nseps = 0;
+            for (int i = 36; i < value.Length && nseps < 3; ++i)
+            {
+                if (value[i] == ';')
+                    seps[nseps++] = i;
+            }
+
+            if (nseps < 2)
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            int indxA = seps[0] + 1;
+            int indxB = seps[1];
+            url = value[indxA..indxB].Trim().ToLower();
+
+            ++indxB;
+            if (indxB >= value.Length)
+            {
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+            string n;
+            if (nseps == 2)
+                n = value[indxB..].Trim();
+            else
+            {
+                indxA = seps[2];
+                n = value[indxB..indxA];
+                ++indxA;
+                if (indxA < value.Length)
+                    secret = value[indxA..];
+            }
+
+            string[] name = n.Split(SplitSpaceArray, StringSplitOptions.RemoveEmptyEntries);
+            if (name.Length == 0)
+            {
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            firstname = name[0];
+            lastname = (name.Length > 1) ? name[1] : string.Empty;
+
+            return firstname.Length > 0;
+        }
+
+        public static unsafe bool ParseFullUniversalUserIdentifier(string value, out UUID uuid, out string url, out string firstname, out string lastname, out string secret)
+        {
+            secret = string.Empty;
+
+            if (value == null || value.Length < 38)
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            if (!UUID.TryParse(value[..36], out uuid))
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            int* seps = stackalloc int[3];
+            int nseps = 0;
+            for (int i = 36; i < value.Length && nseps < 3; ++i)
+            {
+                if (value[i] == ';')
+                    seps[nseps++] = i;
+            }
+
+            if (nseps < 2)
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            int indxA = seps[0] + 1;
+            int indxB = seps[1];
+            url = value[indxA..indxB].Trim().ToLower();
+
+            ++indxB;
+            if (indxB >= value.Length)
+            {
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+            string n;
+            if (nseps == 2)
+                n = value[indxB..].Trim();
+            else
+            {
+                indxA = seps[2];
+                n = value[indxB..indxA];
+                ++indxA;
+                if (indxA < value.Length)
+                    secret = value[indxA..];
+            }
+
+            string[] name = n.Split(SplitSpaceArray, StringSplitOptions.RemoveEmptyEntries);
+            if (name.Length == 0)
+            {
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            firstname = name[0];
+            lastname = (name.Length > 1) ? name[1] : string.Empty;
+
+            return firstname.Length > 0;
+        }
+
+        public static unsafe bool ParseUniversalUserIdentifier(string value, out UUID uuid, out string url, out string firstname, out string lastname)
+        {
+            if (value == null || value.Length == 36)
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return UUID.TryParse(value, out uuid);
+            }
+
+            if (value.Length < 38)
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            if (!UUID.TryParse(value[..36], out uuid))
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            int* seps = stackalloc int[3];
+            int nseps = 0;
+            for (int i = 36; i < value.Length && nseps < 3; ++i)
+            {
+                if (value[i] == ';')
+                    seps[nseps++] = i;
+            }
+
+            if (nseps < 2)
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            int indxA = seps[0] + 1;
+            int indxB = seps[1];
+            url = value[indxA..indxB].Trim().ToLower();
+
+            ++indxB;
+            if (indxB >= value.Length)
+            {
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+            string n;
+            if (nseps == 2)
+                n = value[indxB..];
+            else
+                n = value[indxB..seps[2]];
+
+            string[] name = n.Split(SplitSpaceArray, StringSplitOptions.RemoveEmptyEntries);
+            if (name.Length == 0)
+            {
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            firstname = name[0];
+            lastname = (name.Length > 1) ? name[1] : string.Empty;
+
+            return firstname.Length > 0;
+        }
+
+        public static unsafe bool ParseFullUniversalUserIdentifier(string value, out UUID uuid, out string url, out string firstname, out string lastname)
+        {
+            if (value == null || value.Length < 38)
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            if (!UUID.TryParse(value[..36], out uuid))
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            int* seps = stackalloc int[3];
+            int nseps = 0;
+            for (int i = 36; i < value.Length && nseps < 3; ++i)
+            {
+                if (value[i] == ';')
+                    seps[nseps++] = i;
+            }
+
+            if (nseps < 2)
+            {
+                url = string.Empty;
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            int indxA = seps[0] + 1;
+            int indxB = seps[1];
+            url = value[indxA..indxB].Trim().ToLower();
+
+            ++indxB;
+            if (indxB >= value.Length)
+            {
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+            string n;
+            if (nseps == 2)
+                n = value[indxB..];
+            else
+                n = value[indxB..seps[2]];
+
+            string[] name = n.Split(SplitSpaceArray, StringSplitOptions.RemoveEmptyEntries);
+            if (name.Length == 0)
+            {
+                firstname = string.Empty;
+                lastname = string.Empty;
+                return false;
+            }
+
+            firstname = name[0];
+            lastname = (name.Length > 1) ? name[1] : string.Empty;
+
+            return firstname.Length > 0;
+        }
+
+        public static unsafe bool ParseFullUniversalUserIdentifier(string value, out UUID uuid, out string url)
+        {
+            if (value == null || value.Length < 38)
+            {
+                url = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            if (!UUID.TryParse(value[..36], out uuid))
+            {
+                url = string.Empty;
+                return false;
+            }
+
+            int* seps = stackalloc int[3];
+            int nseps = 0;
+            for (int i = 36; i < value.Length && nseps < 3; ++i)
+            {
+                if (value[i] == ';')
+                    seps[nseps++] = i;
+            }
+
+            if (nseps < 2)
+            {
+                url = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            int indxA = seps[0] + 1;
+            int indxB = seps[1];
+            url = value[indxA..indxB].Trim().ToLower();
+
+            indxA = seps[1] + 3;
+            indxB = nseps > 2 ? seps[2] : value.Length;
+
+            return indxA < indxB;
+        }
+
+        public static unsafe bool ParseUniversalUserIdentifier(string value, out UUID uuid, out string url)
+        {
+            if (value == null || value.Length < 38)
+            {
+                url = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            if (!UUID.TryParse(value[..36], out uuid))
+            {
+                url = string.Empty;
+                return false;
+            }
+
+            int* seps = stackalloc int[3];
+            int nseps = 0;
+            for (int i = 36; i < value.Length && nseps < 3; ++i)
+            {
+                if (value[i] == ';')
+                    seps[nseps++] = i;
+            }
+
+            if (nseps < 2)
+            {
+                url = string.Empty;
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            int indxA = seps[0] + 1;
+            int indxB = seps[1];
+            url = value[indxA..indxB].Trim().ToLower();
+
             return true;
         }
 
-        public static bool ParseUniversalUserIdentifier(string value, out UUID uuid, out string url)
+        public static unsafe bool ParseFullUniversalUserIdentifier(string value, out UUID uuid)
         {
-            uuid = UUID.Zero;
-            url = string.Empty;
+            if (value == null || value.Length < 38)
+            {
+                uuid = UUID.Zero;
+                return false;
+            }
 
-            string[] parts = value.Split(';');
-            if (parts.Length < 1)
+            int nseps = 0;
+            int* seps = stackalloc int[3];
+            for (int i = 36; i < value.Length && nseps < 3; ++i)
+            {
+                if (value[i] == ';')
+                    seps[nseps++] = i;
+            }
+            if (nseps < 2)
+            {
+                uuid = UUID.Zero;
+                return false;
+            }
+
+            if (!UUID.TryParse(value[..seps[0]], out uuid))
                 return false;
 
-            if (!UUID.TryParse(parts[0], out uuid))
-                return false;
+            int indxA = seps[1] + 3;
+            int indxB = nseps > 2 ? seps[2] : value.Length;
 
-            if (parts.Length >= 2)
-                url = parts[1].ToLower();
-            return true;
+            return indxA < indxB;
+        }
+
+        public static bool ParseUniversalUserIdentifier(string value, out UUID uuid)
+        {
+            if (value == null || value.Length < 36)
+            {
+                uuid = UUID.Zero;
+                return false;
+            }
+            return (value.Length == 36) ? UUID.TryParse(value, out uuid) : UUID.TryParse(value[..36], out uuid);
+        }
+
+        public static unsafe string RemoveUniversalUserIdentifierSecret(string value)
+        {
+            if (value.Length < 39)
+                return value;
+            int nseps = 0;
+            int* seps = stackalloc int[3];
+            for (int i = 36; i < value.Length && nseps < 3; ++i)
+            {
+                if (value[i] == ';')
+                    seps[nseps++] = i;
+            }
+            if (nseps < 3)
+                return value;
+            return value[..seps[3]];
         }
 
         /// <summary>
@@ -3747,17 +4608,17 @@ namespace OpenSim.Framework
         {
             realFirstName = realLastName = serverURI = string.Empty;
 
-            if (!lastname.Contains("@"))
+            if (!lastname.Contains('@'))
                 return false;
 
             string[] parts = firstname.Split('.');
-            if(parts.Length != 2)
+            if (parts.Length != 2)
                 return false;
 
             realFirstName = parts[0].Trim();
             realLastName = parts[1].Trim();
             lastname = lastname.Trim();
-            serverURI = new Uri("http://" + lastname.Replace("@", "")).ToString();
+            serverURI = new Uri($"http://{lastname.Replace("@", "")}").ToString();
 
             return true;
         }
@@ -3797,7 +4658,7 @@ namespace OpenSim.Framework
                 ++i;
             }
 
-            FirstName = name.Substring(start, i - start);
+            FirstName = name[start..i];
 
             if (i >= name.Length - 1)
                 return 1;
@@ -3819,7 +4680,7 @@ namespace OpenSim.Framework
                 }
                 else if (c == '@')
                 {
-                    if(i >= name.Length - 1)
+                    if (i >= name.Length - 1)
                         return 0;
 
                     int j = i;
@@ -3827,19 +4688,19 @@ namespace OpenSim.Framework
                     if (j <= start)
                         return 0;
 
-                    LastName = name.Substring(start, j - start);
+                    LastName = name[start..j];
 
                     ++i;
                     while (i < name.Length && name[i] == ' ') ++i;
                     if (i > name.Length - 3)
                         return 0;
 
-                    serverURI = name.Substring(i).TrimEnd();
+                    serverURI = name[i..].TrimEnd();
                     return serverURI.Length == 0 ? 2 : 3;
                 }
                 ++i;
             }
-            LastName = name.Substring(start).TrimEnd();
+            LastName = name[start..].TrimEnd();
             return LastName.Length == 0 ? 1 : 2;
         }
 
@@ -3850,8 +4711,8 @@ namespace OpenSim.Framework
         /// <returns>uuid[;homeURI[;first last]]</returns>
         public static string ProduceUserUniversalIdentifier(AgentCircuitData acircuit)
         {
-            if (acircuit.ServiceURLs.ContainsKey("HomeURI"))
-                return UniversalIdentifier(acircuit.AgentID, acircuit.firstname, acircuit.lastname, acircuit.ServiceURLs["HomeURI"].ToString());
+            if (acircuit.ServiceURLs.TryGetValue("HomeURI", out object homeobj))
+                return UniversalIdentifier(acircuit.AgentID, acircuit.firstname, acircuit.lastname, homeobj.ToString());
             else
                 return acircuit.AgentID.ToString();
         }
@@ -3867,14 +4728,14 @@ namespace OpenSim.Framework
         public static string UniversalIdentifier(UUID id, String firstName, String lastName, String homeURI)
         {
             string agentsURI = homeURI;
-            if (!agentsURI.EndsWith("/"))
+            if (!agentsURI.EndsWith('/'))
                 agentsURI += "/";
 
             // This is ugly, but there's no other way, given that the name is changed
             // in the agent circuit data for foreigners
-            if (lastName.Contains("@"))
+            if (lastName.Contains('@'))
             {
-                string[] parts = firstName.Split(new char[] { '.' });
+                string[] parts = firstName.Split(Util.SplitDotArray);
                 if (parts.Length == 2)
                     return CalcUniversalIdentifier(id, agentsURI, parts[0].Trim() + " " + parts[1].Trim());
             }
@@ -3896,16 +4757,16 @@ namespace OpenSim.Framework
         /// <returns>string of the form first.last @foo.com or first last</returns>
         public static string UniversalName(String firstName, String lastName, String homeURI)
         {
-            Uri uri = null;
+            Uri uri;
             try
             {
                 uri = new Uri(homeURI);
             }
             catch (UriFormatException)
             {
-                return firstName.Trim() + " " + lastName.Trim();
+                return $"{firstName.Trim()} {lastName.Trim()}";
             }
-            return firstName.Trim() + "." + lastName.Trim() + " " + "@" + uri.Authority;
+            return $"{firstName.Trim()}.{lastName.Trim()}@{uri.Authority}";
         }
         #endregion
 
@@ -3956,9 +4817,9 @@ namespace OpenSim.Framework
         {
             int length = xml.Length;
             if (length > 250)
-                xml = xml.Substring(0, 250) + "...";
+                xml = xml[..250] + "...";
 
-            for (int i = 0 ; i < xml.Length ; i++)
+            for (int i = 0; i < xml.Length; i++)
             {
                 if (xml[i] < 0x20)
                 {
@@ -3967,7 +4828,7 @@ namespace OpenSim.Framework
                 }
             }
 
-            m_log.ErrorFormat("{0} Failed XML ({1} bytes) = {2}", message, length, xml);
+            m_log.Error($"{message} Failed XML ({length} bytes) = {xml}");
         }
 
         /// <summary>
@@ -3979,19 +4840,18 @@ namespace OpenSim.Framework
         /// <returns>Resized image</returns>
         public static Bitmap ResizeImageSolid(Image image, int width, int height)
         {
-            Bitmap result = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+            Bitmap result = new(width, height, PixelFormat.Format24bppRgb);
 
-            using (ImageAttributes atrib = new ImageAttributes())
+            using (ImageAttributes atrib = new())
             using (Graphics graphics = Graphics.FromImage(result))
             {
-                atrib.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
                 atrib.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
                 graphics.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
                 graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
-                graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.None;
+                graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
 
-                graphics.DrawImage(image,new Rectangle(0,0, result.Width, result.Height),
+                graphics.DrawImage(image, new Rectangle(0, 0, result.Width, result.Height),
                     0, 0, image.Width, image.Height, GraphicsUnit.Pixel, atrib);
             }
 
@@ -4006,174 +4866,23 @@ namespace OpenSim.Framework
                 Directory.CreateDirectory(assetPath);
             }
             FileStream fs = File.Create(Path.Combine(assetPath, filename));
-            BinaryWriter bw = new BinaryWriter(fs);
+            BinaryWriter bw = new(fs);
             bw.Write(data);
             bw.Close();
             fs.Close();
         }
+
+        //https://www.color.org/sRGB.pdf
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float LinearTosRGB(float linear)
+        {
+            return linear <= 0.0031308f ? (linear * 12.92f) : (1.055f * MathF.Pow(linear, 0.4166667f) - 0.055f);
         }
 
-/*  don't like this code
-    public class DoubleQueue<T> where T:class
-    {
-        private Queue<T> m_lowQueue = new Queue<T>();
-        private Queue<T> m_highQueue = new Queue<T>();
-
-        private object m_syncRoot = new object();
-        private Semaphore m_s = new Semaphore(0, 1);
-
-        public DoubleQueue()
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float sRGBtoLinear(float rgb)
         {
-        }
-
-        public virtual int Count
-        {
-            get
-            {
-                lock (m_syncRoot)
-                    return m_highQueue.Count + m_lowQueue.Count;
-            }
-        }
-
-        public virtual void Enqueue(T data)
-        {
-            Enqueue(m_lowQueue, data);
-        }
-
-        public virtual void EnqueueLow(T data)
-        {
-            Enqueue(m_lowQueue, data);
-        }
-
-        public virtual void EnqueueHigh(T data)
-        {
-            Enqueue(m_highQueue, data);
-        }
-
-        private void Enqueue(Queue<T> q, T data)
-        {
-            lock (m_syncRoot)
-            {
-                q.Enqueue(data);
-                m_s.WaitOne(0);
-                m_s.Release();
-            }
-        }
-
-        public virtual T Dequeue()
-        {
-            return Dequeue(Timeout.Infinite);
-        }
-
-        public virtual T Dequeue(int tmo)
-        {
-            return Dequeue(TimeSpan.FromMilliseconds(tmo));
-        }
-
-        public virtual T Dequeue(TimeSpan wait)
-        {
-            T res = null;
-
-            if (!Dequeue(wait, ref res))
-                return null;
-
-            return res;
-        }
-
-        public bool Dequeue(int timeout, ref T res)
-        {
-            return Dequeue(TimeSpan.FromMilliseconds(timeout), ref res);
-        }
-
-        public bool Dequeue(TimeSpan wait, ref T res)
-        {
-            if (!m_s.WaitOne(wait))
-                return false;
-
-            lock (m_syncRoot)
-            {
-                if (m_highQueue.Count > 0)
-                    res = m_highQueue.Dequeue();
-                else if (m_lowQueue.Count > 0)
-                    res = m_lowQueue.Dequeue();
-
-                if (m_highQueue.Count == 0 && m_lowQueue.Count == 0)
-                    return true;
-
-                try
-                {
-                    m_s.Release();
-                }
-                catch
-                {
-                }
-
-                return true;
-            }
-        }
-
-        public virtual void Clear()
-        {
-
-            lock (m_syncRoot)
-            {
-                // Make sure sem count is 0
-                m_s.WaitOne(0);
-
-                m_lowQueue.Clear();
-                m_highQueue.Clear();
-            }
-        }
-    }
-*/
-    public class BetterRandom
-    {
-        private const int BufferSize = 1024;  // must be a multiple of 4
-        private byte[] RandomBuffer;
-        private int BufferOffset;
-        private RNGCryptoServiceProvider rng;
-        public BetterRandom()
-        {
-            RandomBuffer = new byte[BufferSize];
-            rng = new RNGCryptoServiceProvider();
-            BufferOffset = RandomBuffer.Length;
-        }
-        private void FillBuffer()
-        {
-            rng.GetBytes(RandomBuffer);
-            BufferOffset = 0;
-        }
-        public int Next()
-        {
-            if (BufferOffset >= RandomBuffer.Length)
-            {
-                FillBuffer();
-            }
-            int val = BitConverter.ToInt32(RandomBuffer, BufferOffset) & 0x7fffffff;
-            BufferOffset += sizeof(int);
-            return val;
-        }
-        public int Next(int maxValue)
-        {
-            return Next() % maxValue;
-        }
-        public int Next(int minValue, int maxValue)
-        {
-            if (maxValue < minValue)
-            {
-                throw new ArgumentOutOfRangeException("maxValue must be greater than or equal to minValue");
-            }
-            int range = maxValue - minValue;
-            return minValue + Next(range);
-        }
-        public double NextDouble()
-        {
-            int val = Next();
-            return (double)val / int.MaxValue;
-        }
-        public void GetBytes(byte[] buff)
-        {
-            rng.GetBytes(buff);
+            return (rgb  < 0.04045f) ? rgb * 0.07739938f :  MathF.Pow((rgb + 0.055f) / 1.055f, 2.4f);
         }
     }
 }

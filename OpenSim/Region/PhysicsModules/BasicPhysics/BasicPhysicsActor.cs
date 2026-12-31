@@ -76,11 +76,6 @@ namespace OpenSim.Region.PhysicsModule.BasicPhysics
             set { return; }
         }
 
-        public override bool FloatOnWater
-        {
-            set { return; }
-        }
-
         public override bool IsPhysical
         {
             get { return false; }
@@ -214,6 +209,8 @@ namespace OpenSim.Region.PhysicsModule.BasicPhysics
         public override void LockAngularMotion(byte axislocks)
         {
         }
+
+        public override void AvatarJump(float forceZ) { }
 
         public override void AddForce(Vector3 force, bool pushforce)
         {

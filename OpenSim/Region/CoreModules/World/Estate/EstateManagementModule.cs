@@ -33,11 +33,11 @@ using System.Linq;
 using System.Reflection;
 using System.Security;
 using System.Timers;
-using System.Threading;
 using log4net;
 using Mono.Addins;
 using Nini.Config;
 using OpenMetaverse;
+using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
 using OpenSim.Framework.Monitoring;
 using OpenSim.Region.Framework.Interfaces;
@@ -45,7 +45,6 @@ using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
 using RegionFlags = OpenMetaverse.RegionFlags;
 using Timer = System.Timers.Timer;
-
 
 namespace OpenSim.Region.CoreModules.World.Estate
 {
@@ -229,7 +228,103 @@ namespace OpenSim.Region.CoreModules.World.Estate
 
         public void setEstateTerrainBaseTexture(int level, UUID texture)
         {
-            SetEstateTerrainBaseTexture(null, level, texture);
+            if (texture.IsZero())
+                return;
+
+            switch (level)
+            {
+                case 0:
+                    Scene.RegionInfo.RegionSettings.TerrainTexture1 = texture;
+                    break;
+                case 1:
+                    Scene.RegionInfo.RegionSettings.TerrainTexture2 = texture;
+                    break;
+                case 2:
+                    Scene.RegionInfo.RegionSettings.TerrainTexture3 = texture;
+                    break;
+                case 3:
+                    Scene.RegionInfo.RegionSettings.TerrainTexture4 = texture;
+                    break;
+                default:
+                    return;
+            }
+
+            Scene.RegionInfo.RegionSettings.Save();
+            TriggerRegionInfoChange();
+            sendRegionHandshakeToAll();
+        }
+
+        public void SetEstateTerrainTextures(List<UUID> ids, int types)
+        {
+            switch(types)
+            {
+                case 2:
+                    if (ids[0].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainTexture1 = ids[0];
+                        Scene.RegionInfo.RegionSettings.TerrainPBR1 = ids[0];
+                    }
+                    if (ids[1].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainTexture2 = ids[1];
+                        Scene.RegionInfo.RegionSettings.TerrainPBR2 = ids[1];
+                    }
+                    if (ids[2].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainTexture3 = ids[2];
+                        Scene.RegionInfo.RegionSettings.TerrainPBR3 = ids[2];
+                    }
+                    if (ids[3].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainTexture4 = ids[3];
+                        Scene.RegionInfo.RegionSettings.TerrainPBR4 = ids[3];
+                    }
+                    break;
+
+                case 1:
+                    if (ids[0].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainPBR1 = ids[0];
+                    }
+                    if (ids[1].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainPBR2 = ids[1];
+                    }
+                    if (ids[2].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainPBR3 = ids[2];
+                    }
+                    if (ids[3].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainPBR4 = ids[3];
+                    }
+                    break;
+
+                case 0:
+                    if (ids[0].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainTexture1 = ids[0];
+                    }
+                    if (ids[1].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainTexture2 = ids[1];
+                    }
+                    if (ids[2].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainTexture3 = ids[2];
+                    }
+                    if (ids[3].IsNotZero())
+                    {
+                        Scene.RegionInfo.RegionSettings.TerrainTexture4 = ids[3];
+                    }
+                    break;
+
+                default:
+                    return;
+            }
+
+            Scene.RegionInfo.RegionSettings.Save();
+            TriggerRegionInfoChange();
             sendRegionHandshakeToAll();
         }
 
@@ -446,28 +541,16 @@ namespace OpenSim.Region.CoreModules.World.Estate
         private void EstateSetRegionInfoHandler(bool blockTerraform, bool noFly, bool allowDamage, bool blockLandResell, int maxAgents, float objectBonusFactor,
                                                 int matureLevel, bool restrictPushObject, bool allowParcelChanges)
         {
-            if (blockTerraform)
-                Scene.RegionInfo.RegionSettings.BlockTerraform = true;
-            else
-                Scene.RegionInfo.RegionSettings.BlockTerraform = false;
+            Scene.RegionInfo.RegionSettings.BlockTerraform = blockTerraform;
+            Scene.RegionInfo.RegionSettings.BlockFly = noFly;
+            Scene.RegionInfo.RegionSettings.AllowDamage = allowDamage;
+            Scene.RegionInfo.RegionSettings.AllowLandResell = !blockLandResell;
 
-            if (noFly)
-                Scene.RegionInfo.RegionSettings.BlockFly = true;
-            else
-                Scene.RegionInfo.RegionSettings.BlockFly = false;
+            Scene.RegionInfo.RegionSettings.RestrictPushing = restrictPushObject;
+            Scene.RegionInfo.RegionSettings.AllowLandJoinDivide = allowParcelChanges;
 
-            if (allowDamage)
-                Scene.RegionInfo.RegionSettings.AllowDamage = true;
-            else
-                Scene.RegionInfo.RegionSettings.AllowDamage = false;
-
-            if (blockLandResell)
-                Scene.RegionInfo.RegionSettings.AllowLandResell = false;
-            else
-                Scene.RegionInfo.RegionSettings.AllowLandResell = true;
-
-            if((byte)maxAgents <= Scene.RegionInfo.AgentCapacity)
-                Scene.RegionInfo.RegionSettings.AgentLimit = (byte) maxAgents;
+            if (maxAgents > 1 && maxAgents <= Scene.RegionInfo.AgentCapacity)
+                Scene.RegionInfo.RegionSettings.AgentLimit = maxAgents;
             else
                 Scene.RegionInfo.RegionSettings.AgentLimit = Scene.RegionInfo.AgentCapacity;
 
@@ -480,20 +563,74 @@ namespace OpenSim.Region.CoreModules.World.Estate
             else
                 Scene.RegionInfo.RegionSettings.Maturity = 2;
 
-            if (restrictPushObject)
-                Scene.RegionInfo.RegionSettings.RestrictPushing = true;
-            else
-                Scene.RegionInfo.RegionSettings.RestrictPushing = false;
+            Scene.RegionInfo.RegionSettings.Save();
+            TriggerRegionInfoChange();
 
-            if (allowParcelChanges)
-                Scene.RegionInfo.RegionSettings.AllowLandJoinDivide = true;
-            else
-                Scene.RegionInfo.RegionSettings.AllowLandJoinDivide = false;
+            SendRegionInfoPacketToAll();
+        }
+
+        public bool SetRegionInfobyCap(OSDMap map)
+        {
+            if(Scene.RegionInfo == null || Scene.RegionInfo.RegionSettings == null)
+                return false;
+
+            RegionSettings es = Scene.RegionInfo.RegionSettings;
+            OSD tmp;
+            //if (map.TryGetValue("", out tmp) && tmp)
+
+            if (map.TryGetValue("block_terraform", out tmp) && tmp is not null )
+                es.BlockTerraform = tmp.AsBoolean();
+
+            if (map.TryGetValue("block_fly", out tmp) && tmp is not null)
+                es.BlockFly = tmp.AsBoolean();
+
+            //if (map.TryGetValue("block_fly_over", out tmp) && tmp)
+            //    es.??? = tmp.AsBoolean());
+
+            if (map.TryGetValue("allow_damage", out tmp) && tmp is not null)
+                es.AllowDamage = tmp.AsBoolean();
+
+            if (map.TryGetValue("allow_land_resell", out tmp) && tmp is not null)
+                es.AllowLandResell = tmp.AsBoolean();
+
+            if (map.TryGetValue("agent_limit", out tmp) && tmp is not null)
+            {
+                int maxagents = tmp.AsInteger();
+                if (maxagents > 1 && maxagents <= Scene.RegionInfo.AgentCapacity)
+                    Scene.RegionInfo.RegionSettings.AgentLimit = maxagents;
+                else
+                    Scene.RegionInfo.RegionSettings.AgentLimit = Scene.RegionInfo.AgentCapacity;
+            }
+
+            if (map.TryGetValue("prim_bonus", out tmp) && tmp is not null)
+                es.ObjectBonus = tmp.AsReal();
+
+            if (map.TryGetValue("sim_access", out tmp) && tmp is not null)
+            {
+                int matureLevel = tmp.AsInteger();
+                if (matureLevel <= 13)
+                    es.Maturity = 0;
+                else if (matureLevel <= 21)
+                    es.Maturity = 1;
+                else
+                    es.Maturity = 2;
+            }
+
+            if (map.TryGetValue("restrict_pushobject", out tmp) && tmp is not null)
+                es.RestrictPushing = tmp.AsBoolean();
+
+            if (map.TryGetValue("allow_parcel_changes", out tmp) && tmp is not null)
+                es.AllowLandJoinDivide = tmp.AsBoolean();
+
+            
+            if (map.TryGetValue("block_parcel_search", out tmp) && tmp is not null)
+                es.BlockShowInSearch = tmp.AsBoolean();
 
             Scene.RegionInfo.RegionSettings.Save();
             TriggerRegionInfoChange();
 
             SendRegionInfoPacketToAll();
+            return true;
         }
 
         public void SetEstateTerrainBaseTexture(IClientAPI remoteClient, int level, UUID texture)
@@ -501,25 +638,50 @@ namespace OpenSim.Region.CoreModules.World.Estate
             if (texture.IsZero())
                 return;
 
-            switch (level)
+            if(remoteClient is not null && (remoteClient.ViewerFlags & ViewerFlags.TPBR) != 0)
             {
-                case 0:
-                    Scene.RegionInfo.RegionSettings.TerrainTexture1 = texture;
-                    break;
-                case 1:
-                    Scene.RegionInfo.RegionSettings.TerrainTexture2 = texture;
-                    break;
-                case 2:
-                    Scene.RegionInfo.RegionSettings.TerrainTexture3 = texture;
-                    break;
-                case 3:
-                    Scene.RegionInfo.RegionSettings.TerrainTexture4 = texture;
-                    break;
+                switch (level)
+                {
+                    case 0:
+                        Scene.RegionInfo.RegionSettings.TerrainPBR1 = texture;
+                        break;
+                    case 1:
+                        Scene.RegionInfo.RegionSettings.TerrainPBR2 = texture;
+                        break;
+                    case 2:
+                        Scene.RegionInfo.RegionSettings.TerrainPBR3 = texture;
+                        break;
+                    case 3:
+                        Scene.RegionInfo.RegionSettings.TerrainPBR4 = texture;
+                        break;
+                    default:
+                        return;
+                }
+            }
+            else
+            { 
+                switch (level)
+                {
+                    case 0:
+                        Scene.RegionInfo.RegionSettings.TerrainTexture1 = texture;
+                        break;
+                    case 1:
+                        Scene.RegionInfo.RegionSettings.TerrainTexture2 = texture;
+                        break;
+                    case 2:
+                        Scene.RegionInfo.RegionSettings.TerrainTexture3 = texture;
+                        break;
+                    case 3:
+                        Scene.RegionInfo.RegionSettings.TerrainTexture4 = texture;
+                        break;
+                    default:
+                        return;
+                }
             }
 
             Scene.RegionInfo.RegionSettings.Save();
             TriggerRegionInfoChange();
-            SendRegionInfoPacketToAll();
+            sendRegionHandshakeToAll();
         }
 
         public void SetEstateTerrainTextureHeights(IClientAPI client, int corner, float lowValue, float highValue)
@@ -542,12 +704,13 @@ namespace OpenSim.Region.CoreModules.World.Estate
                     Scene.RegionInfo.RegionSettings.Elevation1NE = lowValue;
                     Scene.RegionInfo.RegionSettings.Elevation2NE = highValue;
                     break;
+                default:
+                    return;
             }
 
             Scene.RegionInfo.RegionSettings.Save();
             TriggerRegionInfoChange();
             sendRegionHandshakeToAll();
-//            sendRegionInfoPacketToAll();
         }
 
         private void HandleCommitEstateTerrainTextureRequest(IClientAPI remoteClient)
@@ -826,7 +989,7 @@ namespace OpenSim.Region.CoreModules.World.Estate
 
                         thisSettings.AddEstateUser(user);
                         thisSettings.RemoveBan(user);
-                        changed[thisEstateID] = thisSettings;;
+                        changed[thisEstateID] = thisSettings;
 
                         if(needReply)
                             sendAllowedOrBanList[remote_client] = invoice;
@@ -847,7 +1010,7 @@ namespace OpenSim.Region.CoreModules.World.Estate
                     }
 
                     thisSettings.RemoveEstateUser(user);
-                    changed[thisEstateID] = thisSettings;;
+                    changed[thisEstateID] = thisSettings;
 
                     if(needReply)
                         sendAllowedOrBanList[remote_client] = invoice;
@@ -906,8 +1069,12 @@ namespace OpenSim.Region.CoreModules.World.Estate
 
                 if ((estateAccessType & 64) != 0) // Ban add
                 {
-
-                    if(thisSettings.EstateBansCount() >= (int)Constants.EstateAccessLimits.EstateBans)
+                    bool userIsAdmin = Scene.Permissions.IsAdministrator(user);
+                    if(userIsAdmin)
+                    {
+                        remote_client.SendAlertMessage("Cannot ban a Administrator");
+                    }
+                    else if(thisSettings.EstateBansCount() >= (int)Constants.EstateAccessLimits.EstateBans)
                     {
                         if(!sentBansFull)
                         {
@@ -1360,7 +1527,7 @@ namespace OpenSim.Region.CoreModules.World.Estate
                 using(FileStream input = new FileStream(Util.dataDir() + "/terrain.raw",FileMode.Open))
                 {
                     bdata = new byte[input.Length];
-                    input.Read(bdata, 0, (int)input.Length);
+                    input.ReadExactly(bdata, 0, (int)input.Length);
                 }
                 if(bdata == null || bdata.Length == 0)
                 {
@@ -1419,11 +1586,11 @@ namespace OpenSim.Region.CoreModules.World.Estate
             }
 
             if (reportType != 0)
-                remoteClient.SendLandStatReply(reportType, requestFlags, 0, new LandStatReportItem[0]); ;
+                remoteClient.SendLandStatReply(reportType, requestFlags, 0, new LandStatReportItem[0]);
 
             IScriptModule scriptModule = Scene.RequestModuleInterface<IScriptModule>();
             if (scriptModule == null)
-                remoteClient.SendLandStatReply(reportType, requestFlags, 0, new LandStatReportItem[0]); ;
+                remoteClient.SendLandStatReply(reportType, requestFlags, 0, new LandStatReportItem[0]);
 
             ICollection<ScriptTopStatsData>  sceneData = scriptModule.GetTopObjectStats(
                     0.001f, 1024, out float totaltime, out float totalmemory);
@@ -1712,6 +1879,8 @@ namespace OpenSim.Region.CoreModules.World.Estate
             else
                 Scene.RegionInfo.EstateSettings.DenyMinors = false;
 
+            Scene.RegionInfo.EstateSettings.DenyBots = (parms1 & (uint)RegionFlags.DenyBots) != 0;
+
             Scene.EstateDataService.StoreEstateSettings(Scene.RegionInfo.EstateSettings);
 
             if (lastallowEnvOvr && Scene.LandChannel != null && !Scene.RegionInfo.EstateSettings.AllowEnvironmentOverride)
@@ -1729,7 +1898,7 @@ namespace OpenSim.Region.CoreModules.World.Estate
             bool allowDirectTeleport,
             bool denyAnonymous, bool denyAgeUnverified,
             bool alloVoiceChat, bool overridePublicAccess,
-            bool allowEnvironmentOverride)
+            bool allowEnvironmentOverride, bool denyBots)
         {
             bool lastallowEnvOvr = Scene.RegionInfo.EstateSettings.AllowEnvironmentOverride;
 
@@ -1743,6 +1912,7 @@ namespace OpenSim.Region.CoreModules.World.Estate
             Scene.RegionInfo.EstateSettings.TaxFree = overridePublicAccess;
             Scene.RegionInfo.EstateSettings.DenyMinors = denyAgeUnverified;
             Scene.RegionInfo.EstateSettings.AllowEnvironmentOverride = allowEnvironmentOverride;
+            Scene.RegionInfo.EstateSettings.DenyBots = denyBots;
 
             Scene.EstateDataService.StoreEstateSettings(Scene.RegionInfo.EstateSettings);
             if(lastallowEnvOvr && !allowEnvironmentOverride)
@@ -1781,7 +1951,6 @@ namespace OpenSim.Region.CoreModules.World.Estate
         {
             client.OnDetailedEstateDataRequest += ClientSendDetailedEstateData;
             client.OnSetEstateFlagsRequest += EstateSetRegionInfoHandler;
-//            client.OnSetEstateTerrainBaseTexture += setEstateTerrainBaseTexture;
             client.OnSetEstateTerrainDetailTexture += SetEstateTerrainBaseTexture;
             client.OnSetEstateTerrainTextureHeights += SetEstateTerrainTextureHeights;
             client.OnCommitEstateTerrainTextureRequest += HandleCommitEstateTerrainTextureRequest;
@@ -1847,6 +2016,9 @@ namespace OpenSim.Region.CoreModules.World.Estate
 
             if (Scene.RegionInfo.EstateSettings.AllowEnvironmentOverride)
                 flags |= RegionFlags.AllowEnvironmentOverride;
+
+            if (Scene.RegionInfo.EstateSettings.DenyBots)
+                flags |= RegionFlags.DenyBots;
 
             return (uint)flags;
         }

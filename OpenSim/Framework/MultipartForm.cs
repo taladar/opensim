@@ -119,7 +119,7 @@ namespace OpenSim.Framework
                 // Copy the temporary stream to the network stream
                 formDataStream.Seek(0, SeekOrigin.Begin);
                 using (Stream requestStream = request.GetRequestStream())
-                    formDataStream.CopyStream(requestStream, (int)formDataStream.Length);
+                    formDataStream.CopyTo(requestStream, (int)formDataStream.Length);
             }
 
             #endregion Stream Writing
@@ -129,11 +129,10 @@ namespace OpenSim.Framework
 
         private static string Boundary()
         {
-            Random rnd = new Random();
             string formDataBoundary = String.Empty;
 
             while (formDataBoundary.Length < 15)
-                formDataBoundary = formDataBoundary + rnd.Next();
+                formDataBoundary = formDataBoundary + Random.Shared.Next();
 
             formDataBoundary = formDataBoundary.Substring(0, 15);
             formDataBoundary = "-----------------------------" + formDataBoundary;

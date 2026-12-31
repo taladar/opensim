@@ -24,7 +24,8 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-using OpenSim.Framework;
+
+using System;
 using System.IO;
 
 namespace OpenSim.Framework.Servers.HttpServer
@@ -78,9 +79,8 @@ namespace OpenSim.Framework.Servers.HttpServer
         protected virtual byte[] ThrottledRequest(
             string path, Stream request, IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
         {
-            return new byte[0];
+            return Array.Empty<byte>();
         }
-
 
         private string GetRemoteAddr(IOSHttpRequest httpRequest)
         {
@@ -93,15 +93,7 @@ namespace OpenSim.Framework.Servers.HttpServer
 
         private string GetClientString(IOSHttpRequest httpRequest)
         {
-            string clientstring = string.Empty;
-
-            if (_options.AllowXForwardedFor && httpRequest.Headers["x-forwarded-for"] != null)
-                clientstring = httpRequest.Headers["x-forwarded-for"];
-            else
-                clientstring = GetRemoteAddr(httpRequest);
-
-            return clientstring;
-
+            return GetRemoteAddr(httpRequest);
         }
     }
 }

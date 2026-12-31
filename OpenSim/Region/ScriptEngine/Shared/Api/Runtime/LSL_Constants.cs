@@ -35,7 +35,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
     public partial class ScriptBaseClass
     {
         // SCRIPTS CONSTANTS
-        public static readonly LSLInteger OS_APIVERSION = 20;
+        public static readonly LSLInteger OS_APIVERSION = 24;
 
         public static readonly LSLInteger TRUE = 1;
         public static readonly LSLInteger FALSE = 0;
@@ -105,6 +105,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int AGENT_BUSY = 0x800;
         public const int AGENT_ALWAYS_RUN = 0x1000;
         public const int AGENT_AUTOPILOT = 0x2000;
+        //ApiDesc The agent is controlled by a program, such as an AI, or is an NPC
+        public const int AGENT_AUTOMATED = 0x4000;
         public const int AGENT_MALE = 0x40000000;
 
         //Particle Systems
@@ -221,6 +223,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int INVENTORY_ANIMATION = 20;
         public const int INVENTORY_GESTURE = 21;
         public const int INVENTORY_SETTING = 56;
+        public const int INVENTORY_MATERIAL = 57;
 
         public const int ATTACH_CHEST = 1;
         public const int ATTACH_HEAD = 2;
@@ -379,6 +382,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int CHANGED_REGION_RESTART = 1024;
         public const int CHANGED_REGION_START = 1024; //LL Changed the constant from CHANGED_REGION_RESTART
         public const int CHANGED_MEDIA = 2048;
+        public const int CHANGED_RENDER_MATERIAL = 0x1000; //4096
+
         //ApiDesc opensim specific
         public const int CHANGED_ANIMATION = 16384;
         //ApiDesc opensim specific
@@ -433,7 +438,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int PRIM_FULLBRIGHT = 20;
         public const int PRIM_FLEXIBLE = 21;
         public const int PRIM_TEXGEN = 22;
-        public const int PRIM_POINT_LIGHT = 23; // Huh?
+        public const int PRIM_POINT_LIGHT = 23;
         //ApiDesc not supported
         public const int PRIM_CAST_SHADOWS = 24; // Not implemented, here for completeness sake
         public const int PRIM_GLOW = 25;
@@ -455,7 +460,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         //ApiDesc not supported
         public const int PRIM_SCRIPTED_SIT_ONLY = 40; // experiences related. unsupported
         public const int PRIM_SIT_TARGET = 41;
+        public const int PRIM_PROJECTOR = 42;
 
+        public const int PRIM_REFLECTION_PROBE = 44;
+
+        public const int PRIM_GLTF_NORMAL = 45;
+        public const int PRIM_GLTF_EMISSIVE = 46;
+        public const int PRIM_GLTF_METALLIC_ROUGHNESS = 47;
+        public const int PRIM_GLTF_BASE_COLOR = 48;
+        public const int PRIM_RENDER_MATERIAL = 49;
 
         // parameters
 
@@ -517,6 +530,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int PRIM_SCULPT_TYPE_TORUS = 2;
         public const int PRIM_SCULPT_TYPE_PLANE = 3;
         public const int PRIM_SCULPT_TYPE_CYLINDER = 4;
+        public const int PRIM_SCULPT_TYPE_MESH = 5;
+        public const int PRIM_SCULPT_FLAG_ANIMESH = 0x20;
         public const int PRIM_SCULPT_FLAG_INVERT = 0x40;
         public const int PRIM_SCULPT_FLAG_MIRROR = 0x80;
         //ApiDesc Auxiliar to clear flags keeping scultp type
@@ -525,6 +540,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int PRIM_PHYSICS_SHAPE_PRIM = 0;
         public const int PRIM_PHYSICS_SHAPE_NONE = 1;
         public const int PRIM_PHYSICS_SHAPE_CONVEX = 2;
+
+        // PRIM_REFLECTION_PROBE flags
+        public const int PRIM_REFLECTION_PROBE_BOX = 1;
+        public const int PRIM_REFLECTION_PROBE_DYNAMIC = 2;
+        public const int PRIM_REFLECTION_PROBE_MIRROR = 4;
 
         public const int PROFILE_NONE = 0;
         public const int PROFILE_SCRIPT_MEMORY = 1;
@@ -595,6 +615,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
 
         public const string NULL_KEY = "00000000-0000-0000-0000-000000000000";
         public const string EOF = "\n\n\n";
+        public const string NAK = "\n\u0015\n";
         public const double PI = 3.14159274f;
         public const double TWO_PI = 6.28318548f;
         public const double PI_BY_TWO = 1.57079637f;
@@ -669,6 +690,22 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int OBJECT_SIT_COUNT = 38;
         public const int OBJECT_ANIMATED_COUNT = 39;
         public const int OBJECT_ANIMATED_SLOTS_AVAILABLE = 40;
+        public const int OBJECT_ACCOUNT_LEVEL = 41;
+        public const int OBJECT_MATERIAL = 42;
+        public const int OBJECT_MASS = 43;
+        public const int OBJECT_TEXT = 44;
+        public const int OBJECT_REZ_TIME = 45;
+        public const int OBJECT_LINK_NUMBER = 46;
+        public const int OBJECT_SCALE = 47;
+        public const int OBJECT_TEXT_COLOR = 48;
+        public const int OBJECT_TEXT_ALPHA = 49;
+        public const int OBJECT_HEALTH = 50;
+        public const int OBJECT_DAMAGE = 51;
+        public const int OBJECT_DAMAGE_TYPE = 51;
+        public const int OBJECT_PERMS = 53;
+        public const int OBJECT_PERMS_COMBINED = 54;
+        public const int OBJECT_LOCKED = 55;
+        public const int OBJECT_VOLUME_DETECT = 56;
 
 
         // Pathfinding types
@@ -732,12 +769,22 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int PARCEL_DETAILS_AREA = 4;
         public const int PARCEL_DETAILS_ID = 5;
         public const int PARCEL_DETAILS_SEE_AVATARS = 6;
-        public const int PARCEL_DETAILS_ANY_AVATAR_SOUNDS = 7;
-        public const int PARCEL_DETAILS_GROUP_SOUNDS = 8;
+        public const int PARCEL_DETAILS_PRIM_CAPACITY = 7;
+        public const int PARCEL_DETAILS_PRIM_USED = 8;
+        public const int PARCEL_DETAILS_LANDING_POINT = 9;
+        public const int PARCEL_DETAILS_LANDING_LOOKAT = 10;
+        public const int PARCEL_DETAILS_TP_ROUTING = 11;
+        public const int PARCEL_DETAILS_FLAGS = 12;
+        public const int PARCEL_DETAILS_SCRIPT_DANGER = 13;
+
         // constants for llGetParcelDetails os specific
         public const int PARCEL_DETAILS_DWELL = 64;
+        public const int PARCEL_DETAILS_GETCLAIMDATE = 65;
+        public const int PARCEL_DETAILS_GEOMETRICCENTER = 66;
 
         //osSetParcelDetails
+        public const int PARCEL_DETAILS_ANY_AVATAR_SOUNDS = 7;
+        public const int PARCEL_DETAILS_GROUP_SOUNDS = 8;
         public const int PARCEL_DETAILS_CLAIMDATE = 10;
 
         // constants for llSetClickAction
@@ -750,6 +797,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int CLICK_ACTION_PLAY = 5;
         public const int CLICK_ACTION_OPEN_MEDIA = 6;
         public const int CLICK_ACTION_ZOOM = 7;
+        public const int CLICK_ACTION_DISABLED = 8;
+        public const int CLICK_ACTION_IGNORE = 9;
 
         // constants for the llDetectedTouch* functions
         public const int TOUCH_INVALID_FACE = -1;
@@ -991,5 +1040,103 @@ namespace OpenSim.Region.ScriptEngine.Shared.ScriptBase
         public const int NPCLOOKAT_FOCUS = 8;
         public const int NPCLOOKAT_MOUSELOOK = 9;
         public const int NPCLOOKAT_CLEAR = 10;
+
+        // future ?? linkset_data event
+        public const int LINKSETDATA_RESET = 0;
+        public const int LINKSETDATA_UPDATE = 1;
+        public const int LINKSETDATA_DELETE = 2;
+        public const int LINKSETDATA_MULTIDELETE = 3;
+
+        public const int LINKSETDATA_OK = 0;
+        public const int LINKSETDATA_EMEMORY = 1;
+        public const int LINKSETDATA_ENOKEY = 2;
+        public const int LINKSETDATA_EPROTECTED = 3;
+        public const int LINKSETDATA_NOTFOUND = 4;
+        public const int LINKSETDATA_NOUPDATE = 5;
+
+        //llLinkPlaySound flags
+        public const int SOUND_PLAY = 0;
+        public const int SOUND_LOOP = 1;
+        public const int SOUND_TRIGGER = 2;
+        public const int SOUND_SYNC = 4;
+
+        //llRezObjectWithParams Parameters
+        public const int REZ_PARAM = 0;
+        public const int REZ_FLAGS = 1;
+
+        //rez flags vlaues
+        public const int REZ_FLAG_TEMP = 0x0001;
+        public const int REZ_FLAG_PHYSICAL = 0x0002;
+        public const int REZ_FLAG_PHANTOM = 0x0004;
+        public const int REZ_FLAG_DIE_ON_COLLIDE = 0x0008;
+        public const int REZ_FLAG_DIE_ON_NOENTRY = 0x0010;
+        public const int REZ_FLAG_NO_COLLIDE_OWNER = 0x0020;
+        public const int REZ_FLAG_NO_COLLIDE_FAMILY = 0x0040;
+        public const int REZ_FLAG_BLOCK_GRAB_OBJECT = 0x0080;
+
+        public const int REZ_POS = 2;
+        public const int REZ_ROT = 3;
+        public const int REZ_VEL = 4;
+        public const int REZ_ACCEL = 5;
+        public const int REZ_OMEGA = 7;
+        public const int REZ_DAMAGE = 8;
+        public const int REZ_SOUND = 9;
+        public const int REZ_SOUND_COLLIDE = 10;
+        public const int REZ_LOCK_AXES = 11;
+        public const int REZ_DAMAGE_TYPE = 12;
+        public const int REZ_PARAM_STRING = 13;
+
+        public const int SIT_FLAG_SIT_TARGET    = 0x01;
+        public const int SIT_FLAG_ALLOW_UNSIT   = 0x02; // unsupported always true
+        public const int SIT_FLAG_SCRIPTED_ONLY = 0x04; // unsupported always false
+        public const int SIT_FLAG_NO_COLLIDE    = 0x10; // unsupported always true
+        public const int SIT_FLAG_NO_DAMAGE     = 0x20; // unsupported always true
+        public const int SIT_FLAG_OPENSIMFORCED = SIT_FLAG_ALLOW_UNSIT | SIT_FLAG_NO_COLLIDE | SIT_FLAG_NO_DAMAGE;
+
+        public const int ERR_GENERIC              = -1;
+        public const int ERR_PARCEL_PERMISSIONS   = -2;
+        public const int ERR_MALFORMED_PARAMS     = -3;
+        public const int ERR_RUNTIME_PERMISSIONS  = -4;
+        public const int ERR_THROTTLED            = -5;
+
+        public const int SIM_STAT_PCT_CHARS_STEPPED    =  0;
+        public const int SIM_STAT_PHYSICS_FPS          =  1;
+        public const int SIM_STAT_AGENT_UPDATES        =  2;
+        public const int SIM_STAT_FRAME_MS             =  3;
+        public const int SIM_STAT_NET_MS               =  4;
+        public const int SIM_STAT_OTHER_MS             =  5;
+        public const int SIM_STAT_PHYSICS_MS           =  6;
+        public const int SIM_STAT_AGENT_MS             =  7;
+        public const int SIM_STAT_IMAGE_MS             =  8;
+        public const int SIM_STAT_SCRIPT_MS            =  9;
+        public const int SIM_STAT_AGENT_COUNT          = 10;
+        public const int SIM_STAT_CHILD_AGENT_COUNT    = 11;
+        public const int SIM_STAT_ACTIVE_SCRIPT_COUNT  = 12;
+        public const int SIM_STAT_PACKETS_IN           = 13;
+        public const int SIM_STAT_PACKETS_OUT          = 14;
+        public const int SIM_STAT_ASSET_DOWNLOADS      = 15;
+        public const int SIM_STAT_ASSET_UPLOADS        = 16;
+        public const int SIM_STAT_UNACKED_BYTES        = 17;
+        public const int SIM_STAT_PHYSICS_STEP_MS      = 18;
+        public const int SIM_STAT_PHYSICS_SHAPE_MS     = 19;
+        public const int SIM_STAT_PHYSICS_OTHER_MS     = 20;
+        public const int SIM_STAT_SCRIPT_EPS           = 21;
+        public const int SIM_STAT_SPARE_MS             = 22;
+        public const int SIM_STAT_SLEEP_MS             = 23;
+        public const int SIM_STAT_IO_PUMP_MS           = 24;
+        public const int SIM_STAT_SCRIPT_RUN_PCT       = 25;
+        public const int SIM_STAT_AI_MS                = 26;
+
+        public const int BEACON_MAP  = 0x1;
+        public const int BEACON_SHOW_MAP  = 0x1;
+        public const int BEACON_FOCUS_MAP = 0x2;
+
+        // for llGetAttachedListFiltered
+        public const int FILTER_INCLUDE = 1;
+        public const int FILTER_FLAGS = 2;
+        public const int FILTER_FLAG_HUDS = 0x1;
+        public const int ATTACH_ANY_HUD = -1;
+
+
     }
 }

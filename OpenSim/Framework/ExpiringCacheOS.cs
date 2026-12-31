@@ -30,6 +30,7 @@ using System;
 using System.Threading;
 using System.Collections.Generic;
 using Timer = System.Threading.Timer;
+using System.Runtime.InteropServices;
 
 namespace OpenSim.Framework
 {
@@ -41,6 +42,7 @@ namespace OpenSim.Framework
         private ReaderWriterLockSlim m_rwLock;
         private readonly Dictionary<TKey1, int> m_expireControl;
         private readonly Dictionary<TKey1, TValue1> m_values;
+        TValue1[] valuesArrayCache = null;
         private readonly double m_startTS;
         private readonly int m_expire;
 
@@ -65,10 +67,7 @@ namespace OpenSim.Framework
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         private void CheckTimer()
         {
-            if (m_purgeTimer == null)
-            {
-                m_purgeTimer = new Timer(Purge, null, m_expire, Timeout.Infinite);
-            }
+            m_purgeTimer ??= new Timer(Purge, null, m_expire, Timeout.Infinite);
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -104,17 +103,9 @@ namespace OpenSim.Framework
 
         private void Purge(object ignored)
         {
-            bool gotLock = false;
-
+            m_rwLock.EnterUpgradeableReadLock();
             try
             {
-                try { }
-                finally
-                {
-                    m_rwLock.EnterUpgradeableReadLock();
-                    gotLock = true;
-                }
-
                 if (m_expireControl.Count == 0)
                 {
                     DisposeTimer();
@@ -132,27 +123,18 @@ namespace OpenSim.Framework
 
                 if(expired.Count > 0)
                 {
-                    bool gotWriteLock = false;
+                    m_rwLock.EnterWriteLock();
                     try
                     {
-                        try { }
-                        finally
-                        {
-                            m_rwLock.EnterWriteLock();
-                            gotWriteLock = true;
-                        }
-
+                        valuesArrayCache = null;
                         foreach (TKey1 key in expired)
                         {
                             m_expireControl.Remove(key);
                             m_values.Remove(key);
                         }
                     }
-                    finally
-                    {
-                        if (gotWriteLock)
-                            m_rwLock.ExitWriteLock();
-                    }
+                    finally { m_rwLock.ExitWriteLock(); }
+
                     if (m_expireControl.Count == 0)
                         DisposeTimer();
                     else
@@ -161,11 +143,7 @@ namespace OpenSim.Framework
                 else
                     m_purgeTimer.Change(m_expire, Timeout.Infinite);
             }
-            finally
-            {
-                if (gotLock)
-                    m_rwLock.ExitUpgradeableReadLock();
-            }
+            finally { m_rwLock.ExitUpgradeableReadLock(); }
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -176,27 +154,17 @@ namespace OpenSim.Framework
 
         public void Add(TKey1 key, TValue1 val)
         {
-            bool gotLock = false;
             int now = (int)(Util.GetTimeStampMS() - m_startTS) + m_expire;
 
+            m_rwLock.EnterWriteLock();
             try
             {
-                try { }
-                finally
-                {
-                    m_rwLock.EnterWriteLock();
-                    gotLock = true;
-                }
-
                 m_expireControl[key] = now;
                 m_values[key] = val;
+                valuesArrayCache = null;
                 CheckTimer();
             }
-            finally
-            {
-                if (gotLock)
-                    m_rwLock.ExitWriteLock();
-            }
+            finally { m_rwLock.ExitWriteLock(); }
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -213,7 +181,6 @@ namespace OpenSim.Framework
 
         public void Add(TKey1 key, TValue1 val, int expireMS)
         {
-            bool gotLock = false;
             int now;
             if (expireMS > 0)
             {
@@ -223,74 +190,60 @@ namespace OpenSim.Framework
             else
                 now = int.MinValue;
 
+            m_rwLock.EnterWriteLock();
             try
             {
-                try { }
-                finally
-                {
-                    m_rwLock.EnterWriteLock();
-                    gotLock = true;
-                }
-
                 m_expireControl[key] = now;
                 m_values[key] = val;
+                valuesArrayCache = null;
                 CheckTimer();
             }
-            finally
-            {
-                if (gotLock)
-                    m_rwLock.ExitWriteLock();
-            }
+            finally { m_rwLock.ExitWriteLock(); }
         }
 
         public bool Remove(TKey1 key)
         {
-            bool success;
-            bool gotLock = false;
-
+            m_rwLock.EnterWriteLock();
             try
             {
-                try {}
-                finally
-                {
-                    m_rwLock.EnterWriteLock();
-                    gotLock = true;
-                }
-                success = m_expireControl.Remove(key);
+                bool success = m_expireControl.Remove(key);
                 success |= m_values.Remove(key);
-                if(m_expireControl.Count == 0)
+                if(success)
+                    valuesArrayCache = null;
+                if (m_expireControl.Count == 0)
                     DisposeTimer();
+                return success;
             }
-            finally
-            {
-                if (gotLock)
-                    m_rwLock.ExitWriteLock();
-            }
+            finally { m_rwLock.ExitWriteLock(); }
+        }
 
-            return success;
+        public bool Remove(TKey1 key, out TValue1 oldvalue)
+        {
+            m_rwLock.EnterWriteLock();
+            try
+            {
+                bool success = m_expireControl.Remove(key);
+                success |= m_values.Remove(key, out oldvalue);
+                if(success)
+                    valuesArrayCache = null;
+                if (m_expireControl.Count == 0)
+                    DisposeTimer();
+                return success;
+            }
+            finally { m_rwLock.ExitWriteLock(); }
         }
 
         public void Clear()
         {
-            bool gotLock = false;
-
+            m_rwLock.EnterWriteLock();
             try
             {
-                try {}
-                finally
-                {
-                    m_rwLock.EnterWriteLock();
-                    gotLock = true;
-                }
                 DisposeTimer();
                 m_expireControl.Clear();
                 m_values.Clear();
+                valuesArrayCache = null;
             }
-            finally
-            {
-                if (gotLock)
-                    m_rwLock.ExitWriteLock();
-            }
+            finally { m_rwLock.ExitWriteLock(); }
         }
 
         public int Count
@@ -306,22 +259,12 @@ namespace OpenSim.Framework
 
         public bool ContainsKey(TKey1 key)
         {
-            bool gotLock = false;
+            m_rwLock.EnterReadLock();
             try
             {
-                try { }
-                finally
-                {
-                    m_rwLock.EnterReadLock();
-                    gotLock = true;
-                }
                 return m_expireControl.ContainsKey(key);
             }
-            finally
-            {
-                if (gotLock)
-                    m_rwLock.ExitReadLock();
-            }
+            finally { m_rwLock.ExitReadLock(); }
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -332,26 +275,14 @@ namespace OpenSim.Framework
 
         public bool ContainsKey(TKey1 key, int expireMS)
         {
-            bool gotLock = false;
+            m_rwLock.EnterUpgradeableReadLock();
             try
             {
-                try { }
-                finally
-                {
-                    m_rwLock.EnterUpgradeableReadLock();
-                    gotLock = true;
-                }
                 if(m_expireControl.ContainsKey(key))
                 {
-                    bool gotWriteLock = false;
+                    m_rwLock.EnterWriteLock();
                     try
                     {
-                        try { }
-                        finally
-                        {
-                            m_rwLock.EnterWriteLock();
-                            gotWriteLock = true;
-                        }
                         int now;
                         if(expireMS > 0)
                         {
@@ -364,72 +295,33 @@ namespace OpenSim.Framework
                         m_expireControl[key] = now;
                         return true;
                     }
-                    finally
-                    {
-                        if (gotWriteLock)
-                            m_rwLock.ExitWriteLock();
-                    }
+                    finally { m_rwLock.ExitWriteLock(); }
                 }
                 return false;
             }
-            finally
-            {
-                if (gotLock)
-                    m_rwLock.ExitUpgradeableReadLock();
-            }
+            finally { m_rwLock.ExitUpgradeableReadLock(); }
         }
 
         public bool TryGetValue(TKey1 key, out TValue1 value)
         {
-            bool success;
-            bool gotLock = false;
-
+            m_rwLock.EnterReadLock();
             try
             {
-                try {}
-                finally
-                {
-                    m_rwLock.EnterReadLock();
-                    gotLock = true;
-                }
-
-                success = m_values.TryGetValue(key, out value);
+                return m_values.TryGetValue(key, out value);
             }
-            finally
-            {
-                if (gotLock)
-                    m_rwLock.ExitReadLock();
-            }
-
-            return success;
+            finally { m_rwLock.ExitReadLock(); }
         }
 
         public bool TryGetValue(TKey1 key, int expireMS, out TValue1 value)
         {
-            bool success;
-            bool gotLock = false;
-
+            m_rwLock.EnterUpgradeableReadLock();
             try
             {
-                try { }
-                finally
+                if(m_values.TryGetValue(key, out value))
                 {
-                    m_rwLock.EnterUpgradeableReadLock();
-                    gotLock = true;
-                }
-
-                success = m_values.TryGetValue(key, out value);
-                if(success)
-                {
-                    bool gotWriteLock = false;
+                    m_rwLock.EnterWriteLock();
                     try
                     {
-                        try { }
-                        finally
-                        {
-                            m_rwLock.EnterWriteLock();
-                            gotWriteLock = true;
-                        }
                         int now;
                         if(expireMS > 0)
                         {
@@ -440,67 +332,77 @@ namespace OpenSim.Framework
                             now = int.MinValue;
 
                         m_expireControl[key] = now;
+                        return true;
                     }
-                    finally
-                    {
-                        if (gotWriteLock)
-                            m_rwLock.ExitWriteLock();
-                    }
+                    finally { m_rwLock.ExitWriteLock(); }
                 }
+                return false;
             }
-            finally
-            {
-                if (gotLock)
-                    m_rwLock.ExitUpgradeableReadLock();
-            }
-
-            return success;
+            finally { m_rwLock.ExitUpgradeableReadLock(); }
         }
 
-        public ICollection<TValue1> Values
+        public ref TValue1 TryGetOrDefaultValue(TKey1 key, out bool existed)
+        {
+            m_rwLock.ExitUpgradeableReadLock();
+            try
+            {
+                return ref CollectionsMarshal.GetValueRefOrAddDefault(m_values, key, out existed);
+            }
+            finally { m_rwLock.ExitUpgradeableReadLock(); }
+        }
+
+        public ref TValue1 TryGetOrDefaultValue(TKey1 key, int expireMS, out bool existed)
+        {
+            m_rwLock.EnterWriteLock();
+            try
+            {
+                ref TValue1 ret = ref CollectionsMarshal.GetValueRefOrAddDefault(m_values, key, out existed);
+                int now;
+                if (expireMS > 0)
+                {
+                    expireMS = (expireMS > m_expire) ? expireMS : m_expire;
+                    now = (int)(Util.GetTimeStampMS() - m_startTS) + expireMS;
+                }
+                else
+                    now = int.MinValue;
+
+                m_expireControl[key] = now;
+                return ref ret;
+            }
+            finally { m_rwLock.EnterWriteLock(); }
+        }
+
+        public TValue1[] Values
         {
             get
             {
-                bool gotLock = false;
+                m_rwLock.EnterUpgradeableReadLock();
                 try
                 {
-                    try { }
-                    finally
+                    if(valuesArrayCache == null)
                     {
-                        m_rwLock.EnterUpgradeableReadLock();
-                        gotLock = true;
+                        valuesArrayCache = new TValue1[m_values.Count];
+                        m_values.Values.CopyTo(valuesArrayCache, 0);
                     }
-                    return m_values.Values;
+                    return valuesArrayCache;
                 }
-                finally
-                {
-                    if (gotLock)
-                        m_rwLock.ExitUpgradeableReadLock();
-                }
+                finally { m_rwLock.ExitUpgradeableReadLock(); }
             }
         }
 
+        /*
         public ICollection<TKey1> Keys
         {
             get
             {
-                bool gotLock = false;
+                m_rwLock.EnterUpgradeableReadLock();
                 try
                 {
-                    try { }
-                    finally
-                    {
-                        m_rwLock.EnterUpgradeableReadLock();
-                        gotLock = true;
-                    }
                     return m_values.Keys;
                 }
-                finally
-                {
-                    if (gotLock)
-                        m_rwLock.ExitUpgradeableReadLock();
-                }
+                finally { m_rwLock.ExitUpgradeableReadLock(); }
             }
         }
+        */
     }
 }

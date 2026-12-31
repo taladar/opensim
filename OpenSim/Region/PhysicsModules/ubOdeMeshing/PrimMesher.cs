@@ -27,226 +27,14 @@
 
 using System;
 using System.Collections.Generic;
-using System.Text;
 using System.IO;
+using OpenMetaverse;
+
 
 namespace PrimMesher
 {
-    public struct Quat
-    {
-        /// <summary>X value</summary>
-        public float X;
-        /// <summary>Y value</summary>
-        public float Y;
-        /// <summary>Z value</summary>
-        public float Z;
-        /// <summary>W value</summary>
-        public float W;
-
-        public enum MainAxis : int
-        {
-            X = 0,
-            Y = 1,
-            Z = 2
-        }
-
-        public Quat(float x, float y, float z, float w)
-        {
-            X = x;
-            Y = y;
-            Z = z;
-            W = w;
-        }
-
-        public Quat(MainAxis BaseAxis, float angle)
-        {
-            angle *= 0.5f;
-            double c = Math.Cos(angle);
-            float s = (float)Math.Sqrt(1.0 - c * c);
-
-            W = (float)c;
-            switch (BaseAxis)
-            {
-                case MainAxis.X:
-                    X = s;
-                    Y = 0;
-                    Z = 0;
-                    break;
-                case MainAxis.Y:
-                    X = 0;
-                    Y = s;
-                    Z = 0;
-                    break;
-                case MainAxis.Z:
-                    X = 0;
-                    Y = 0;
-                    Z = s;
-                    break;
-                default: //error
-                    X = 0;
-                    Y = 0;
-                    Z = 0;
-                    W = 1;
-                    break;
-            }
-        }
-
-        public float Length()
-        {
-            return (float)Math.Sqrt(X * X + Y * Y + Z * Z + W * W);
-        }
-
-        public Quat Normalize()
-        {
-            const float MAG_THRESHOLD = 0.0000001f;
-            float mag = Length();
-
-            // Catch very small rounding errors when normalizing
-            if (mag > MAG_THRESHOLD)
-            {
-                float oomag = 1f / mag;
-                X *= oomag;
-                Y *= oomag;
-                Z *= oomag;
-                W *= oomag;
-            }
-            else
-            {
-                X = 0f;
-                Y = 0f;
-                Z = 0f;
-                W = 1f;
-            }
-
-            return this;
-        }
-
-        public static Quat operator *(Quat q1, Quat q2)
-        {
-            float x = q1.W * q2.X + q1.X * q2.W + q1.Y * q2.Z - q1.Z * q2.Y;
-            float y = q1.W * q2.Y - q1.X * q2.Z + q1.Y * q2.W + q1.Z * q2.X;
-            float z = q1.W * q2.Z + q1.X * q2.Y - q1.Y * q2.X + q1.Z * q2.W;
-            float w = q1.W * q2.W - q1.X * q2.X - q1.Y * q2.Y - q1.Z * q2.Z;
-            return new Quat(x, y, z, w);
-        }
-
-        public override string ToString()
-        {
-            return "< X: " + X.ToString() + ", Y: " + Y.ToString() + ", Z: " + Z.ToString() + ", W: " + W.ToString() + ">";
-        }
-    }
-
-    public struct Coord
-    {
-        public float X;
-        public float Y;
-        public float Z;
-
-        public Coord(float x, float y, float z)
-        {
-            X = x;
-            Y = y;
-            Z = z;
-        }
-
-        public float Length()
-        {
-            return (float)Math.Sqrt(X * X + Y * Y + Z * Z);
-        }
-
-        public Coord Invert()
-        {
-            X = -X;
-            Y = -Y;
-            Z = -Z;
-
-            return this;
-        }
-
-        public Coord Normalize()
-        {
-            const float MAG_THRESHOLD = 0.0000001f;
-            float mag = Length();
-
-            // Catch very small rounding errors when normalizing
-            if (mag > MAG_THRESHOLD)
-            {
-                float oomag = 1.0f / mag;
-                X *= oomag;
-                Y *= oomag;
-                Z *= oomag;
-            }
-            else
-            {
-                X = 0.0f;
-                Y = 0.0f;
-                Z = 0.0f;
-            }
-
-            return this;
-        }
-
-        public override string ToString()
-        {
-            return "<"+X.ToString() + "," + Y.ToString() + "," + Z.ToString()+ ">";
-        }
-
-        public static Coord Cross(Coord c1, Coord c2)
-        {
-            return new Coord(
-                c1.Y * c2.Z - c2.Y * c1.Z,
-                c1.Z * c2.X - c2.Z * c1.X,
-                c1.X * c2.Y - c2.X * c1.Y
-                );
-        }
-
-        public static Coord operator +(Coord v, Coord a)
-        {
-            return new Coord(v.X + a.X, v.Y + a.Y, v.Z + a.Z);
-        }
-
-        public static Coord operator *(Coord v, Coord m)
-        {
-            return new Coord(v.X * m.X, v.Y * m.Y, v.Z * m.Z);
-        }
-
-        public static Coord operator *(Coord v, Quat q)
-        {
-            float x = q.X;
-            float y = q.Y;
-            float x2 = x + x;
-            float z = q.Z;
-            float y2 = y + y;
-            float w = q.W;
-            float z2 = z + z;
-
-            float zz2 = z * z2;
-
-            float xx2 = x * x2;
-            float xy2 = x * y2;
-            float xz2 = x * z2;
-            z = v.Z;
-
-            float yy2 = y * y2;
-            float yz2 = y * z2;
-            x = v.X;
-
-            float wx2 = w * x2;
-            float wy2 = w * y2;
-            float wz2 = w * z2;
-            y = v.Y;
-
-            return new Coord(
-                x * (1.0f - yy2 - zz2) + y * (xy2 - wz2) + z * (xz2 + wy2),
-                x * (xy2 + wz2) + y * (1.0f - xx2 - zz2) + z * (yz2 - wx2),
-                x * (xz2 - wy2) + y * (yz2 + wx2) + z * (1.0f - xx2 - yy2));
-        }
-    }
-
     public struct Face
     {
-        public int primFace;
-
         // vertices
         public int v1;
         public int v2;
@@ -254,8 +42,6 @@ namespace PrimMesher
 
         public Face(int _v1, int _v2, int _v3)
         {
-            primFace = 0;
-
             v1 = _v1;
             v2 = _v2;
             v3 = _v3;
@@ -274,87 +60,93 @@ namespace PrimMesher
             X = x; // cos
             Y = y; // sin
         }
+        internal Angle(float _angle)
+        {
+            angle = _angle; // 1 is 2pi
+            X = MathF.Cos(angle); // cos
+            Y = MathF.Sin(angle); // sin
+        }
     }
 
     internal class AngleList
     {
         private float iX, iY; // intersection point
 
-        private static Angle[] angles3 =
+        private static readonly Angle[] angles3 =
         {
-            new Angle(0.0f, 1.0f, 0.0f),
-            new Angle(0.33333333333333333f, -0.5f, 0.86602540378443871f),
-            new Angle(0.66666666666666667f, -0.5f, -0.86602540378443837f),
-            new Angle(1.0f, 1.0f, 0.0f)
+            new(0.0f, 1.0f, 0.0f),
+            new(0.33333333333333333f, -0.5f, 0.86602540378443871f),
+            new(0.66666666666666667f, -0.5f, -0.86602540378443837f),
+            new(1.0f, 1.0f, 0.0f)
         };
 
-        private static Angle[] angles4 =
+        private static readonly Angle[] angles4 =
         {
-            new Angle(0.0f, 1.0f, 0.0f),
-            new Angle(0.25f, 0.0f, 1.0f),
-            new Angle(0.5f, -1.0f, 0.0f),
-            new Angle(0.75f, 0.0f, -1.0f),
-            new Angle(1.0f, 1.0f, 0.0f)
+            new(0.0f, 1.0f, 0.0f),
+            new(0.25f, 0.0f, 1.0f),
+            new(0.5f, -1.0f, 0.0f),
+            new(0.75f, 0.0f, -1.0f),
+            new(1.0f, 1.0f, 0.0f)
         };
 
-        private static Angle[] angles6 =
+        private static readonly Angle[] angles6 =
         {
-            new Angle(0.0f, 1.0f, 0.0f),
-            new Angle(0.16666666666666667f, 0.5f, 0.8660254037844386f),
-            new Angle(0.33333333333333333f, -0.5f, 0.86602540378443871f),
-            new Angle(0.5f, -1.0f, 0.0f),
-            new Angle(0.66666666666666667f, -0.5f, -0.86602540378443837f),
-            new Angle(0.83333333333333326f, 0.5f, -0.86602540378443904f),
-            new Angle(1.0f, 1.0f, 0.0f)
+            new(0.0f, 1.0f, 0.0f),
+            new(0.16666666666666667f, 0.5f, 0.8660254037844386f),
+            new(0.33333333333333333f, -0.5f, 0.86602540378443871f),
+            new(0.5f, -1.0f, 0.0f),
+            new(0.66666666666666667f, -0.5f, -0.86602540378443837f),
+            new(0.83333333333333326f, 0.5f, -0.86602540378443904f),
+            new(1.0f, 1.0f, 0.0f)
         };
 
-        private static Angle[] angles12 =
+        private static readonly Angle[] angles12 =
         {
-            new Angle(0.0f, 1.0f, 0.0f),
-            new Angle(0.083333333333333329f, 0.86602540378443871f, 0.5f),
-            new Angle(0.16666666666666667f, 0.5f, 0.8660254037844386f),
-            new Angle(0.25f, 0.0f, 1.0f),
-            new Angle(0.33333333333333333f, -0.5f, 0.86602540378443871f),
-            new Angle(0.41666666666666663f, -0.86602540378443849f, 0.5f),
-            new Angle(0.5f, -1.0f, 0.0f),
-            new Angle(0.58333333333333326f, -0.86602540378443882f, -0.5f),
-            new Angle(0.66666666666666667f, -0.5f, -0.86602540378443837f),
-            new Angle(0.75f, 0.0f, -1.0f),
-            new Angle(0.83333333333333326f, 0.5f, -0.86602540378443904f),
-            new Angle(0.91666666666666663f, 0.86602540378443837f, -0.5f),
-            new Angle(1.0f, 1.0f, 0.0f)
+            new(0.0f, 1.0f, 0.0f),
+            new(0.083333333333333329f, 0.86602540378443871f, 0.5f),
+            new(0.16666666666666667f, 0.5f, 0.8660254037844386f),
+            new(0.25f, 0.0f, 1.0f),
+            new(0.33333333333333333f, -0.5f, 0.86602540378443871f),
+            new(0.41666666666666663f, -0.86602540378443849f, 0.5f),
+            new(0.5f, -1.0f, 0.0f),
+            new(0.58333333333333326f, -0.86602540378443882f, -0.5f),
+            new(0.66666666666666667f, -0.5f, -0.86602540378443837f),
+            new(0.75f, 0.0f, -1.0f),
+            new(0.83333333333333326f, 0.5f, -0.86602540378443904f),
+            new(0.91666666666666663f, 0.86602540378443837f, -0.5f),
+            new(1.0f, 1.0f, 0.0f)
         };
 
-        private static Angle[] angles24 =
+        private static readonly Angle[] angles24 =
         {
-            new Angle(0.0f, 1.0f, 0.0f),
-            new Angle(0.041666666666666664f, 0.96592582628906831f, 0.25881904510252074f),
-            new Angle(0.083333333333333329f, 0.86602540378443871f, 0.5f),
-            new Angle(0.125f, 0.70710678118654757f, 0.70710678118654746f),
-            new Angle(0.16666666666666667f, 0.5f, 0.8660254037844386f),
-            new Angle(0.20833333333333331f, 0.25881904510252096f, 0.9659258262890682f),
-            new Angle(0.25f, 0.0f, 1.0f),
-            new Angle(0.29166666666666663f, -0.25881904510252063f, 0.96592582628906831f),
-            new Angle(0.33333333333333333f, -0.5f, 0.86602540378443871f),
-            new Angle(0.375f, -0.70710678118654746f, 0.70710678118654757f),
-            new Angle(0.41666666666666663f, -0.86602540378443849f, 0.5f),
-            new Angle(0.45833333333333331f, -0.9659258262890682f, 0.25881904510252102f),
-            new Angle(0.5f, -1.0f, 0.0f),
-            new Angle(0.54166666666666663f, -0.96592582628906842f, -0.25881904510252035f),
-            new Angle(0.58333333333333326f, -0.86602540378443882f, -0.5f),
-            new Angle(0.62499999999999989f, -0.70710678118654791f, -0.70710678118654713f),
-            new Angle(0.66666666666666667f, -0.5f, -0.86602540378443837f),
-            new Angle(0.70833333333333326f, -0.25881904510252152f, -0.96592582628906809f),
-            new Angle(0.75f, 0.0f, -1.0f),
-            new Angle(0.79166666666666663f, 0.2588190451025203f, -0.96592582628906842f),
-            new Angle(0.83333333333333326f, 0.5f, -0.86602540378443904f),
-            new Angle(0.875f, 0.70710678118654735f, -0.70710678118654768f),
-            new Angle(0.91666666666666663f, 0.86602540378443837f, -0.5f),
-            new Angle(0.95833333333333326f, 0.96592582628906809f, -0.25881904510252157f),
-            new Angle(1.0f, 1.0f, 0.0f)
+            new(0.0f, 1.0f, 0.0f),
+            new(0.041666666666666664f, 0.96592582628906831f, 0.25881904510252074f),
+            new(0.083333333333333329f, 0.86602540378443871f, 0.5f),
+            new(0.125f, 0.70710678118654757f, 0.70710678118654746f),
+            new(0.16666666666666667f, 0.5f, 0.8660254037844386f),
+            new(0.20833333333333331f, 0.25881904510252096f, 0.9659258262890682f),
+            new(0.25f, 0.0f, 1.0f),
+            new(0.29166666666666663f, -0.25881904510252063f, 0.96592582628906831f),
+            new(0.33333333333333333f, -0.5f, 0.86602540378443871f),
+            new(0.375f, -0.70710678118654746f, 0.70710678118654757f),
+            new(0.41666666666666663f, -0.86602540378443849f, 0.5f),
+            new(0.45833333333333331f, -0.9659258262890682f, 0.25881904510252102f),
+            new(0.5f, -1.0f, 0.0f),
+            new(0.54166666666666663f, -0.96592582628906842f, -0.25881904510252035f),
+            new(0.58333333333333326f, -0.86602540378443882f, -0.5f),
+            new(0.62499999999999989f, -0.70710678118654791f, -0.70710678118654713f),
+            new(0.66666666666666667f, -0.5f, -0.86602540378443837f),
+            new(0.70833333333333326f, -0.25881904510252152f, -0.96592582628906809f),
+            new(0.75f, 0.0f, -1.0f),
+            new(0.79166666666666663f, 0.2588190451025203f, -0.96592582628906842f),
+            new(0.83333333333333326f, 0.5f, -0.86602540378443904f),
+            new(0.875f, 0.70710678118654735f, -0.70710678118654768f),
+            new(0.91666666666666663f, 0.86602540378443837f, -0.5f),
+            new(0.95833333333333326f, 0.96592582628906809f, -0.25881904510252157f),
+            new(1.0f, 1.0f, 0.0f)
         };
 
-        private Angle interpolatePoints(float newPoint, Angle p1, Angle p2)
+        private static Angle interpolatePoints(float newPoint, Angle p1, Angle p2)
         {
             float m = (newPoint - p1.angle) / (p2.angle - p1.angle);
             return new Angle(newPoint, p1.X + m * (p2.X - p1.X), p1.Y + m * (p2.Y - p1.Y));
@@ -379,39 +171,28 @@ namespace PrimMesher
         {
             angles = new List<Angle>();
 
-            const float twoPi = 2.0f * (float)Math.PI;
-            const float twoPiInv = 0.5f / (float)Math.PI;
+            const float twoPi = 2.0f * MathF.PI;
+            const float twoPiInv = 0.5f / MathF.PI;
 
             if (sides < 1)
                 throw new Exception("number of sides not greater than zero");
             if (stopAngle <= startAngle)
                 throw new Exception("stopAngle not greater than startAngle");
 
-            if ((sides == 3 || sides == 4 || sides == 6 || sides == 12 || sides == 24))
+            Angle[] sourceAngles = sides switch
+            {
+                3 => angles3,
+                4 => angles4,
+                6 => angles6,
+                12 => angles12,
+                24 => angles24,
+                _ => null
+            };
+
+            if (sourceAngles != null)
             {
                 startAngle *= twoPiInv;
                 stopAngle *= twoPiInv;
-
-                Angle[] sourceAngles;
-                switch (sides)
-                {
-                    case 3:
-                        sourceAngles = angles3;
-                        break;
-                    case 4:
-                        sourceAngles = angles4;
-                        break;
-                    case 6:
-                        sourceAngles = angles6;
-                        break;
-                    case 12:
-                        sourceAngles = angles12;
-                        break;
-                    default:
-                        sourceAngles = angles24;
-                        break;
-                }
-
                 int startAngleIndex = (int)(startAngle * sides);
                 int endAngleIndex = sourceAngles.Length - 1;
 
@@ -422,7 +203,7 @@ namespace PrimMesher
                     if (endAngleIndex == startAngleIndex)
                         endAngleIndex++;
 
-                    for (int angleIndex = startAngleIndex; angleIndex < endAngleIndex + 1; angleIndex++)
+                    for (int angleIndex = startAngleIndex; angleIndex <= endAngleIndex; angleIndex++)
                     {
                         angles.Add(sourceAngles[angleIndex]);
                     }
@@ -447,7 +228,7 @@ namespace PrimMesher
                 double stepSize = twoPi / sides;
 
                 int startStep = (int)(startAngle / stepSize);
-                double angle = stepSize * startStep;
+                float angle = (float)stepSize * startStep;
                 int step = startStep;
                 double stopAngleTest = stopAngle;
                 if (stopAngle < twoPi)
@@ -461,33 +242,24 @@ namespace PrimMesher
 
                 while (angle <= stopAngleTest)
                 {
-                    Angle newAngle;
-                    newAngle.angle = (float)angle;
-                    newAngle.X = (float)System.Math.Cos(angle);
-                    newAngle.Y = (float)System.Math.Sin(angle);
+                    Angle newAngle = new(angle);
                     angles.Add(newAngle);
                     step += 1;
-                    angle = stepSize * step;
+                    angle = (float)(stepSize * step);
                 }
 
                 if (startAngle > angles[0].angle)
                 {
-                    Angle newAngle;
-                    intersection(angles[0].X, angles[0].Y, angles[1].X, angles[1].Y, 0.0f, 0.0f, (float)Math.Cos(startAngle), (float)Math.Sin(startAngle));
-                    newAngle.angle = startAngle;
-                    newAngle.X = iX;
-                    newAngle.Y = iY;
+                    intersection(angles[0].X, angles[0].Y, angles[1].X, angles[1].Y, 0.0f, 0.0f, MathF.Cos(startAngle), MathF.Sin(startAngle));
+                    Angle newAngle = new(startAngle, iX, iY);
                     angles[0] = newAngle;
                 }
 
                 int index = angles.Count - 1;
                 if (stopAngle < angles[index].angle)
                 {
-                    Angle newAngle;
-                    intersection(angles[index - 1].X, angles[index - 1].Y, angles[index].X, angles[index].Y, 0.0f, 0.0f, (float)Math.Cos(stopAngle), (float)Math.Sin(stopAngle));
-                    newAngle.angle = stopAngle;
-                    newAngle.X = iX;
-                    newAngle.Y = iY;
+                    intersection(angles[index - 1].X, angles[index - 1].Y, angles[index].X, angles[index].Y, 0.0f, 0.0f, MathF.Cos(stopAngle), MathF.Sin(stopAngle));
+                    Angle newAngle = new(stopAngle, iX, iY);
                     angles[index] = newAngle;
                 }
             }
@@ -499,11 +271,11 @@ namespace PrimMesher
     /// </summary>
     public class Profile
     {
-        private const float twoPi = 2.0f * (float)Math.PI;
+        private const float twoPi = 2.0f * MathF.PI;
 
         public string errorMessage = null;
 
-        public List<Coord> coords;
+        public List<Vector3> coords;
         public List<Face> faces;
 
         // use these for making individual meshes for each prim face
@@ -521,23 +293,35 @@ namespace PrimMesher
 
         public Profile()
         {
-            coords = new List<Coord>();
-            faces = new List<Face>();
+            coords = [];
+            faces = [];
+        }
+
+        public Profile(List<Vector3> _coords)
+        {
+            coords = _coords;
+            faces = [];
+        }
+
+        public Profile(List<Vector3> _coords, List<Face> _faces)
+        {
+            coords = _coords;
+            faces = _faces;
         }
 
         public Profile(int sides, float profileStart, float profileEnd, float hollow, int hollowSides, bool hasProfileCut, bool createFaces)
         {
             const float halfSqr2 = 0.7071067811866f;
 
-            coords = new List<Coord>();
+            coords = new List<Vector3>();
             faces = new List<Face>();
 
-            List<Coord> hollowCoords = new List<Coord>();
+            List<Vector3> hollowCoords = new();
 
             bool hasHollow = (hollow > 0.0f);
 
-            AngleList angles = new AngleList();
-            AngleList hollowAngles = new AngleList();
+            AngleList angles = new();
+            AngleList hollowAngles = new();
 
             float xScale = 0.5f;
             float yScale = 0.5f;
@@ -562,7 +346,7 @@ namespace PrimMesher
             numOuterVerts = angles.angles.Count;
 
             Angle angle;
-            Coord newVert = new Coord();
+            Vector3 newVert = new();
 
             // flag to create as few triangles as possible for 3 or 4 side profile
             bool simpleFace = (sides < 5 && !hasHollow && !hasProfileCut);
@@ -597,8 +381,7 @@ namespace PrimMesher
             }
             else if (!simpleFace)
             {
-                Coord center = new Coord(0.0f, 0.0f, 0.0f);
-                this.coords.Add(center);
+                coords.Add(Vector3.Zero);
             }
 
             int numAngles = angles.angles.Count;
@@ -630,7 +413,7 @@ namespace PrimMesher
 
                     if (numOuterVerts == numHollowVerts)
                     {
-                        Face newFace = new Face();
+                        Face newFace = new();
 
                         for (int coordIndex = 0; coordIndex < numOuterVerts - 1; coordIndex++)
                         {
@@ -659,7 +442,7 @@ namespace PrimMesher
                     }
                     else if (numOuterVerts < numHollowVerts)
                     {
-                        Face newFace = new Face();
+                        Face newFace = new();
                         int j = 0; // j is the index for outer vertices
                         int i;
                         int maxJ = numOuterVerts - 1;
@@ -730,7 +513,7 @@ namespace PrimMesher
                     }
                     else // numHollowVerts < numOuterVerts
                     {
-                        Face newFace = new Face();
+                        Face newFace = new();
                         int j = 0; // j is the index for inner vertices
                         int maxJ = numHollowVerts - 1;
                         for (int i = 0; i < numOuterVerts; i++)
@@ -793,24 +576,26 @@ namespace PrimMesher
                 {
                     for (int i = 1; i < numAngles ; i++)
                     {
-                        Face newFace = new Face();
-                        newFace.v1 = 0;
-                        newFace.v2 = i;
-                        newFace.v3 = i + 1;
+                        Face newFace = new()
+                        {
+                            v1 = 0,
+                            v2 = i,
+                            v3 = i + 1
+                        };
                         faces.Add(newFace);
                     }
                     if (!hasProfileCut)
                     {
-                        Face newFace = new Face();
-                        newFace.v1 = 0;
-                        newFace.v2 = numAngles;
-                        newFace.v3 = 1;
+                        Face newFace = new()
+                        {
+                            v1 = 0,
+                            v2 = numAngles,
+                            v3 = 1
+                        };
                         faces.Add(newFace);
                     }
                 }
             }
-
-            hollowCoords = null;
         }
 
 
@@ -821,12 +606,9 @@ namespace PrimMesher
 
         public Profile Copy(bool needFaces)
         {
-            Profile copy = new Profile();
-
-            copy.coords.AddRange(coords);
-
-            if (needFaces)
-                copy.faces.AddRange(faces);
+            Profile copy = needFaces ?
+                new(new List<Vector3>(coords), new List<Face>(faces)) :
+                new(new List<Vector3>(coords));
 
             copy.numOuterVerts = numOuterVerts;
             copy.numHollowVerts = numHollowVerts;
@@ -834,28 +616,19 @@ namespace PrimMesher
             return copy;
         }
 
-        public void AddPos(Coord v)
+        public void AddPos(Vector3 v)
         {
-            this.AddPos(v.X, v.Y, v.Z);
+            for (int i = 0; i < coords.Count; i++)
+                coords[i] += v;
         }
 
         public void AddPos(float x, float y, float z)
         {
-            int i;
-            int numVerts = coords.Count;
-            Coord vert;
-
-            for (i = 0; i < numVerts; i++)
-            {
-                vert = coords[i];
-                vert.X += x;
-                vert.Y += y;
-                vert.Z += z;
-                coords[i] = vert;
-            }
+            Vector3 v = new(x,y,z);
+            AddPos(v);
         }
 
-        public void AddRot(Quat q)
+        public void AddRot(Quaternion q)
         {
             int i;
             int numVerts = coords.Count;
@@ -866,17 +639,14 @@ namespace PrimMesher
 
         public void Scale(float x, float y)
         {
-            int i;
-            int numVerts = coords.Count;
-            Coord vert;
-
-            for (i = 0; i < numVerts; i++)
+            Vector3 vert;
+            for (int i = 0; i < coords.Count; i++)
             {
                 vert = coords[i];
                 vert.X *= x;
-                vert.X = (float)Math.Round(vert.X,5);
+                vert.X = MathF.Round(vert.X,5);
                 vert.Y *= y;
-                vert.Y = (float)Math.Round(vert.Y,5);
+                vert.Y = MathF.Round(vert.Y,5);
                 coords[i] = vert;
             }
 
@@ -889,15 +659,13 @@ namespace PrimMesher
         /// </summary>
         public void FlipNormals()
         {
-            int numFaces = faces.Count;
-            if(numFaces == 0)
+            if(coords.Count == 0)
                 return;
 
-            int i;
             Face tmpFace;
             int tmp;
 
-            for (i = 0; i < numFaces; i++)
+            for (int i = 0; i < faces.Count; i++)
             {
                 tmpFace = faces[i];
                 tmp = tmpFace.v3;
@@ -909,13 +677,11 @@ namespace PrimMesher
 
         public void AddValue2FaceVertexIndices(int num)
         {
-            int numFaces = faces.Count;
-            if(numFaces == 0)
+            if(faces.Count == 0)
                 return;
 
             Face tmpFace;
-
-            for (int i = 0; i < numFaces; i++)
+            for (int i = 0; i < faces.Count; i++)
             {
                 tmpFace = faces[i];
                 tmpFace.v1 += num;
@@ -930,17 +696,12 @@ namespace PrimMesher
         {
             if (path == null)
                 return;
-            String fileName = name + "_" + title + ".raw";
-            String completePath = System.IO.Path.Combine(path, fileName);
-            StreamWriter sw = new StreamWriter(completePath);
 
+            string completePath = System.IO.Path.Combine(path, $"{name}_{title}.raw");
+            using StreamWriter sw = new(completePath);
             for (int i = 0; i < faces.Count; i++)
             {
-                string s = coords[faces[i].v1].ToString();
-                s += " " + coords[faces[i].v2].ToString();
-                s += " " + coords[faces[i].v3].ToString();
-
-                sw.WriteLine(s);
+                sw.WriteLine($"{coords[faces[i].v1]} {coords[faces[i].v3]} {coords[faces[i].v3]}");
             }
 
             sw.Close();
@@ -949,8 +710,8 @@ namespace PrimMesher
 
     public struct PathNode
     {
-        public Coord position;
-        public Quat rotation;
+        public Vector3 position;
+        public Quaternion rotation;
         public float xScale;
         public float yScale;
         public float percentOfPath;
@@ -960,7 +721,7 @@ namespace PrimMesher
 
     public class Path
     {
-        public List<PathNode> pathNodes = new List<PathNode>();
+        public List<PathNode> pathNodes = new();
 
         public float twistBegin = 0.0f;
         public float twistEnd = 0.0f;
@@ -979,7 +740,7 @@ namespace PrimMesher
         public float revolutions = 1.0f;
         public int stepsPerRevolution = 24;
 
-        private const float twoPi = 2.0f * (float)Math.PI;
+        private const float twoPi = 2.0f * MathF.PI;
 
         public void Create(PathType pathType, int steps)
         {
@@ -998,7 +759,7 @@ namespace PrimMesher
 
                 float length = pathCutEnd - pathCutBegin;
                 float twistTotal = twistEnd - twistBegin;
-                float twistTotalAbs = Math.Abs(twistTotal);
+                float twistTotalAbs = MathF.Abs(twistTotal);
                 if (twistTotalAbs > 0.01f)
                     steps += (int)(twistTotalAbs * 3.66); //  dahlia's magic number
 
@@ -1020,7 +781,7 @@ namespace PrimMesher
 
                 while (!done)
                 {
-                    PathNode newNode = new PathNode();
+                    PathNode newNode = new();
 
                     newNode.xScale = 1.0f;
                     if (taperX > 0.0f)
@@ -1036,8 +797,8 @@ namespace PrimMesher
 
                     float twist = twistBegin + twistTotal * percentOfPath;
 
-                    newNode.rotation = new Quat(Quat.MainAxis.Z, twist);
-                    newNode.position = new Coord(xOffset, yOffset, zOffset);
+                    newNode.rotation = new Quaternion(Quaternion.MainAxis.Z, twist);
+                    newNode.position = new Vector3(xOffset, yOffset, zOffset);
                     newNode.percentOfPath = percentOfPath;
 
                     pathNodes.Add(newNode);
@@ -1063,12 +824,12 @@ namespace PrimMesher
                 // if the profile has a lot of twist, add more layers otherwise the layers may overlap
                 // and the resulting mesh may be quite inaccurate. This method is arbitrary and doesn't
                 // accurately match the viewer
-                float twistTotalAbs = Math.Abs(twistTotal);
+                float twistTotalAbs = MathF.Abs(twistTotal);
                 if (twistTotalAbs > 0.01f)
                 {
-                    if (twistTotalAbs > Math.PI * 1.5f)
+                    if (twistTotalAbs > MathF.PI * 1.5f)
                         steps *= 2;
-                    if (twistTotalAbs > Math.PI * 3.0f)
+                    if (twistTotalAbs > MathF.PI * 3.0f)
                         steps *= 2;
                 }
 
@@ -1077,7 +838,7 @@ namespace PrimMesher
                 float totalSkew = skew * 2.0f * pathLength;
                 float skewStart = pathCutBegin * 2.0f * skew - skew;
                 float xOffsetTopShearXFactor = topShearX * (0.25f + 0.5f * (0.5f - holeSizeY));
-                float yShearCompensation = 1.0f + Math.Abs(topShearY) * 0.25f;
+                float yShearCompensation = 1.0f + MathF.Abs(topShearY) * 0.25f;
 
                 // It's not quite clear what pushY (Y top shear) does, but subtracting it from the start and end
                 // angles appears to approximate it's effects on path cut. Likewise, adding it to the angle used
@@ -1097,9 +858,9 @@ namespace PrimMesher
                 bool done = false;
                 while (!done) // loop through the length of the path and add the layers
                 {
-                    PathNode newNode = new PathNode();
+                    PathNode newNode = new();
 
-                    float xProfileScale = (1.0f - Math.Abs(skew)) * holeSizeX;
+                    float xProfileScale = (1.0f - MathF.Abs(skew)) * holeSizeX;
                     float yProfileScale = holeSizeY;
 
                     float percentOfPath = angle / (twoPi * revolutions);
@@ -1127,22 +888,22 @@ namespace PrimMesher
                     float twist = twistBegin + twistTotal * percentOfPath;
 
                     float xOffset = 0.5f * (skewStart + totalSkew * percentOfAngles);
-                    xOffset += (float)Math.Sin(angle) * xOffsetTopShearXFactor;
+                    xOffset += MathF.Sin(angle) * xOffsetTopShearXFactor;
 
-                    float yOffset = yShearCompensation * (float)Math.Cos(angle) * (0.5f - yPathScale) * radiusScale;
+                    float yOffset = yShearCompensation * MathF.Cos(angle) * (0.5f - yPathScale) * radiusScale;
 
-                    float zOffset = (float)Math.Sin(angle + topShearY) * (0.5f - yPathScale) * radiusScale;
+                    float zOffset = MathF.Sin(angle + topShearY) * (0.5f - yPathScale) * radiusScale;
 
-                    newNode.position = new Coord(xOffset, yOffset, zOffset);
+                    newNode.position = new Vector3(xOffset, yOffset, zOffset);
 
                     // now orient the rotation of the profile layer relative to it's position on the path
                     // adding taperY to the angle used to generate the quat appears to approximate the viewer
 
-                    newNode.rotation = new Quat(Quat.MainAxis.X, angle + topShearY);
+                    newNode.rotation = new Quaternion(Quaternion.MainAxis.X, angle + topShearY);
 
                     // next apply twist rotation to the profile layer
                     if (twistTotal != 0.0f || twistBegin != 0.0f)
-                        newNode.rotation *= new Quat(Quat.MainAxis.Z, twist);
+                        newNode.rotation *= new Quaternion(Quaternion.MainAxis.Z, twist);
 
                     newNode.percentOfPath = percentOfPath;
 
@@ -1168,10 +929,7 @@ namespace PrimMesher
     public class PrimMesh
     {
         public string errorMessage = "";
-        private const float twoPi = 2.0f * (float)Math.PI;
-
-        public List<Coord> coords;
-//        public List<Coord> normals;
+        public List<Vector3> coords;
         public List<Face> faces;
 
         private int sides = 4;
@@ -1257,7 +1015,7 @@ namespace PrimMesher
         /// <param name="sphereMode"></param>
         public PrimMesh(int _sides, float _profileStart, float _profileEnd, float _hollow, int _hollowSides)
         {
-            coords = new List<Coord>();
+            coords = new List<Vector3>();
             faces = new List<Face>();
 
             sides = _sides;
@@ -1289,19 +1047,19 @@ namespace PrimMesher
         /// </summary>
         public void Extrude(PathType pathType)
         {
-            bool needEndFaces = false;
+            bool needEndFaces;
 
-            coords = new List<Coord>();
+            coords = new List<Vector3>();
             faces = new List<Face>();
 
             int steps = 1;
 
-            float length = pathCutEnd - pathCutBegin;
+            //float length = pathCutEnd - pathCutBegin;
 
             hasProfileCut = profileEnd - profileStart < 0.9999f;
 
             float twistTotal = twistEnd - twistBegin;
-            float twistTotalAbs = Math.Abs(twistTotal);
+            float twistTotalAbs = MathF.Abs(twistTotal);
             if (twistTotalAbs > 0.01f)
                 steps += (int)(twistTotalAbs * 3.66); //  dahlia's magic number
 
@@ -1330,7 +1088,7 @@ namespace PrimMesher
             {
                 if (sides == 3)
                 {
-                    initialProfileRot = (float)Math.PI;
+                    initialProfileRot = MathF.PI;
                     if (hollowSides == 4)
                     {
                         if (hollow > 0.7f)
@@ -1341,13 +1099,13 @@ namespace PrimMesher
                 }
                 else if (sides == 4)
                 {
-                    initialProfileRot = 0.25f * (float)Math.PI;
+                    initialProfileRot = 0.25f * MathF.PI;
                     if (hollowSides != 4)
                         hollow *= 0.707f;
                 }
                 else if (sides > 4)
                 {
-                    initialProfileRot = (float)Math.PI;
+                    initialProfileRot = MathF.PI;
                     if (hollowSides == 4)
                     {
                         if (hollow > 0.7f)
@@ -1370,7 +1128,7 @@ namespace PrimMesher
                 }
                 else if (sides == 4)
                 {
-                    initialProfileRot = 1.25f * (float)Math.PI;
+                    initialProfileRot = 1.25f * MathF.PI;
                     if (hollowSides != 4)
                         hollow *= 0.707f;
                 }
@@ -1378,34 +1136,35 @@ namespace PrimMesher
                     hollow *= 1.414f;
             }
 
-            Profile profile = new Profile(sides, profileStart, profileEnd, hollow, hollowSides,
-                                HasProfileCut,true);
+            Profile profile = new(sides, profileStart, profileEnd, hollow, hollowSides, HasProfileCut, true);
             errorMessage = profile.errorMessage;
 
             numPrimFaces = profile.numPrimFaces;
 
             if (initialProfileRot != 0.0f)
             {
-                profile.AddRot(new Quat(Quat.MainAxis.Z, initialProfileRot));
+                profile.AddRot(new Quaternion(Quaternion.MainAxis.Z, initialProfileRot));
             }
 
-            Path path = new Path();
-            path.twistBegin = twistBegin;
-            path.twistEnd = twistEnd;
-            path.topShearX = topShearX;
-            path.topShearY = topShearY;
-            path.pathCutBegin = pathCutBegin;
-            path.pathCutEnd = pathCutEnd;
-            path.dimpleBegin = dimpleBegin;
-            path.dimpleEnd = dimpleEnd;
-            path.skew = skew;
-            path.holeSizeX = holeSizeX;
-            path.holeSizeY = holeSizeY;
-            path.taperX = taperX;
-            path.taperY = taperY;
-            path.radius = radius;
-            path.revolutions = revolutions;
-            path.stepsPerRevolution = stepsPerRevolution;
+            Path path = new()
+            {
+                twistBegin = twistBegin,
+                twistEnd = twistEnd,
+                topShearX = topShearX,
+                topShearY = topShearY,
+                pathCutBegin = pathCutBegin,
+                pathCutEnd = pathCutEnd,
+                dimpleBegin = dimpleBegin,
+                dimpleEnd = dimpleEnd,
+                skew = skew,
+                holeSizeX = holeSizeX,
+                holeSizeY = holeSizeY,
+                taperX = taperX,
+                taperY = taperY,
+                radius = radius,
+                revolutions = revolutions,
+                stepsPerRevolution = stepsPerRevolution
+            };
 
             path.Create(pathType, steps);
 
@@ -1433,10 +1192,10 @@ namespace PrimMesher
 
                 // fill faces between layers
 
-                List<Face> linkfaces = new List<Face>();
+                List<Face> linkfaces = new();
                 int numVerts = newLayer.coords.Count;
-                Face newFace1 = new Face();
-                Face newFace2 = new Face();
+                Face newFace1 = new();
+                Face newFace2 = new();
 
                 if (nodeIndex > 0)
                 {
@@ -1533,19 +1292,18 @@ namespace PrimMesher
         // more cleanup will be done at Meshmerizer.cs
         }
 
-        private Coord SurfaceNormal(Coord c1, Coord c2, Coord c3)
+        private static Vector3 SurfaceNormal(Vector3 c1, Vector3 c2, Vector3 c3)
         {
-            Coord edge1 = new Coord(c2.X - c1.X, c2.Y - c1.Y, c2.Z - c1.Z);
-            Coord edge2 = new Coord(c3.X - c1.X, c3.Y - c1.Y, c3.Z - c1.Z);
+            Vector3 edge1 = c2 - c1;
+            Vector3 edge2 = c3 - c1;
 
-            Coord normal = Coord.Cross(edge1, edge2);
-
+            Vector3 normal = Vector3.Cross(edge1, edge2);
             normal.Normalize();
 
             return normal;
         }
 
-        private Coord SurfaceNormal(Face face)
+        private Vector3 SurfaceNormal(Face face)
         {
             return SurfaceNormal(coords[face.v1], coords[face.v2], coords[face.v3]);
         }
@@ -1555,10 +1313,9 @@ namespace PrimMesher
         /// </summary>
         /// <param name="faceIndex"></param>
         /// <returns></returns>
-        public Coord SurfaceNormal(int faceIndex)
+        public Vector3 SurfaceNormal(int faceIndex)
         {
-            int numFaces = faces.Count;
-            if (faceIndex < 0 || faceIndex >= numFaces)
+            if (faceIndex < 0 || faceIndex >= faces.Count)
                 throw new Exception("faceIndex out of range");
 
             return SurfaceNormal(faces[faceIndex]);
@@ -1570,29 +1327,31 @@ namespace PrimMesher
         /// <returns></returns>
         public PrimMesh Copy()
         {
-            PrimMesh copy = new PrimMesh(sides, profileStart, profileEnd, hollow, hollowSides);
-            copy.twistBegin = twistBegin;
-            copy.twistEnd = twistEnd;
-            copy.topShearX = topShearX;
-            copy.topShearY = topShearY;
-            copy.pathCutBegin = pathCutBegin;
-            copy.pathCutEnd = pathCutEnd;
-            copy.dimpleBegin = dimpleBegin;
-            copy.dimpleEnd = dimpleEnd;
-            copy.skew = skew;
-            copy.holeSizeX = holeSizeX;
-            copy.holeSizeY = holeSizeY;
-            copy.taperX = taperX;
-            copy.taperY = taperY;
-            copy.radius = radius;
-            copy.revolutions = revolutions;
-            copy.stepsPerRevolution = stepsPerRevolution;
+            PrimMesh copy = new(sides, profileStart, profileEnd, hollow, hollowSides)
+            {
+                twistBegin = twistBegin,
+                twistEnd = twistEnd,
+                topShearX = topShearX,
+                topShearY = topShearY,
+                pathCutBegin = pathCutBegin,
+                pathCutEnd = pathCutEnd,
+                dimpleBegin = dimpleBegin,
+                dimpleEnd = dimpleEnd,
+                skew = skew,
+                holeSizeX = holeSizeX,
+                holeSizeY = holeSizeY,
+                taperX = taperX,
+                taperY = taperY,
+                radius = radius,
+                revolutions = revolutions,
+                stepsPerRevolution = stepsPerRevolution,
 
-            copy.numPrimFaces = numPrimFaces;
-            copy.errorMessage = errorMessage;
+                numPrimFaces = numPrimFaces,
+                errorMessage = errorMessage,
 
-            copy.coords = new List<Coord>(coords);
-            copy.faces = new List<Face>(faces);
+                coords = new List<Vector3>(coords),
+                faces = new List<Face>(faces)
+            };
 
             return copy;
         }
@@ -1605,11 +1364,8 @@ namespace PrimMesher
         /// <param name="z"></param>
         public void AddPos(float x, float y, float z)
         {
-            int i;
-            int numVerts = coords.Count;
-            Coord vert;
-
-            for (i = 0; i < numVerts; i++)
+            Vector3 vert;
+            for (int i = 0; i < coords.Count; i++)
             {
                 vert = coords[i];
                 vert.X += x;
@@ -1623,12 +1379,9 @@ namespace PrimMesher
         /// Rotates the mesh
         /// </summary>
         /// <param name="q"></param>
-        public void AddRot(Quat q)
+        public void AddRot(Quaternion q)
         {
-            int i;
-            int numVerts = coords.Count;
-
-            for (i = 0; i < numVerts; i++)
+            for (int i = 0; i < coords.Count; i++)
                 coords[i] *= q;
         }
 
@@ -1640,12 +1393,8 @@ namespace PrimMesher
         /// <param name="z"></param>
         public void Scale(float x, float y, float z)
         {
-            int i;
-            int numVerts = this.coords.Count;
-            //Coord vert;
-
-            Coord m = new Coord(x, y, z);
-            for (i = 0; i < numVerts; i++)
+            Vector3 m = new(x, y, z);
+            for (int i = 0; i < coords.Count; i++)
                 coords[i] *= m;
         }
 
@@ -1659,16 +1408,13 @@ namespace PrimMesher
         {
             if (path == null)
                 return;
-            String fileName = name + "_" + title + ".raw";
-            String completePath = System.IO.Path.Combine(path, fileName);
-            using (StreamWriter sw = new StreamWriter(completePath))
+            string completePath = System.IO.Path.Combine(path, $"{name}_{title}.raw");
+            using StreamWriter sw = new(completePath);
+            for (int i = 0; i < this.faces.Count; i++)
             {
-                for (int i = 0; i < this.faces.Count; i++)
-                {
-                    sw.Write(coords[faces[i].v1].ToString());
-                    sw.Write(coords[faces[i].v2].ToString());
-                    sw.WriteLine(coords[faces[i].v3].ToString());
-                }
+                sw.Write(coords[faces[i].v1].ToString());
+                sw.Write(coords[faces[i].v2].ToString());
+                sw.WriteLine(coords[faces[i].v3].ToString());
             }
         }
     }

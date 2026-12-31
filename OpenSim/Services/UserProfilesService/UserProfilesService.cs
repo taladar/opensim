@@ -42,9 +42,7 @@ namespace OpenSim.Services.ProfilesService
 {
     public class UserProfilesService: UserProfilesServiceBase, IUserProfilesService
     {
-        static readonly ILog m_log =
-            LogManager.GetLogger(
-                MethodBase.GetCurrentMethod().DeclaringType);
+        static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         IUserAccountService userAccounts;
 
@@ -71,7 +69,6 @@ namespace OpenSim.Services.ProfilesService
         public OSD AvatarClassifiedsRequest(UUID creatorId)
         {
             OSDArray records = ProfilesData.GetClassifiedRecords(creatorId);
-
             return records;
         }
 
@@ -106,7 +103,6 @@ namespace OpenSim.Services.ProfilesService
         public OSD AvatarPicksRequest(UUID creatorId)
         {
             OSDArray records = ProfilesData.GetAvatarPicks(creatorId);
-
             return records;
         }
 

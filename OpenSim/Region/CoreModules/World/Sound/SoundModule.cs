@@ -26,7 +26,6 @@
  */
 using System;
 using System.IO;
-using System.Collections.Generic;
 using System.Reflection;
 
 using Nini.Config;
@@ -43,8 +42,7 @@ namespace OpenSim.Region.CoreModules.World.Sound
     [Extension(Path = "/OpenSim/RegionModules", NodeName = "RegionModule", Id = "SoundModule")]
     public class SoundModule : INonSharedRegionModule, ISoundModule
     {
-//        private static readonly ILog m_log = LogManager.GetLogger(
-//                MethodBase.GetCurrentMethod().DeclaringType);
+        //private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         private Scene m_scene;
 
@@ -52,11 +50,11 @@ namespace OpenSim.Region.CoreModules.World.Sound
         {
             NONE =         0,
             LOOP =         1 << 0,
-            SYNC_MASTER =  1<<1,
-            SYNC_SLAVE =   1<<2,
-            SYNC_PENDING = 1<<3,
-            QUEUE =        1<<4,
-            STOP =         1<<5,
+            SYNC_MASTER =  1 << 1,
+            SYNC_SLAVE =   1 << 2,
+            SYNC_PENDING = 1 << 3,
+            QUEUE =        1 << 4,
+            STOP =         1 << 5,
             SYNC_MASK = SYNC_MASTER | SYNC_SLAVE | SYNC_PENDING
         }
 
@@ -127,8 +125,7 @@ namespace OpenSim.Region.CoreModules.World.Sound
         public virtual void PlayAttachedSound(
             UUID soundID, UUID ownerID, UUID objectID, double gain, Vector3 position, byte flags)
         {
-            SceneObjectPart part;
-            if (!m_scene.TryGetSceneObjectPart(objectID, out part))
+            if (!m_scene.TryGetSceneObjectPart(objectID, out SceneObjectPart part))
                 return;
 
             if (part.SoundRadius == 0)
@@ -170,9 +167,8 @@ namespace OpenSim.Region.CoreModules.World.Sound
             UUID soundId, UUID ownerID, UUID objectID, UUID parentID, double gain, Vector3 position, UInt64 handle)
         {
             float radius;
-            SceneObjectPart part;
             ScenePresence ssp = null;
-            if (!m_scene.TryGetSceneObjectPart(objectID, out part))
+            if (!m_scene.TryGetSceneObjectPart(objectID, out SceneObjectPart part))
             {
                 if (!m_scene.TryGetScenePresence(ownerID, out ssp))
                     return;
@@ -215,16 +211,62 @@ namespace OpenSim.Region.CoreModules.World.Sound
             });
         }
 
-        public virtual void StopSound(UUID objectID)
+        public virtual void TriggerCollisionSound(
+            UUID soundId, UUID ownerID, UUID objectID, UUID parentID, double gain, Vector3 position, UInt64 handle)
         {
-            SceneObjectPart m_host;
-            if (!m_scene.TryGetSceneObjectPart(objectID, out m_host))
-                return;
+            float radius;
+            ScenePresence ssp = null;
+            if (!m_scene.TryGetSceneObjectPart(objectID, out SceneObjectPart part))
+            {
+                if (!m_scene.TryGetScenePresence(ownerID, out ssp))
+                    return;
+                if (!ssp.ParcelAllowThisAvatarSounds)
+                    return;
+                radius = MaxDistance;
+            }
+            else
+            {
+                SceneObjectGroup grp = part.ParentGroup;
 
-            StopSound(m_host);
+                if (grp.IsAttachment)
+                {
+                    if (!m_scene.TryGetScenePresence(grp.AttachedAvatar, out ssp))
+                        return;
+
+                    if (!ssp.ParcelAllowThisAvatarSounds)
+                        return;
+                }
+
+                radius = (float)part.SoundRadius;
+                if (radius == 0)
+                {
+                    radius = MaxDistance;
+                    part.SoundRadius = MaxDistance;
+                }
+            }
+
+            radius *= radius;
+            m_scene.ForEachRootScenePresence(delegate (ScenePresence sp)
+            {
+                if(sp.MuteCollisions)
+                    return;
+
+                if (Vector3.DistanceSquared(sp.AbsolutePosition, position) > radius) // Max audio distance
+                    return;
+
+                sp.ControllingClient.SendTriggeredSound(soundId, ownerID,
+                        objectID, parentID, handle, position,
+                        (float)gain);
+            });
         }
 
-        private static void StopSound(SceneObjectPart m_host)
+        public virtual void StopSound(UUID objectID)
+        {
+            if (m_scene.TryGetSceneObjectPart(objectID, out SceneObjectPart m_host))
+                StopSound(m_host);
+        }
+
+        public void StopSound(SceneObjectPart m_host)
         {
             m_host.Sound = UUID.Zero;
             m_host.SoundFlags = (byte)SoundFlags.STOP;
@@ -235,11 +277,8 @@ namespace OpenSim.Region.CoreModules.World.Sound
 
         public virtual void PreloadSound(UUID objectID, UUID soundID)
         {
-            SceneObjectPart part;
-            if (soundID.IsZero() || !m_scene.TryGetSceneObjectPart(objectID, out part))
-            {
+            if (soundID.IsZero() || !m_scene.TryGetSceneObjectPart(objectID, out SceneObjectPart part))
                 return;
-            }
 
             float radius = (float)part.SoundRadius;
             if (radius == 0)
@@ -249,10 +288,30 @@ namespace OpenSim.Region.CoreModules.World.Sound
             }
 
             radius *= 4.0f * radius; // avatars and prims do move
-            m_scene.ForEachRootScenePresence(delegate(ScenePresence sp)
+            m_scene.ForEachRootScenePresence(delegate (ScenePresence sp)
             {
                 if (Vector3.DistanceSquared(sp.AbsolutePosition, part.AbsolutePosition) < radius)
-                    sp.ControllingClient.SendPreLoadSound(objectID, objectID, soundID);
+                    sp.ControllingClient.SendPreLoadSound(objectID, part.OwnerID, soundID);
+            });
+        }
+
+        public virtual void PreloadSound(SceneObjectPart part, UUID soundID)
+        {
+            if (soundID.IsZero())
+                return;
+
+            float radius = (float)part.SoundRadius;
+            if (radius == 0)
+            {
+                radius = MaxDistance;
+                part.SoundRadius = radius;
+            }
+
+            radius *= 4.0f * radius; // avatars and prims do move
+            m_scene.ForEachRootScenePresence(delegate (ScenePresence sp)
+            {
+                if (Vector3.DistanceSquared(sp.AbsolutePosition, part.AbsolutePosition) < radius)
+                    sp.ControllingClient.SendPreLoadSound(part.UUID, part.OwnerID, soundID);
             });
         }
 
@@ -267,8 +326,7 @@ namespace OpenSim.Region.CoreModules.World.Sound
         public void LoopSound(UUID objectID, UUID soundID,
                 double volume, bool isMaster, bool isSlave)
         {
-            SceneObjectPart m_host;
-            if (!m_scene.TryGetSceneObjectPart(objectID, out m_host))
+            if (!m_scene.TryGetSceneObjectPart(objectID, out SceneObjectPart m_host))
                 return;
 
             byte iflags = 1; // looping
@@ -290,6 +348,28 @@ namespace OpenSim.Region.CoreModules.World.Sound
             m_host.SendFullUpdateToAllClients();
         }
 
+        public void LoopSound(SceneObjectPart host, UUID soundID,
+                double volume, bool isMaster, bool isSlave)
+        {
+            byte iflags = 1; // looping
+            if (isMaster)
+                iflags |= (byte)SoundFlags.SYNC_MASTER;
+            // TODO check viewer seems to accept both
+            if (isSlave)
+                iflags |= (byte)SoundFlags.SYNC_SLAVE;
+            if (host.SoundQueueing)
+                iflags |= (byte)SoundFlags.QUEUE;
+
+            host.Sound = soundID;
+            host.SoundGain = volume;
+            host.SoundFlags = iflags;
+            if (host.SoundRadius == 0)
+                host.SoundRadius = MaxDistance;
+
+            host.ScheduleFullUpdate();
+            host.SendFullUpdateToAllClients();
+        }
+
         public void SendSound(UUID objectID, UUID soundID, double volume,
                 bool triggered, byte flags, bool useMaster,
                 bool isMaster)
@@ -297,19 +377,43 @@ namespace OpenSim.Region.CoreModules.World.Sound
             if (soundID.IsZero())
                 return;
 
-            SceneObjectPart part;
-            if (!m_scene.TryGetSceneObjectPart(objectID, out part))
+            if (!m_scene.TryGetSceneObjectPart(objectID, out SceneObjectPart part))
                 return;
 
-            volume = Util.Clip((float)volume, 0, 1);
-
-            UUID parentID = part.ParentGroup.UUID;
+            volume = Utils.Clamp(volume, 0, 1);
 
             Vector3 position = part.AbsolutePosition; // region local
             ulong regionHandle = m_scene.RegionInfo.RegionHandle;
 
-            if(triggered)
-                TriggerSound(soundID, part.OwnerID, part.UUID, parentID, volume, position, regionHandle);
+            if (triggered)
+                TriggerSound(soundID, part.OwnerID, part.UUID, part.ParentGroup.UUID, volume, position, regionHandle);
+            else
+            {
+                byte bflags = 0;
+
+                if (isMaster)
+                    bflags |= (byte)SoundFlags.SYNC_MASTER;
+                // TODO check viewer seems to accept both
+                if (useMaster)
+                    bflags |= (byte)SoundFlags.SYNC_SLAVE;
+                PlayAttachedSound(soundID, part.OwnerID, part.UUID, volume, position, bflags);
+            }
+        }
+
+        public void SendSound(SceneObjectPart part, UUID soundID, double volume,
+                bool triggered, byte flags, bool useMaster,
+                bool isMaster)
+        {
+            if (soundID.IsZero())
+                return;
+
+            volume = Utils.Clamp(volume, 0, 1);
+
+            Vector3 position = part.AbsolutePosition; // region local
+            ulong regionHandle = m_scene.RegionInfo.RegionHandle;
+
+            if (triggered)
+                TriggerSound(soundID, part.OwnerID, part.UUID, part.ParentGroup.UUID, volume, position, regionHandle);
             else
             {
                 byte bflags = 0;
@@ -329,14 +433,12 @@ namespace OpenSim.Region.CoreModules.World.Sound
             if (sound.IsZero())
                 return;
 
-            SceneObjectPart part;
-            if (!m_scene.TryGetSceneObjectPart(objectID, out part))
+            if (!m_scene.TryGetSceneObjectPart(objectID, out SceneObjectPart part))
                 return;
 
             m_scene.ForEachRootScenePresence(delegate(ScenePresence sp)
             {
-                double dis = Util.GetDistanceTo(sp.AbsolutePosition,
-                        part.AbsolutePosition);
+                double dis = Util.GetDistanceTo(sp.AbsolutePosition, part.AbsolutePosition);
 
                 if (dis > MaxDistance) // Max audio distance
                     return;
@@ -356,11 +458,8 @@ namespace OpenSim.Region.CoreModules.World.Sound
 
         public void SetSoundQueueing(UUID objectID, bool shouldQueue)
         {
-            SceneObjectPart part;
-            if (!m_scene.TryGetSceneObjectPart(objectID, out part))
-                return;
-
-            part.SoundQueueing = shouldQueue;
+            if (m_scene.TryGetSceneObjectPart(objectID, out SceneObjectPart part))
+                part.SoundQueueing = shouldQueue;
         }
 
         #endregion

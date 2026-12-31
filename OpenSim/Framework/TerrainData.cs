@@ -26,12 +26,10 @@
  */
 
 using System;
-using System.Collections;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
-
-using OpenMetaverse;
+using System.Runtime.CompilerServices;
 
 using log4net;
 
@@ -74,16 +72,18 @@ namespace OpenSim.Framework
         private float[,] m_heightmap;
         // Remember subregions of the heightmap that has changed.
 
-        private BitArray m_taint;
-        private int m_taintSizeX;
-        private int m_taintSizeY;
+        private TerrainTaintsArray m_taints;
+        private readonly int m_taintSizeX;
+        private readonly int m_taintSizeY;
+        private readonly int m_mapStride;
+        private readonly int m_mapPatchsStride;
 
         // legacy CompressionFactor
         public float CompressionFactor { get; private set; }
 
         public int SizeX { get; protected set; }
         public int SizeY { get; protected set; }
-        public int SizeZ { get; protected set; }
+        public const int SizeZ = 0;
 
         // A height used when the user doesn't specify anything
         public const float DefaultTerrainHeight = 21f;
@@ -100,6 +100,7 @@ namespace OpenSim.Framework
 
         public float this[int x, int y]
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_heightmap[x, y]; }
             set
             {
@@ -107,30 +108,128 @@ namespace OpenSim.Framework
                 {
                     m_heightmap[x, y] = value;
                     int yy = y / Constants.TerrainPatchSize;
-                    m_taint[x / Constants.TerrainPatchSize + yy * m_taintSizeX] = true;
+                    m_taints.Set(x / Constants.TerrainPatchSize + yy * m_taintSizeX, true);
                 }
             }
         }
 
         public float this[int x, int y, int z]
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return this[x, y]; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { this[x, y] = value; }
+        }
+
+        public float GetHeight(float x, float y)
+        {
+            // integer indexs
+            int ix, mix;
+            int iy, miy;
+            // interpolators offset
+            float dx;
+            float dy;
+
+            if (x <= 0)
+            {
+                if(y <= 0)
+                    return m_heightmap[0, 0];
+
+                iy = (int)y;
+                miy = SizeY - 1;
+                if (iy >= miy)
+                    return m_heightmap[0, miy];
+
+                dy = y - iy;
+
+                float h = m_heightmap[0, iy];
+                ++iy;
+                return h + (m_heightmap[0, iy] - h) * dy;
+            }
+
+            ix = (int)x;
+            mix = SizeX - 1;
+
+            if (ix >= mix)
+            {
+                if(y <= 0)
+                    return m_heightmap[mix, 0];
+
+                iy = (int)y;
+                miy = SizeY - 1;
+
+                if (y >= miy)
+                    return m_heightmap[mix, miy];
+
+                dy = y - iy;
+
+                float h = m_heightmap[mix, iy];
+                ++iy;
+                return h + (m_heightmap[mix, iy] - h) * dy;
+            }
+
+            dx = x - ix;
+
+            if (y <= 0)
+            {
+                float h = m_heightmap[ix, 0];
+                ++ix;
+                return h + (m_heightmap[ix, 0] - h) * dx;
+            }
+
+            iy = (int)y;
+            miy = SizeY - 1;
+
+            if (iy >= miy)
+            {
+                float h = m_heightmap[ix, miy];
+                ++ix;
+                return h + (m_heightmap[ix, miy] - h) * dx;
+            }
+
+            dy = y - iy;
+
+            float h0 = m_heightmap[ix, iy]; // 0,0 vertice
+            float h1;
+            float h2;
+
+            if (dy > dx)
+            {
+                ++iy;
+                h2 = m_heightmap[ix, iy]; // 0,1 vertice
+                h1 = (h2 - h0) * dy; // 0,1 vertice minus 0,0
+                ++ix;
+                h2 = (m_heightmap[ix, iy] - h2) * dx; // 1,1 vertice minus 0,1
+            }
+            else
+            {
+                ++ix;
+                h2 = m_heightmap[ix, iy]; // vertice 1,0
+                h1 = (h2 - h0) * dx; // 1,0 vertice minus 0,0
+                ++iy;
+                h2 = (m_heightmap[ix, iy] - h2) * dy; // 1,1 vertice minus 1,0
+            }
+            return h0 + h1 + h2;
+        }
+
+        public TerrainTaintsArray GetTaints()
+        {
+            return m_taints;
         }
 
         public void ClearTaint()
         {
-            m_taint.SetAll(false);
+            m_taints.SetAll(false);
         }
 
         public void TaintAllTerrain()
         {
-            m_taint.SetAll(true);
+            m_taints.SetAll(true);
         }
 
         private void SetAllTaint(bool setting)
         {
-            m_taint.SetAll(setting);
+            m_taints.SetAll(setting);
         }
 
         public void ClearLand()
@@ -145,67 +244,65 @@ namespace OpenSim.Framework
                     m_heightmap[xx, yy] = pHeight;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsTainted()
+        {
+            return m_taints.IsTaited();
+        }
+
         // Return 'true' of the patch that contains these region coordinates has been modified.
         // Note that checking the taint clears it.
         // There is existing code that relies on this feature.
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsTaintedAt(int xx, int yy, bool clearOnTest)
         {
             yy /= Constants.TerrainPatchSize;
             int indx = xx / Constants.TerrainPatchSize + yy * m_taintSizeX;
-            bool ret = m_taint[indx];
-            if (ret && clearOnTest)
-                m_taint[indx] = false;
-            return ret;
+            return m_taints.Get(indx, clearOnTest);
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsTaintedAt(int xx, int yy)
         {
             yy /= Constants.TerrainPatchSize;
-            return m_taint[xx / Constants.TerrainPatchSize + yy * m_taintSizeX];
+            return m_taints.Get(xx / Constants.TerrainPatchSize + yy * m_taintSizeX);
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsTaintedAtPatch(int xx, int yy, bool clearOnTest)
         {
             int indx = xx + yy * m_taintSizeX;
-            bool ret = m_taint[indx];
-            if (ret && clearOnTest)
-                m_taint[indx] = false;
-            return ret;
+            return m_taints.Get(indx, clearOnTest);
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+       [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsTaintedAtPatch(int xx, int yy)
         {
-            return m_taint[xx + yy * m_taintSizeX];
+            return m_taints.Get(xx + yy * m_taintSizeX);
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+       [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsTaintedAtPatch(int indx, bool clearOnTest)
         {
-            bool ret = m_taint[indx];
-            if (ret && clearOnTest)
-                m_taint[indx] = false;
-            return ret;
+            return m_taints.Get(indx, clearOnTest);
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsTaintedAtPatchWithClear(int indx)
         {
-            if(m_taint[indx])
-            {
-                m_taint[indx] = false;
-                return true;
-            }
-            return false;
+            return m_taints.GetAndClear(indx);
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsTaintedAtPatch(int indx)
         {
-            return m_taint[indx];
+            return m_taints.Get(indx);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int GetAndClearNextTaint(int startIndex)
+        {
+            return m_taints.GetAndClearNextTrue(startIndex);
         }
         // TerrainData.GetDatabaseBlob
         // The user wants something to store in the database.
@@ -233,6 +330,7 @@ namespace OpenSim.Framework
         {
             TerrainData ret = new TerrainData(SizeX, SizeY, SizeZ);
             ret.m_heightmap = (float[,])this.m_heightmap.Clone();
+
             return ret;
         }
 
@@ -263,45 +361,55 @@ namespace OpenSim.Framework
 
         public unsafe void GetPatchMinMax(int px, int py, out float zmin, out float zmax)
         {
-            zmax = float.MinValue;
-            zmin = float.MaxValue;
-
-            int stride = m_heightmap.GetLength(1);
-
-            int startx = px * 16 * stride;
-            int endx = (px + 1) * 16 * stride;
-            int starty = py * 16;
+            float min, max;
             fixed (float* map = m_heightmap)
             {
-                for (int i = startx; i < endx; i += stride)
+                float* p = map + px * m_mapPatchsStride + Constants.TerrainPatchSize * py;
+                float* endp = p + m_mapPatchsStride;
+                min = max = *p;
+                float* y = p;
+                int j = Constants.TerrainPatchSize - 1;
+
+                do
                 {
-                    float* p = &map[i];
-                    for (int j = starty; j < starty + 16; j++)
+                    do
                     {
-                        float val = p[j];
-                        if (val > zmax) zmax = val;
-                        if (val < zmin) zmin = val;
+                        float val = *y++;
+                        if (val > max)
+                            max = val;
+                        else if (val < min)
+                            min = val;
                     }
+                    while(--j > 0);
+
+                    p += m_mapStride;
+                    y = p;
+                    j =  Constants.TerrainPatchSize;
                 }
+                while (p < endp);
             }
+            zmin = min;
+            zmax = max;
         }
 
         public unsafe void GetPatchBlock(float* block, int px, int py, float sub, float premult)
         {
             int k = 0;
-            int stride = m_heightmap.GetLength(1);
-
-            int startX = px * 16 * stride;
-            int endX = (px + 1) * 16 * stride;
-            int startY = py * 16;
-            fixed(float* map = m_heightmap)
+            int startX = px * m_mapPatchsStride;
+            int endX = startX + m_mapPatchsStride;
+            int mpy = py * Constants.TerrainPatchSize;
+            fixed (float* map = m_heightmap)
             {
-                for (int y = startY; y < startY + 16; y++)
+                float* yp = map + mpy;
+                float* yend = yp + 16;
+
+                while (yp < yend)
                 {
-                    for (int x = startX; x < endX; x += stride)
+                    for (int x = startX; x < endX; x += m_mapStride)
                     {
-                        block[k++] = (map[x + y] - sub) * premult;
+                        block[k++] = (yp[x] - sub) * premult;
                     }
+                    ++yp;
                 }
             }
         }
@@ -351,8 +459,11 @@ namespace OpenSim.Framework
             m_taintSizeX = SizeX / Constants.TerrainPatchSize;
             m_taintSizeY = SizeY / Constants.TerrainPatchSize;
 
-            SizeZ = (int)Constants.RegionHeight;
+            m_mapStride = SizeY;
+            m_mapPatchsStride = m_mapStride * Constants.TerrainPatchSize;
+
             CompressionFactor = 100.0f;
+
 
             m_heightmap = new float[SizeX, SizeY];
             for (int ii = 0; ii < SizeX; ii++)
@@ -360,12 +471,11 @@ namespace OpenSim.Framework
                 for (int jj = 0; jj < SizeY; jj++)
                 {
                     m_heightmap[ii, jj] = (float)pTerrain[ii, jj];
-
                 }
             }
             // m_log.DebugFormat("{0} new by doubles. sizeX={1}, sizeY={2}, sizeZ={3}", LogHeader, SizeX, SizeY, SizeZ);
 
-            m_taint = new BitArray(m_taintSizeX * m_taintSizeY, false);
+            m_taints = new TerrainTaintsArray(m_taintSizeX * m_taintSizeY);
         }
 
         // Create underlying structures but don't initialize the heightmap assuming the caller will immediately do that
@@ -373,12 +483,14 @@ namespace OpenSim.Framework
         {
             SizeX = pX;
             SizeY = pY;
-            SizeZ = pZ;
             m_taintSizeX = SizeX / Constants.TerrainPatchSize;
             m_taintSizeY = SizeY / Constants.TerrainPatchSize;
+            m_mapStride = SizeY;
+            m_mapPatchsStride = m_mapStride * Constants.TerrainPatchSize;
+
             CompressionFactor = 100.0f;
             m_heightmap = new float[SizeX, SizeY];
-            m_taint = new BitArray(m_taintSizeX * m_taintSizeY, false);
+            m_taints = new TerrainTaintsArray(m_taintSizeX * m_taintSizeY);
 
             // m_log.DebugFormat("{0} new by dimensions. sizeX={1}, sizeY={2}, sizeZ={3}", LogHeader, SizeX, SizeY, SizeZ);
             ClearLand(0f);
@@ -498,8 +610,8 @@ namespace OpenSim.Framework
                         for (int yy = 0; yy < SizeY; yy++)
                             for (int xx = 0; xx < SizeX; xx++)
                             {
-                                // reduce to 1cm resolution
-                                float val = (float)Math.Round(m_heightmap[xx, yy],2,MidpointRounding.ToEven);
+                                // reduce to 1mm resolution
+                                float val = MathF.Round(m_heightmap[xx, yy],3,MidpointRounding.AwayFromZero);
                                 bw.Write(val);
                             }
                     }
@@ -519,37 +631,34 @@ namespace OpenSim.Framework
             Array ret = null;
             try
             {
-                using (MemoryStream inp = new MemoryStream((2 * sizeof(Int32)) + (SizeX * SizeY * sizeof(float))))
+                using (MemoryStream inp = new MemoryStream((2 * sizeof(int)) + (SizeX * SizeY * sizeof(float))))
                 {
                     using (BinaryWriter bw = new BinaryWriter(inp))
                     {
-                        bw.Write((Int32)SizeX);
-                        bw.Write((Int32)SizeY);
+                        bw.Write(SizeX);
+                        bw.Write(SizeY);
                         for (int yy = 0; yy < SizeY; yy++)
                             for (int xx = 0; xx < SizeX; xx++)
                             {
-                                //bw.Write((float)m_heightmap[xx, yy]);
-                                bw.Write((float)Math.Round(m_heightmap[xx, yy], 3, MidpointRounding.AwayFromZero));
+                                bw.Write(MathF.Round(m_heightmap[xx, yy], 3, MidpointRounding.AwayFromZero));
                             }
 
                         bw.Flush();
                         inp.Seek(0, SeekOrigin.Begin);
 
-                        using (MemoryStream outputStream = new MemoryStream())
-                        {
-                            using (GZipStream compressionStream = new GZipStream(outputStream, CompressionMode.Compress))
-                            {
-                                inp.CopyStream(compressionStream, int.MaxValue);
-                                compressionStream.Close();
-                                ret = outputStream.ToArray();
-                            }
-                        }
+                        using MemoryStream outputStream = new MemoryStream();
+                        using GZipStream compressionStream = new(outputStream, CompressionMode.Compress);
+                        inp.CopyTo(compressionStream);
+                        compressionStream.Flush();
+                        ret = outputStream.ToArray();
                     }
                 }
+                m_log.Debug($"{LogHeader} V2DGzip {ret.Length} bytes");
             }
-            catch {}
-
-            m_log.DebugFormat("{0} V2DGzip {1} bytes", LogHeader, ret.Length);
+            catch (Exception ex)
+            {
+                m_log.Error($"{LogHeader} V2DGzip error: {ex.Message}");
+            }
             return ret;
         }
 
@@ -575,15 +684,26 @@ namespace OpenSim.Framework
                     CompressionFactor = hmCompressionFactor;
 
                     // In case database info doesn't match real terrain size, initialize the whole terrain.
-                    ClearLand();
+                    bool needClear = false;
+                    if (hmSizeX > SizeX)
+                        hmSizeX = SizeX;
+                    else if (hmSizeX < SizeX)
+                        needClear = true;
+
+                    if (hmSizeY > SizeY)
+                        hmSizeY = SizeY;
+                    else if (hmSizeY < SizeY)
+                        needClear = true;
+
+                    if (needClear)
+                        ClearLand();
 
                     for (int yy = 0; yy < hmSizeY; yy++)
                     {
                         for (int xx = 0; xx < hmSizeX; xx++)
                         {
                             float val = FromCompressedHeight(br.ReadInt16());
-                            if (xx < SizeX && yy < SizeY)
-                                m_heightmap[xx, yy] = val;
+                            m_heightmap[xx, yy] = val;
                         }
                     }
                 }
@@ -611,16 +731,26 @@ namespace OpenSim.Framework
                         hmSizeX = br.ReadInt32();
                         hmSizeY = br.ReadInt32();
 
-                        // In case database info doesn't match real terrain size, initialize the whole terrain.
-                        ClearLand();
+                        bool needClear = false;
+                        if (hmSizeX > SizeX)
+                            hmSizeX = SizeX;
+                        else if (hmSizeX < SizeX)
+                            needClear = true;
+
+                        if (hmSizeY > SizeY)
+                            hmSizeY = SizeY;
+                        else if (hmSizeY < SizeY)
+                            needClear = true;
+
+                        if (needClear)
+                            ClearLand();
 
                         for (int yy = 0; yy < hmSizeY; yy++)
                         {
                             for (int xx = 0; xx < hmSizeX; xx++)
                             {
                                 float val = br.ReadSingle();
-                                if (xx < SizeX && yy < SizeY)
-                                    m_heightmap[xx, yy] = val;
+                                m_heightmap[xx, yy] = val;
                             }
                         }
                     }
@@ -645,8 +775,7 @@ namespace OpenSim.Framework
         {
             m_log.InfoFormat("{0} VD2Gzip {1} bytes input",
                             LogHeader, pBlob.Length);
-
-            Int32 hmSizeX, hmSizeY;
+            int hmSizeX, hmSizeY;
 
             try
             {
@@ -656,7 +785,6 @@ namespace OpenSim.Framework
                     {
                         using (GZipStream decompressionStream = new GZipStream(inputStream, CompressionMode.Decompress))
                         {
-                            decompressionStream.Flush();
                             decompressionStream.CopyTo(outputStream);
                         }
                     }
@@ -668,16 +796,26 @@ namespace OpenSim.Framework
                         hmSizeX = br.ReadInt32();
                         hmSizeY = br.ReadInt32();
 
-                        // In case database info doesn't match real terrain size, initialize the whole terrain.
-                        ClearLand();
+                        bool needClear = false;
+                        if(hmSizeX > SizeX) 
+                            hmSizeX = SizeX;
+                        else if (hmSizeX < SizeX)
+                            needClear = true;
+
+                        if (hmSizeY > SizeY)
+                            hmSizeY = SizeY;
+                        else if (hmSizeY < SizeY)
+                            needClear = true;
+
+                        if (needClear)
+                            ClearLand();
 
                         for (int yy = 0; yy < hmSizeY; yy++)
                         {
                             for (int xx = 0; xx < hmSizeX; xx++)
                             {
                                 float val = br.ReadSingle();
-                                if (xx < SizeX && yy < SizeY)
-                                    m_heightmap[xx, yy] = val;
+                                m_heightmap[xx, yy] = val;
                             }
                         }
                     }

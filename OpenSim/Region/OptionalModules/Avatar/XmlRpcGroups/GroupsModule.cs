@@ -74,7 +74,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
         private static readonly ILog m_log =
             LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-        private List<Scene> m_sceneList = new List<Scene>();
+        private List<Scene> m_sceneList = new();
 
         private IMessageTransferModule m_msgTransferModule;
 
@@ -454,7 +454,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
                         msg.ParentEstateID = 0;
                         msg.Position = Vector3.Zero;
                         msg.RegionID = UUID.Zero.Guid;
-                        msg.binaryBucket = new byte[0];
+                        msg.binaryBucket = Array.Empty<byte>();
 
                         OutgoingInstantMessage(msg, inviteInfo.AgentID);
 
@@ -878,7 +878,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
         {
             if (m_debugEnabled) m_log.DebugFormat("[GROUPS]: {0} called", System.Reflection.MethodBase.GetCurrentMethod().Name);
 
-            List<GroupRolesData> data = m_groupData.GetGroupRoles(agentID, groupID);
+            List<GroupRolesData> data = m_groupData.GetAgentGroupRoles(agentID, agentID, groupID);
             if (data == null || data.Count == 0)
                 return 0;
 
@@ -1222,7 +1222,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
                 msg.timestamp = (uint)Util.UnixTimeSinceEpoch();
                 msg.fromAgentName = string.Empty;
                 msg.message = string.Empty;
-                msg.binaryBucket = new byte[0];
+                msg.binaryBucket = Array.Empty<byte>();
             }
 
             return msg;
@@ -1365,7 +1365,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
             msg.ParentEstateID = 0;
             msg.Position = Vector3.Zero;
             msg.RegionID = regionInfo.RegionID.Guid;
-            msg.binaryBucket = new byte[0];
+            msg.binaryBucket = Array.Empty<byte>();
             OutgoingInstantMessage(msg, ejecteeID);
 
             // Message to ejector
@@ -1386,7 +1386,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
             msg.ParentEstateID = 0;
             msg.Position = Vector3.Zero;
             msg.RegionID = regionInfo.RegionID.Guid;
-            msg.binaryBucket = new byte[0];
+            msg.binaryBucket = Array.Empty<byte>();
             OutgoingInstantMessage(msg, agentID);
         }
 
@@ -1701,12 +1701,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
 
         private UUID GetRequestingAgentID(IClientAPI client)
         {
-            UUID requestingAgentID = UUID.Zero;
-            if (client != null)
-            {
-                requestingAgentID = client.AgentId;
-            }
-            return requestingAgentID;
+            return client is null ? UUID.Zero : client.AgentId;
         }
     }
 

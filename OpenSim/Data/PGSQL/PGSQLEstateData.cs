@@ -295,7 +295,7 @@ namespace OpenSim.Data.PGSQL
             using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
             {
                 NpgsqlParameter idParameter = new NpgsqlParameter("EstateID", DbType.Int32);
-                idParameter.Value = es.EstateID;
+                idParameter.Value = (int)es.EstateID;
                 cmd.Parameters.Add(idParameter);
                 conn.Open();
                 using (NpgsqlDataReader reader = cmd.ExecuteReader())
@@ -324,7 +324,7 @@ namespace OpenSim.Data.PGSQL
             using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
             using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
             {
-                cmd.Parameters.Add(_Database.CreateParameter("EstateID", estateID));
+                cmd.Parameters.Add(_Database.CreateParameter("EstateID", (int)estateID));
                 conn.Open();
                 using (NpgsqlDataReader reader = cmd.ExecuteReader())
                 {
@@ -340,28 +340,33 @@ namespace OpenSim.Data.PGSQL
 
         private void SaveBanList(EstateSettings es)
         {
-            //Delete first
             using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
             {
                 conn.Open();
-                using (NpgsqlCommand cmd = conn.CreateCommand())
+                using (NpgsqlTransaction tx = conn.BeginTransaction())
                 {
-                    cmd.CommandText = "delete from estateban where \"EstateID\" = :EstateID";
-                    cmd.Parameters.AddWithValue("EstateID", (int)es.EstateID);
-                    cmd.ExecuteNonQuery();
-
-                    //Insert after
-                    cmd.CommandText = "insert into estateban (\"EstateID\", \"bannedUUID\",\"bannedIp\", \"bannedIpHostMask\", \"bannedNameMask\", \"banningUUID\",\"banTime\" ) values ( :EstateID, :bannedUUID, '','','', :banningUUID, :banTime )";
-                    cmd.Parameters.AddWithValue("bannedUUID", Guid.Empty);
-                    foreach (EstateBan b in es.EstateBans)
+                    using (NpgsqlCommand cmd = conn.CreateCommand())
                     {
-                        cmd.Parameters["EstateID"].Value = b.EstateID;
-                        cmd.Parameters["bannedUUID"].Value = b.BannedUserID.Guid;
-                        cmd.Parameters["banningUUID"].Value = b.BanningUserID.Guid;
-                        cmd.Parameters["banTime"].Value = b.BanTime;
+                        cmd.Transaction = tx;
 
+                        //Delete first
+                        cmd.CommandText = "delete from estateban where \"EstateID\" = :EstateID";
+                        cmd.Parameters.Add(_Database.CreateParameter("EstateID", (int)es.EstateID));
                         cmd.ExecuteNonQuery();
+
+                        //Insert after
+                        cmd.CommandText = "insert into estateban (\"EstateID\", \"bannedUUID\",\"bannedIp\", \"bannedIpHostMask\", \"bannedNameMask\", \"banningUUID\",\"banTime\" ) values ( :EstateID, :bannedUUID, '','','', :banningUUID, :banTime )";
+                        foreach (EstateBan b in es.EstateBans)
+                        {
+                            cmd.Parameters.Clear();
+                            cmd.Parameters.Add(_Database.CreateParameter("EstateID", (int)es.EstateID));
+                            cmd.Parameters.Add(_Database.CreateParameter("bannedUUID", b.BannedUserID));
+                            cmd.Parameters.Add(_Database.CreateParameter("banningUUID", b.BanningUserID));
+                            cmd.Parameters.Add(_Database.CreateParameter("banTime", b.BanTime));
+                            cmd.ExecuteNonQuery();
+                        }
                     }
+                    tx.Commit();
                 }
             }
         }
@@ -371,22 +376,30 @@ namespace OpenSim.Data.PGSQL
             using (NpgsqlConnection conn = new NpgsqlConnection(m_connectionString))
             {
                 conn.Open();
-                using (NpgsqlCommand cmd = conn.CreateCommand())
+                using (NpgsqlTransaction tx = conn.BeginTransaction())
                 {
-                    cmd.Parameters.AddWithValue("EstateID", (int)estateID);
-                    cmd.CommandText = string.Format("delete from {0} where \"EstateID\" = :EstateID", table);
-                    cmd.ExecuteNonQuery();
-
-                    cmd.CommandText = string.Format("insert into {0} (\"EstateID\", uuid) values ( :EstateID, :uuid )", table);
-                    cmd.Parameters.AddWithValue("uuid", Guid.Empty);
-                    foreach (UUID uuid in data)
+                    using (NpgsqlCommand cmd = conn.CreateCommand())
                     {
-                        cmd.Parameters["uuid"].Value = uuid.Guid; //.ToString(); //TODO check if this works
+                        cmd.Transaction = tx;
+
+                        cmd.Parameters.Add(_Database.CreateParameter("EstateID", (int)estateID));
+                        cmd.CommandText = string.Format("delete from {0} where \"EstateID\" = :EstateID", table);
                         cmd.ExecuteNonQuery();
+
+                        cmd.CommandText = string.Format("insert into {0} (\"EstateID\", uuid) values ( :EstateID, :uuid )", table);
+                        foreach (UUID uuid in data)
+                        {
+                            cmd.Parameters.Clear();
+                            cmd.Parameters.Add(_Database.CreateParameter("EstateID", (int)estateID));
+                            cmd.Parameters.Add(_Database.CreateParameter("uuid", uuid));
+                            cmd.ExecuteNonQuery();
+                        }
                     }
+                    tx.Commit();
                 }
             }
         }
+
 
         public EstateSettings LoadEstateSettings(int estateID)
         {
@@ -397,7 +410,7 @@ namespace OpenSim.Data.PGSQL
                 conn.Open();
                 using (NpgsqlCommand cmd = new NpgsqlCommand(sql, conn))
                 {
-                    cmd.Parameters.AddWithValue("EstateID", (int)estateID);
+                    cmd.Parameters.AddWithValue("EstateID", estateID);
                     using (NpgsqlDataReader reader = cmd.ExecuteReader())
                     {
                         if (reader.Read())

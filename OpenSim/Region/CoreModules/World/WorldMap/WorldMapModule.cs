@@ -27,7 +27,6 @@
 
 using System;
 using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -100,7 +99,9 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
         protected bool m_exportPrintScale = false; // prints the scale of map in meters on exported map
         protected bool m_exportPrintRegionName = false; // prints the region name exported map
         protected bool m_localV1MapAssets = false; // keep V1 map assets only on  local cache
+        protected string m_mapTilesDirectory = string.Empty; // directory to load/save map tile images
 
+        private readonly object m_sceneLock = new object();
         public WorldMapModule()
         {
         }
@@ -146,7 +147,7 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
             string[] configSections = new string[] { "Map", "Startup" };
 
             if (Util.GetConfigVarFromSections<string>(
-                config, "WorldMapModule", configSections, "WorldMap") == "WorldMap")
+                    config, "WorldMapModule", configSections, "WorldMap") == "WorldMap")
                 m_Enabled = true;
 
             expireBlackListTime = (int)Util.GetConfigVarFromSections<int>(config, "BlacklistTimeout", configSections, 10 * 60);
@@ -157,6 +158,21 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
                 Util.GetConfigVarFromSections<bool>(config, "ExportMapAddRegionName", configSections, m_exportPrintRegionName);
             m_localV1MapAssets =
                 Util.GetConfigVarFromSections<bool>(config, "LocalV1MapAssets", configSections, m_localV1MapAssets);
+            m_mapTilesDirectory =
+                Util.GetConfigVarFromSections<string>(config, "MapTilesDirectory", configSections, m_mapTilesDirectory);
+            if(!string.IsNullOrEmpty(m_mapTilesDirectory))
+            {
+                try
+                {
+                    Directory.CreateDirectory(m_mapTilesDirectory);
+                }
+                catch(Exception e)
+                {
+                    m_log.Error($"[WORLD MAP]: failed to create folder {m_mapTilesDirectory} for local map tiles {e.Message}");
+                    m_mapTilesDirectory = null;
+                }
+            }
+
         }
 
         public virtual void AddRegion(Scene scene)
@@ -164,14 +180,14 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
             if (!m_Enabled)
                 return;
 
-            lock (scene)
+            lock (m_sceneLock)
             {
                 m_scene = scene;
                 m_regionHandle = scene.RegionInfo.RegionHandle;
                 m_regionGlobalX = scene.RegionInfo.WorldLocX;
                 m_regionGlobalY = scene.RegionInfo.WorldLocY;
                 m_regionSizeX = scene.RegionInfo.RegionSizeX;
-                m_regionSizeY = scene.RegionInfo.RegionSizeX;
+                m_regionSizeY = scene.RegionInfo.RegionSizeY;
                 m_regionName = scene.RegionInfo.RegionName;
 
                 m_scene.RegisterModuleInterface<IWorldMapModule>(this);
@@ -195,7 +211,7 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
             if (!m_Enabled)
                 return;
 
-            lock (m_scene)
+            lock (m_sceneLock)
             {
                 m_Enabled = false;
                 RemoveHandlers();
@@ -232,7 +248,7 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
         // this has to be called with a lock on m_scene
         protected virtual void AddHandlers()
         {
-            myMapImageJPEG = new byte[0];
+            myMapImageJPEG = [];
 
             string regionimage = "regionImage" + m_scene.RegionInfo.RegionID.ToString();
             regionimage = regionimage.Replace("-", "");
@@ -529,7 +545,7 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
                         break;
 
                     default:
-                        // unkown map item type
+                        // Unknown map item type
                         m_log.DebugFormat("[WORLD MAP]: Unknown MapItem type {0}", itemtype);
                         break;
                 }
@@ -1321,7 +1337,7 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
             g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
-            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.None;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
 
             SolidBrush sea = new SolidBrush(Color.DarkBlue);
             g.FillRectangle(sea, 0, 0, spanX, spanY);
@@ -1336,10 +1352,12 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
             startX--;
             startY--;
 
-            bool doneLocal = false;
+            bool doneLocal;
             string filename = "MAP-" + m_scene.RegionInfo.RegionID.ToString() + ".png";
             try
             {
+                if (!string.IsNullOrEmpty(m_mapTilesDirectory))
+                    filename = Path.Combine(m_mapTilesDirectory, filename);
                 using(Image localMap = Bitmap.FromFile(filename))
                 {
                     int x = regionX - startX;
@@ -1358,7 +1376,11 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
                 }
                 doneLocal = true;
             }
-            catch {}
+            catch(Exception ex)
+            {
+                m_log.Error($"[WORLD MAP]: failed Export map file {ex.Message}");
+                return;
+            }
 
             if(regions.Count > 0)
             {
@@ -1421,8 +1443,10 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
 
         public void HandleGenerateMapConsoleCommand(string module, string[] cmdparams)
         {
-            Scene consoleScene = m_scene.ConsoleScene();
+            if(m_scene == null)
+                return;
 
+            Scene consoleScene = m_scene.ConsoleScene();
             if (consoleScene != null && consoleScene != m_scene)
                 return;
 
@@ -1510,7 +1534,7 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
                     if(m_scene.RegionInfo.RegionSettings.Maturity == 2)
                         responsemap["10"] = responsearr;
                     else
-                    responsemap["7"] = responsearr;
+                        responsemap["7"] = responsearr;
                 }
             }
 
@@ -1571,19 +1595,17 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
             bool needRegionSave = false;
 
             // remove old assets
-            UUID lastID = m_scene.RegionInfo.RegionSettings.TerrainImageID;
-            if (!lastID.IsZero())
+            if (m_scene.RegionInfo.RegionSettings.TerrainImageID.IsNotZero())
             {
-                m_scene.AssetService.Delete(lastID.ToString());
+                m_scene.AssetService.Delete(m_scene.RegionInfo.RegionSettings.TerrainImageID.ToString());
                 m_scene.RegionInfo.RegionSettings.TerrainImageID = UUID.Zero;
-                myMapImageJPEG = new byte[0];
+                myMapImageJPEG = [];
                 needRegionSave = true;
             }
 
-            lastID = m_scene.RegionInfo.RegionSettings.ParcelImageID;
-            if (!lastID.IsZero())
+            if (m_scene.RegionInfo.RegionSettings.ParcelImageID.IsNotZero())
             {
-                m_scene.AssetService.Delete(lastID.ToString());
+                m_scene.AssetService.Delete(m_scene.RegionInfo.RegionSettings.ParcelImageID.ToString());
                 m_scene.RegionInfo.RegionSettings.ParcelImageID = UUID.Zero;
                 needRegionSave = true;
             }
@@ -1709,7 +1731,7 @@ namespace OpenSim.Region.CoreModules.World.WorldMap
 
         private Byte[] GenerateOverlay()
         {
-            int landTileSize = LandManagementModule.LandUnit;
+            const  int landTileSize = Constants.LandUnit;
 
             // These need to be ints for bitmap generation
             int regionSizeX = (int)m_scene.RegionInfo.RegionSizeX;

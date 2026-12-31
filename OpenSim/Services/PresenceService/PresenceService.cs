@@ -80,12 +80,13 @@ namespace OpenSim.Services.PresenceService
                 }
             }
 
-            PresenceData data = new PresenceData();
-
-            data.UserID = userID;
-            data.RegionID = UUID.Zero;
-            data.SessionID = sessionID;
-            data.Data = new Dictionary<string, string>();
+            PresenceData data = new PresenceData
+            {
+                UserID = userID,
+                RegionID = UUID.Zero,
+                SessionID = sessionID,
+                Data = []
+            };
             data.Data["SecureSessionID"] = secureSessionID.ToString();
 
             m_Database.Store(data);
@@ -96,8 +97,10 @@ namespace OpenSim.Services.PresenceService
             if (prevUser != null)
                 prevUserStr = string.Format(". This user was already logged-in: session {0}, region {1}", prevUser.SessionID, prevUser.RegionID);
 
-            m_log.DebugFormat("[PRESENCE SERVICE]: LoginAgent: session {0}, user {1}, region {2}, secure session {3}{4}",
-                data.SessionID, data.UserID, data.RegionID, secureSessionID, prevUserStr);
+            //m_log.DebugFormat("[PRESENCE SERVICE]: LoginAgent: session {0}, user {1}, region {2}, secure session {3}{4}",
+            //    data.SessionID, data.UserID, data.RegionID, secureSessionID, prevUserStr);
+            m_log.DebugFormat("[PRESENCE SERVICE]: LoginAgent: session {0}, user {1}, region {2}, {3}",
+                data.SessionID, data.UserID, data.RegionID, prevUserStr);
 
             return true;
         }
@@ -114,10 +117,11 @@ namespace OpenSim.Services.PresenceService
                 (presence == null) ? null : presence.RegionID.ToString());
 
             bool ret = m_Database.Delete("SessionID", sessionID.ToString());
-            if(inCache && presence != null)
+            if(inCache)
             {
-                BySessionCache.Remove(presence.SessionID);
-                ByUserCache.Remove(presence.UserID);
+                BySessionCache.Remove(sessionID);
+                if(presence is not null)
+                    ByUserCache.Remove(presence.UserID);
             }
             return ret;
         }
@@ -125,7 +129,7 @@ namespace OpenSim.Services.PresenceService
         public bool LogoutRegionAgents(UUID regionID)
         {
             PresenceData[] prevSessions = GetRegionAgents(regionID);
-            if ((prevSessions == null) || (prevSessions.Length == 0))
+            if ((prevSessions is null) || (prevSessions.Length == 0))
                 return true;
 
             m_log.DebugFormat("[PRESENCE SERVICE]: Logout users in region {0}", regionID);
@@ -135,7 +139,6 @@ namespace OpenSim.Services.PresenceService
                 BySessionCache.Remove(pd.SessionID);
                 ByUserCache.Remove(pd.UserID);
             }
-
 
             // There's a small chance that LogoutRegionAgents() will logout different users than the
             // list that was logged above, but it's unlikely and not worth dealing with.
@@ -161,7 +164,7 @@ namespace OpenSim.Services.PresenceService
 
                 m_log.DebugFormat("[PRESENCE SERVICE]: ReportAgent{0}: session {1}, user {2}, region {3}. Previously: {4}",
                     success ? "" : " failed",
-                    sessionID, (presence == null) ? null : presence.UserID, regionID,
+                    sessionID, presence?.UserID, regionID,
                     (presence == null) ? "not logged-in" : "region " + presence.RegionID);
 
                 if (success)

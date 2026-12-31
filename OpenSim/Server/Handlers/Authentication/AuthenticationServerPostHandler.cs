@@ -88,16 +88,14 @@ namespace OpenSim.Server.Handlers.Authentication
                     return DoPlainMethods(body);
 
                 case "crypt":
-                    byte[] buffer = new byte[request.Length];
-                    long length = request.Length;
-                    if (length > 16384)
-                        length = 16384;
-                    request.Read(buffer, 0, (int)length);
+                    long length = request.Length >= 16384 ? 16384 : request.Length;
+                    byte[] buffer = new byte[length];
+                    request.ReadExactly(buffer, 0, (int)length);
 
                     return DoEncryptedMethods(buffer);
                 }
             }
-            return new byte[0];
+            return Array.Empty<byte>();
         }
 
         private byte[] DoPlainMethods(string body)
@@ -187,7 +185,7 @@ namespace OpenSim.Server.Handlers.Authentication
 
         private byte[] DoEncryptedMethods(byte[] ciphertext)
         {
-            return new byte[0];
+            return Array.Empty<byte>();
         }
 
         private byte[] SuccessResult()

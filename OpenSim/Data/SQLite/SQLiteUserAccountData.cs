@@ -31,11 +31,7 @@ using System.Collections.Generic;
 using System.Data;
 using OpenMetaverse;
 using OpenSim.Framework;
-#if CSharpSqlite
-    using Community.CsharpSqlite.Sqlite;
-#else
-    using Mono.Data.Sqlite;
-#endif
+using System.Data.SQLite;
 
 namespace OpenSim.Data.SQLite
 {
@@ -48,7 +44,7 @@ namespace OpenSim.Data.SQLite
 
         public UserAccountData[] GetUsers(UUID scopeID, string query)
         {
-            string[] words = query.Split(new char[] {' '});
+            string[] words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);;
 
             for (int i = 0 ; i < words.Length ; i++)
             {
@@ -60,13 +56,10 @@ namespace OpenSim.Data.SQLite
                 }
             }
 
-            if (words.Length == 0)
-                return new UserAccountData[0];
+            if (words.Length == 0 || words.Length > 2)
+                return [];
 
-            if (words.Length > 2)
-                return new UserAccountData[0];
-
-            using (SqliteCommand cmd = new SqliteCommand())
+            using (SQLiteCommand cmd = new SQLiteCommand())
             {
                 if (words.Length == 1)
                 {
@@ -93,7 +86,7 @@ namespace OpenSim.Data.SQLite
             // placeholder as the user's name for 30 minutes - poisoning every later
             // name lookup for that id, UUIDNameRequest included. Mirrors the MySQL
             // implementation.
-            using (SqliteCommand cmd = new SqliteCommand())
+            using (SQLiteCommand cmd = new SQLiteCommand())
             {
                 if (!scopeID.IsZero())
                 {

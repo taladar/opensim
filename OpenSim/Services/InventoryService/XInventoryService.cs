@@ -40,9 +40,7 @@ namespace OpenSim.Services.InventoryService
 {
     public class XInventoryService : ServiceBase, IInventoryService
     {
-        private static readonly ILog m_log =
-                LogManager.GetLogger(
-                MethodBase.GetCurrentMethod().DeclaringType);
+        private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         protected IXInventoryData m_Database;
         protected bool m_AllowDelete = true;
@@ -58,8 +56,8 @@ namespace OpenSim.Services.InventoryService
             if (configName != string.Empty)
                 m_ConfigName = configName;
 
-            string dllName = String.Empty;
-            string connString = String.Empty;
+            string dllName = string.Empty;
+            string connString = string.Empty;
             //string realm = "Inventory"; // OSG version doesn't use this
 
             //
@@ -81,9 +79,9 @@ namespace OpenSim.Services.InventoryService
             if (dbConfig != null)
             {
                 if (dllName.Length == 0)
-                    dllName = dbConfig.GetString("StorageProvider", String.Empty);
+                    dllName = dbConfig.GetString("StorageProvider", string.Empty);
                 if (connString.Length == 0)
-                    connString = dbConfig.GetString("ConnectionString", String.Empty);
+                    connString = dbConfig.GetString("ConnectionString", string.Empty);
             }
 
             //
@@ -92,8 +90,7 @@ namespace OpenSim.Services.InventoryService
             if (dllName.Length == 0)
                 throw new Exception("No StorageProvider configured");
 
-            m_Database = LoadPlugin<IXInventoryData>(dllName,
-                    new Object[] {connString, String.Empty});
+            m_Database = LoadPlugin<IXInventoryData>(dllName, [connString, string.Empty]);
 
             if (m_Database == null)
                 throw new Exception("Could not find a storage interface in the given module");
@@ -117,58 +114,78 @@ namespace OpenSim.Services.InventoryService
 
             XInventoryFolder[] sysFolders = GetSystemFolders(principalID, rootFolder.ID);
 
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Animation) return true; return false; }))
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Animation))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Animation, "Animations");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.BodyPart) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.BodyPart))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.BodyPart, "Body Parts");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.CallingCard) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.CallingCard))
             {
                 XInventoryFolder folder = CreateFolder(principalID, rootFolder.ID, (int)FolderType.CallingCard, "Calling Cards");
                 folder = CreateFolder(principalID, folder.folderID, (int)FolderType.CallingCard, "Friends");
                 CreateFolder(principalID, folder.folderID, (int)FolderType.CallingCard, "All");
             }
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Clothing) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Clothing))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Clothing, "Clothing");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.CurrentOutfit) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.CurrentOutfit))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.CurrentOutfit, "Current Outfit");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Favorites) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Favorites))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Favorites, "Favorites");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Gesture) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Gesture))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Gesture, "Gestures");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Landmark) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Landmark))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Landmark, "Landmarks");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.LostAndFound) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.LostAndFound))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.LostAndFound, "Lost And Found");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Notecard) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Notecard))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Notecard, "Notecards");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Object) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Object))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Object, "Objects");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Snapshot) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Snapshot))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Snapshot, "Photo Album");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.LSLText) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.LSLText))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.LSLText, "Scripts");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Sound) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Sound))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Sound, "Sounds");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Texture) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Texture))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Texture, "Textures");
-            if (!Array.Exists(sysFolders, delegate(XInventoryFolder f) { if (f.type == (int)FolderType.Trash) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Trash))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Trash, "Trash");
-            if (!Array.Exists(sysFolders, delegate (XInventoryFolder f) { if (f.type == (int)FolderType.Settings) return true; return false; }))
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Settings))
                 CreateFolder(principalID, rootFolder.ID, (int)FolderType.Settings, "Settings");
+
+            if (!Array.Exists(sysFolders, f => f.type == (int)FolderType.Material))
+                CreateFolder(principalID, rootFolder.ID, (int)FolderType.Material, "Materials");
 
             return result;
         }
 
         protected XInventoryFolder CreateFolder(UUID principalID, UUID parentID, int type, string name)
         {
-            XInventoryFolder newFolder = new XInventoryFolder();
-
-            newFolder.folderName = name;
-            newFolder.type = type;
-            newFolder.version = 1;
-            newFolder.folderID = UUID.Random();
-            newFolder.agentID = principalID;
-            newFolder.parentFolderID = parentID;
+            var newFolder = new XInventoryFolder
+            {
+                folderName = name,
+                type = type,
+                version = 1,
+                folderID = UUID.Random(),
+                agentID = principalID,
+                parentFolderID = parentID
+            };
 
             m_Database.StoreFolder(newFolder);
 
@@ -177,23 +194,16 @@ namespace OpenSim.Services.InventoryService
 
         protected virtual XInventoryFolder[] GetSystemFolders(UUID principalID, UUID rootID)
         {
-//            m_log.DebugFormat("[XINVENTORY SERVICE]: Getting system folders for {0}", principalID);
+            //m_log.DebugFormat("[XINVENTORY SERVICE]: Getting system folders for {0}", principalID);
 
             XInventoryFolder[] allFolders = m_Database.GetFolders(
-                    new string[] { "agentID", "parentFolderID" },
-                    new string[] { principalID.ToString(), rootID.ToString() });
+                    [ "agentID", "parentFolderID" ],
+                    [ principalID.ToString(), rootID.ToString() ]);
 
-            XInventoryFolder[] sysFolders = Array.FindAll(
-                    allFolders,
-                    delegate (XInventoryFolder f)
-                    {
-                        if (f.type > 0)
-                            return true;
-                        return false;
-                    });
+            XInventoryFolder[] sysFolders = Array.FindAll(allFolders, f => f.type > 0);
 
-//            m_log.DebugFormat(
-//                "[XINVENTORY SERVICE]: Found {0} system folders for {1}", sysFolders.Length, principalID);
+            //m_log.DebugFormat(
+            //    "[XINVENTORY SERVICE]: Found {0} system folders for {1}", sysFolders.Length, principalID);
 
             return sysFolders;
         }
@@ -201,13 +211,13 @@ namespace OpenSim.Services.InventoryService
         public virtual List<InventoryFolderBase> GetInventorySkeleton(UUID principalID)
         {
             XInventoryFolder[] allFolders = m_Database.GetFolders(
-                    new string[] { "agentID" },
-                    new string[] { principalID.ToString() });
+                    [ "agentID" ],
+                    [ principalID.ToString() ]);
 
             if (allFolders.Length == 0)
                 return null;
 
-            List<InventoryFolderBase> folders = new List<InventoryFolderBase>();
+            List<InventoryFolderBase> folders = [];
 
             foreach (XInventoryFolder x in allFolders)
             {
@@ -221,8 +231,8 @@ namespace OpenSim.Services.InventoryService
         public virtual InventoryFolderBase GetRootFolder(UUID principalID)
         {
             XInventoryFolder[] folders = m_Database.GetFolders(
-                    new string[] { "agentID", "parentFolderID"},
-                    new string[] { principalID.ToString(), UUID.Zero.ToString() });
+                    [ "agentID", "parentFolderID" ],
+                    [ principalID.ToString(), UUID.Zero.ToString() ]);
 
             if (folders.Length == 0)
                 return null;
@@ -237,8 +247,7 @@ namespace OpenSim.Services.InventoryService
                 }
             }
 
-            if (root == null) // oops
-                root = folders[0];
+            root ??= folders[0]; //oops
 
             return ConvertToOpenSim(root);
         }
@@ -269,8 +278,8 @@ namespace OpenSim.Services.InventoryService
                 return rootFolder;
 
             XInventoryFolder[] folders = m_Database.GetFolders(
-                    new string[] { "agentID", "parentFolderID", "type"},
-                    new string[] { rootFolder.Owner.ToString(), rootFolder.ID.ToString(), ((int)type).ToString() });
+                    ["agentID", "parentFolderID", "type"],
+                    [rootFolder.Owner.ToString(), rootFolder.ID.ToString(), ((int)type).ToString()]);
 
             if (folders.Length == 0)
             {
@@ -292,14 +301,16 @@ namespace OpenSim.Services.InventoryService
             // by ID.
             //
             //m_log.DebugFormat("[XINVENTORY SERVICE]: Fetch contents for folder {0}", folderID.ToString());
-            InventoryCollection inventory = new InventoryCollection();
-            inventory.OwnerID = principalID;
-            inventory.Folders = new List<InventoryFolderBase>();
-            inventory.Items = new List<InventoryItemBase>();
+            InventoryCollection inventory = new()
+            {
+                OwnerID = principalID,
+                Folders = [],
+                Items = []
+            };
 
             XInventoryFolder[] folders = m_Database.GetFolders(
-                    new string[] { "parentFolderID"},
-                    new string[] { folderID.ToString() });
+                    ["parentFolderID"],
+                    [folderID.ToString()]);
 
             foreach (XInventoryFolder x in folders)
             {
@@ -308,8 +319,8 @@ namespace OpenSim.Services.InventoryService
             }
 
             XInventoryItem[] items = m_Database.GetItems(
-                    new string[] { "parentFolderID"},
-                    new string[] { folderID.ToString() });
+                    ["parentFolderID"],
+                    [folderID.ToString()]);
 
             foreach (XInventoryItem i in items)
             {
@@ -344,11 +355,11 @@ namespace OpenSim.Services.InventoryService
 
             // Since we probably don't get a valid principal here, either ...
             //
-            List<InventoryItemBase> invItems = new List<InventoryItemBase>();
+            List<InventoryItemBase> invItems = new();
 
             XInventoryItem[] items = m_Database.GetItems(
-                    new string[] { "parentFolderID" },
-                    new string[] { folderID.ToString() });
+                    ["parentFolderID"],
+                    [folderID.ToString()]);
 
             foreach (XInventoryItem i in items)
                 invItems.Add(ConvertToOpenSim(i));
@@ -380,8 +391,7 @@ namespace OpenSim.Services.InventoryService
                 // Check we're not trying to add this as a system folder.
                 if (folder.ParentID == rootFolder.ID)
                 {
-                    InventoryFolderBase existingSystemFolder
-                        = GetSystemFolderForType(rootFolder, (FolderType)folder.Type);
+                    InventoryFolderBase existingSystemFolder = GetSystemFolderForType(rootFolder, (FolderType)folder.Type);
 
                     if (existingSystemFolder != null)
                     {
@@ -460,8 +470,7 @@ namespace OpenSim.Services.InventoryService
                 if (onlyIfTrash && !ParentIsTrashOrLost(id))
                     continue;
                 //m_log.InfoFormat("[XINVENTORY SERVICE]: Delete folder {0}", id);
-                InventoryFolderBase f = new InventoryFolderBase();
-                f.ID = id;
+                InventoryFolderBase f = new() { ID = id };
                 PurgeFolder(f, onlyIfTrash);
                 m_Database.DeleteFolders("folderID", id.ToString());
             }
@@ -483,9 +492,7 @@ namespace OpenSim.Services.InventoryService
             if (onlyIfTrash && !ParentIsTrashOrLost(folder.ID))
                 return false;
 
-            XInventoryFolder[] subFolders = m_Database.GetFolders(
-                    new string[] { "parentFolderID" },
-                    new string[] { folder.ID.ToString() });
+            XInventoryFolder[] subFolders = m_Database.GetFolders(["parentFolderID"], [folder.ID.ToString()]);
 
             foreach (XInventoryFolder x in subFolders)
             {
@@ -581,12 +588,12 @@ namespace OpenSim.Services.InventoryService
                 foreach (UUID id in itemIDs)
                 {
                     if (!m_Database.DeleteItems(
-                        new string[] { "inventoryID", "assetType" },
-                        new string[] { id.ToString(), ((sbyte)AssetType.Link).ToString() }))
+                        ["inventoryID", "assetType"],
+                        [id.ToString(), ((sbyte)AssetType.Link).ToString()]))
                     {
                         m_Database.DeleteItems(
-                            new string[] { "inventoryID", "assetType" },
-                            new string[] { id.ToString(), ((sbyte)AssetType.LinkFolder).ToString() });
+                            ["inventoryID", "assetType"],
+                            [id.ToString(), ((sbyte)AssetType.LinkFolder).ToString()]);
                     }
                 }
             }
@@ -603,9 +610,7 @@ namespace OpenSim.Services.InventoryService
 
         public virtual InventoryItemBase GetItem(UUID principalID, UUID itemID)
         {
-            XInventoryItem[] items = m_Database.GetItems(
-                    new string[] { "inventoryID" },
-                    new string[] { itemID.ToString() });
+            XInventoryItem[] items = m_Database.GetItems(["inventoryID"], [itemID.ToString()]);
 
             if (items.Length == 0)
                 return null;
@@ -642,7 +647,7 @@ namespace OpenSim.Services.InventoryService
             if (items.Length == 0)
                 return new List<InventoryItemBase>();
 
-            List<InventoryItemBase> ret = new List<InventoryItemBase>();
+            List<InventoryItemBase> ret = new();
 
             foreach (XInventoryItem x in items)
                 ret.Add(ConvertToOpenSim(x));
@@ -664,102 +669,89 @@ namespace OpenSim.Services.InventoryService
 
         // CM Helpers
         //
-        protected InventoryFolderBase ConvertToOpenSim(XInventoryFolder folder)
+        protected static InventoryFolderBase ConvertToOpenSim(XInventoryFolder folder)
         {
-            InventoryFolderBase newFolder = new InventoryFolderBase();
-
-            newFolder.ParentID = folder.parentFolderID;
-            newFolder.Type = (short)folder.type;
-            //// Viewer can't understand anything that's not in it's LLFolderType enum
-            //if (newFolder.Type == InventoryItemBase.SUITCASE_FOLDER_TYPE)
-            //    newFolder.Type = InventoryItemBase.SUITCASE_FOLDER_FAKE_TYPE;
-            newFolder.Version = (ushort)folder.version;
-            newFolder.Name = folder.folderName;
-            newFolder.Owner = folder.agentID;
-            newFolder.ID = folder.folderID;
-
-            return newFolder;
+            return new InventoryFolderBase
+            {
+                ParentID = folder.parentFolderID,
+                Type = (short)folder.type,
+                Version = (ushort)folder.version,
+                Name = folder.folderName,
+                Owner = folder.agentID,
+                ID = folder.folderID
+            };
         }
 
-        protected XInventoryFolder ConvertFromOpenSim(InventoryFolderBase folder)
+        protected static XInventoryFolder ConvertFromOpenSim(InventoryFolderBase folder)
         {
-            XInventoryFolder newFolder = new XInventoryFolder();
-
-            newFolder.parentFolderID = folder.ParentID;
-            newFolder.type = (int)folder.Type;
-            newFolder.version = (int)folder.Version;
-            newFolder.folderName = folder.Name;
-            newFolder.agentID = folder.Owner;
-            newFolder.folderID = folder.ID;
-
-            return newFolder;
+            return new XInventoryFolder
+            {
+                parentFolderID = folder.ParentID,
+                type = (int)folder.Type,
+                version = (int)folder.Version,
+                folderName = folder.Name,
+                agentID = folder.Owner,
+                folderID = folder.ID
+            };
         }
 
-        protected InventoryItemBase ConvertToOpenSim(XInventoryItem item)
+        protected static InventoryItemBase ConvertToOpenSim(XInventoryItem item)
         {
-            InventoryItemBase newItem = new InventoryItemBase();
-
-            newItem.AssetID = item.assetID;
-            newItem.AssetType = item.assetType;
-            newItem.Name = item.inventoryName;
-            newItem.Owner = item.avatarID;
-            newItem.ID = item.inventoryID;
-            newItem.InvType = item.invType;
-            newItem.Folder = item.parentFolderID;
-            newItem.CreatorIdentification = item.creatorID;
-            newItem.Description = item.inventoryDescription;
-            newItem.NextPermissions = (uint)item.inventoryNextPermissions;
-            newItem.CurrentPermissions = (uint)item.inventoryCurrentPermissions;
-            newItem.BasePermissions = (uint)item.inventoryBasePermissions;
-            newItem.EveryOnePermissions = (uint)item.inventoryEveryOnePermissions;
-            newItem.GroupPermissions = (uint)item.inventoryGroupPermissions;
-            newItem.GroupID = item.groupID;
-            if (item.groupOwned == 0)
-                newItem.GroupOwned = false;
-            else
-                newItem.GroupOwned = true;
-            newItem.SalePrice = item.salePrice;
-            newItem.SaleType = (byte)item.saleType;
-            newItem.Flags = (uint)item.flags;
-            newItem.CreationDate = item.creationDate;
-
-            return newItem;
+            return new InventoryItemBase
+            {
+                AssetID = item.assetID,
+                AssetType = item.assetType,
+                Name = item.inventoryName,
+                Owner = item.avatarID,
+                ID = item.inventoryID,
+                InvType = item.invType,
+                Folder = item.parentFolderID,
+                CreatorIdentification = item.creatorID,
+                Description = item.inventoryDescription,
+                NextPermissions = (uint)item.inventoryNextPermissions,
+                CurrentPermissions = (uint)item.inventoryCurrentPermissions,
+                BasePermissions = (uint)item.inventoryBasePermissions,
+                EveryOnePermissions = (uint)item.inventoryEveryOnePermissions,
+                GroupPermissions = (uint)item.inventoryGroupPermissions,
+                GroupID = item.groupID,
+                GroupOwned = item.groupOwned != 0,
+                SalePrice = item.salePrice,
+                SaleType = (byte)item.saleType,
+                Flags = (uint)item.flags,
+                CreationDate = item.creationDate
+            };
         }
 
-        protected XInventoryItem ConvertFromOpenSim(InventoryItemBase item)
+        protected static XInventoryItem ConvertFromOpenSim(InventoryItemBase item)
         {
-            XInventoryItem newItem = new XInventoryItem();
-
-            newItem.assetID = item.AssetID;
-            newItem.assetType = item.AssetType;
-            newItem.inventoryName = item.Name;
-            newItem.avatarID = item.Owner;
-            newItem.inventoryID = item.ID;
-            newItem.invType = item.InvType;
-            newItem.parentFolderID = item.Folder;
-            newItem.creatorID = item.CreatorIdentification;
-            newItem.inventoryDescription = item.Description;
-            newItem.inventoryNextPermissions = (int)item.NextPermissions;
-            newItem.inventoryCurrentPermissions = (int)item.CurrentPermissions;
-            newItem.inventoryBasePermissions = (int)item.BasePermissions;
-            newItem.inventoryEveryOnePermissions = (int)item.EveryOnePermissions;
-            newItem.inventoryGroupPermissions = (int)item.GroupPermissions;
-            newItem.groupID = item.GroupID;
-            if (item.GroupOwned)
-                newItem.groupOwned = 1;
-            else
-                newItem.groupOwned = 0;
-            newItem.salePrice = item.SalePrice;
-            newItem.saleType = (int)item.SaleType;
-            newItem.flags = (int)item.Flags;
-            newItem.creationDate = item.CreationDate;
-
-            return newItem;
+            return new XInventoryItem
+            {
+                assetID = item.AssetID,
+                assetType = item.AssetType,
+                inventoryName = item.Name,
+                avatarID = item.Owner,
+                inventoryID = item.ID,
+                invType = item.InvType,
+                parentFolderID = item.Folder,
+                creatorID = item.CreatorIdentification,
+                inventoryDescription = item.Description,
+                inventoryNextPermissions = (int)item.NextPermissions,
+                inventoryCurrentPermissions = (int)item.CurrentPermissions,
+                inventoryBasePermissions = (int)item.BasePermissions,
+                inventoryEveryOnePermissions = (int)item.EveryOnePermissions,
+                inventoryGroupPermissions = (int)item.GroupPermissions,
+                groupID = item.GroupID,
+                groupOwned = item.GroupOwned ? 1 : 0,
+                salePrice = item.SalePrice,
+                saleType = (int)item.SaleType,
+                flags = (int)item.Flags,
+                creationDate = item.CreationDate
+            };
         }
 
         private bool ParentIsTrash(UUID folderID)
         {
-            XInventoryFolder[] folder = m_Database.GetFolders(new string[] {"folderID"}, new string[] {folderID.ToString()});
+            XInventoryFolder[] folder = m_Database.GetFolders(["folderID"], [folderID.ToString()]);
             if (folder.Length < 1)
                 return false;
 
@@ -770,7 +762,7 @@ namespace OpenSim.Services.InventoryService
 
             while (!parentFolder.IsZero())
             {
-                XInventoryFolder[] parent = m_Database.GetFolders(new string[] {"folderID"}, new string[] {parentFolder.ToString()});
+                XInventoryFolder[] parent = m_Database.GetFolders(["folderID"], [parentFolder.ToString()]);
                 if (parent.Length < 1)
                     return false;
 
@@ -786,7 +778,7 @@ namespace OpenSim.Services.InventoryService
 
         private bool ParentIsTrashOrLost(UUID folderID)
         {
-            XInventoryFolder[] folder = m_Database.GetFolders(new string[] { "folderID" }, new string[] { folderID.ToString() });
+            XInventoryFolder[] folder = m_Database.GetFolders(["folderID"], [folderID.ToString()]);
             if (folder.Length < 1)
                 return false;
 
@@ -795,9 +787,9 @@ namespace OpenSim.Services.InventoryService
 
             UUID parentFolder = folder[0].parentFolderID;
 
-            while (!parentFolder.IsZero())
+            while (parentFolder.IsNotZero())
             {
-                XInventoryFolder[] parent = m_Database.GetFolders(new string[] { "folderID" }, new string[] { parentFolder.ToString() });
+                XInventoryFolder[] parent = m_Database.GetFolders(["folderID"], [parentFolder.ToString()]);
                 if (parent.Length < 1)
                     return false;
 

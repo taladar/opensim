@@ -167,11 +167,6 @@ namespace OpenSim.Region.PhysicsModule.POS
             set { return; }
         }
 
-        public override bool FloatOnWater
-        {
-            set { return; }
-        }
-
         public override Vector3 Velocity
         {
             get { return _velocity; }
@@ -201,6 +196,8 @@ namespace OpenSim.Region.PhysicsModule.POS
             get { return true; }
             set { }
         }
+
+        public override void AvatarJump(float forceZ) { }
 
         public override void AddForce(Vector3 force, bool pushforce)
         {

@@ -29,10 +29,7 @@ using System;
 using System.Xml;
 using System.Collections;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Reflection;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Timers;
 using OpenMetaverse;
@@ -172,6 +169,13 @@ namespace OpenSim.Framework.Console
             m_UserName = netConfig.GetString("ConsoleUser", String.Empty);
             m_Password = netConfig.GetString("ConsolePass", String.Empty);
 
+            // no login without both a user and a password: an empty ConsolePass would accept an empty PASS
+            if (m_UserName.Length == 0 || m_Password.Length == 0)
+            {
+                m_log.Warn("[REMOTE CONSOLE]: ConsoleUser and ConsolePass are not both set in [Network]; remote console logins are refused");
+                m_UserName = String.Empty;
+            }
+
             // Woefully underdocumented, this is what makes javascript
             // console clients work. Set to "*" for anywhere or (better)
             // to specific addresses.
@@ -185,9 +189,9 @@ namespace OpenSim.Framework.Console
             m_Server = server;
 
             // Add our handlers
-            m_Server.AddHTTPHandler("/StartSession/", HandleHttpStartSession);
-            m_Server.AddHTTPHandler("/CloseSession/", HandleHttpCloseSession);
-            m_Server.AddHTTPHandler("/SessionCommand/", HandleHttpSessionCommand);
+            m_Server.AddHTTPHandler("/StartSession", HandleHttpStartSession);
+            m_Server.AddHTTPHandler("/CloseSession", HandleHttpCloseSession);
+            m_Server.AddHTTPHandler("/SessionCommand", HandleHttpSessionCommand);
         }
 
         public override void Output(string format)
@@ -200,11 +204,10 @@ namespace OpenSim.Framework.Console
             string level = null;
             if (components != null && components.Length > 0)
             {
-                if (components[0] == null || components[0] is ConsoleLevel)
+                ConsoleLevel cl = components[0] as ConsoleLevel;
+                if (cl != null)
                 {
-                    if (components[0] is ConsoleLevel)
-                        level = ((ConsoleLevel)components[0]).ToString();
-
+                    level = cl.ToString();
                     if (components.Length > 1)
                     {
                         object[] tmp = new object[components.Length - 1];
@@ -215,12 +218,7 @@ namespace OpenSim.Framework.Console
                         components = null;
                 }
             }
-
-            string text;
-            if (components == null || components.Length == 0)
-                text = format;
-            else
-                text = String.Format(format, components);
+            string text = (components == null || components.Length == 0) ? format : String.Format(format, components);
 
             Output(text, level, false, false, false);
         }
@@ -328,7 +326,7 @@ namespace OpenSim.Framework.Console
 
                     for (i=0 ; i < cmd.Length ; i++)
                     {
-                        if (cmd[i].Contains(" "))
+                        if (cmd[i].Contains(' '))
                             cmd[i] = "\"" + cmd[i] + "\"";
                     }
                     return String.Empty;
@@ -727,12 +725,10 @@ namespace OpenSim.Framework.Console
             Hashtable result = new Hashtable();
 
             XmlDocument xmldoc = new XmlDocument();
-            XmlNode xmlnode = xmldoc.CreateNode(XmlNodeType.XmlDeclaration,
-                    "", "");
+            XmlNode xmlnode = xmldoc.CreateNode(XmlNodeType.XmlDeclaration, "", "");
 
             xmldoc.AppendChild(xmlnode);
-            XmlElement rootElement = xmldoc.CreateElement("", "ConsoleSession",
-                    "");
+            XmlElement rootElement = xmldoc.CreateElement("", "ConsoleSession", "");
 
             xmldoc.AppendChild(rootElement);
 

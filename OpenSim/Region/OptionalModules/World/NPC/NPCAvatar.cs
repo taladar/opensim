@@ -57,6 +57,8 @@ namespace OpenSim.Region.OptionalModules.World.NPC
         /// </summary>
         public event ChatToNPC OnChatToNPC;
 
+        public ViewerFlags ViewerFlags { get; private set; }
+
         /// <summary>
         /// Fired when the NPC receives an instant message.
         /// </summary>
@@ -208,7 +210,7 @@ namespace OpenSim.Region.OptionalModules.World.NPC
             OnInstantMessage(this, new GridInstantMessage(m_scene,
                     m_uuid, m_firstname + " " + m_lastname,
                     target, 0, false, message,
-                    UUID.Zero, false, Position, new byte[0], true));
+                    UUID.Zero, false, Position, Array.Empty<byte>(), true));
         }
 
         public void SendAgentOffline(UUID[] agentIDs)
@@ -261,19 +263,17 @@ namespace OpenSim.Region.OptionalModules.World.NPC
             if(OnChatFromClient == null)
                 return;
 
-            if (channel == 0)
-            {
-                message = message.Trim();
-                if (string.IsNullOrEmpty(message))
-                    return;
-            }
+            message = message.Trim();
+            if (channel == 0 && message.Length == 0)
+                return;
 
             OSChatMessage chatFromClient = new OSChatMessage()
             {
                 Channel = channel,
                 From = Name,
                 Message = message,
-                Position = StartPos,
+                //Position = StartPos,
+                Position = this.Position,
                 Scene = m_scene,
                 Sender = this,
                 SenderUUID = AgentId,
@@ -569,6 +569,9 @@ namespace OpenSim.Region.OptionalModules.World.NPC
         }
 
         public float StartFar { get; set; }
+        public float FOV { get; set; } = 1.25f;
+        public int viewHeight { get; set; } = 480;
+        public int viewWidth { get; set; } = 640;
 
         public virtual UUID AgentId
         {
@@ -638,7 +641,7 @@ namespace OpenSim.Region.OptionalModules.World.NPC
 
         public bool IsGroupMember(UUID groupID)
         {
-            return (m_hostGroupID == groupID);
+            return m_hostGroupID.Equals(groupID);
         }
 
         public Dictionary<UUID, ulong> GetGroupPowers()
@@ -705,7 +708,7 @@ namespace OpenSim.Region.OptionalModules.World.NPC
         }
         public byte[] GetThrottlesPacked(float multiplier)
         {
-            return new byte[0];
+            return Array.Empty<byte>();
         }
 
 
@@ -750,7 +753,6 @@ namespace OpenSim.Region.OptionalModules.World.NPC
 
         public virtual void SendWindData(int version, Vector2[] windSpeeds) { }
 
-        public virtual void SendCloudData(int version, float[] cloudCover) { }
 
         public virtual void MoveAgentIntoRegion(RegionInfo regInfo, Vector3 pos, Vector3 look)
         {
@@ -1179,7 +1181,7 @@ namespace OpenSim.Region.OptionalModules.World.NPC
             return string.Empty;
         }
 
-        public void SendScriptTeleportRequest (string objName, string simName, Vector3 pos, Vector3 lookAt)
+        public void SendScriptTeleportRequest (string objName, string simName, Vector3 pos, int options)
         {
         }
 
@@ -1328,7 +1330,7 @@ namespace OpenSim.Region.OptionalModules.World.NPC
         {
         }
 
-        public void SendPickInfoReply(UUID pickID,UUID creatorID, bool topPick, UUID parcelID, string name, string desc, UUID snapshotID, string user, string originalName, string simName, Vector3 posGlobal, int sortOrder, bool enabled)
+        public void SendPickInfoReply(UUID pickID,UUID creatorID, bool topPick, UUID parcelID, string name, string desc, UUID snapshotID, string user, string originalName, string simName, Vector3d posGlobal, int sortOrder, bool enabled)
         {
         }
         #endregion

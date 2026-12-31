@@ -7,6 +7,7 @@ using Mono.Addins;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.Framework.Interfaces;
+using OpenMetaverse;
 
 namespace OpenSim.Region.PhysicsModule.ubOde
 {
@@ -19,6 +20,7 @@ namespace OpenSim.Region.PhysicsModule.ubOde
 
         private IConfigSource m_config;
         private string m_libVersion = string.Empty;
+        private bool m_EXTWorldThreadingLib = false;
         private bool m_Enabled = false;
 
         #region INonSharedRegionModule
@@ -55,13 +57,11 @@ namespace OpenSim.Region.PhysicsModule.ubOde
                         //throw new Exception("Invalid physics meshing option");
                     }
 
+                    DllmapConfigHelper.RegisterAssembly(typeof(ubOdeModule).Assembly);
 
-                    if (Util.IsWindows())
-                        Util.LoadArchSpecificWindowsDll("ode.dll");
+                    UBOdeNative.InitODE();
 
-                    SafeNativeMethods.InitODE();
-
-                    string ode_config = SafeNativeMethods.GetConfiguration();
+                    string ode_config = UBOdeNative.GetConfiguration();
                     if (string.IsNullOrEmpty(ode_config))
                     {
                         m_log.Error("[ubODE] Native ode library version not supported");
@@ -90,6 +90,9 @@ namespace OpenSim.Region.PhysicsModule.ubOde
                     if(m_libVersion.StartsWith("OS"))
                         m_libVersion = m_libVersion.Substring(2);
 
+                    indx = ode_config.IndexOf("ODE_EXT_world_threading");
+                    m_EXTWorldThreadingLib = indx >= 0;
+
                     m_log.InfoFormat("[ubODE] ode library configuration: {0}", ode_config);
                     m_Enabled = true;
                 }
@@ -105,7 +108,7 @@ namespace OpenSim.Region.PhysicsModule.ubOde
             if (!m_Enabled)
                 return;
 
-            m_odeScene = new ODEScene(scene, m_config, Name, Version + "-" + m_libVersion);
+            m_odeScene = new ODEScene(scene, m_config, Name, Version + "-" + m_libVersion, m_EXTWorldThreadingLib);
         }
 
         public void RemoveRegion(Scene scene)
@@ -124,8 +127,7 @@ namespace OpenSim.Region.PhysicsModule.ubOde
             if (!m_Enabled)
                 return;
 
-            if(m_odeScene != null)
-                m_odeScene.RegionLoaded();
+            m_odeScene?.RegionLoaded();
 
         }
         #endregion

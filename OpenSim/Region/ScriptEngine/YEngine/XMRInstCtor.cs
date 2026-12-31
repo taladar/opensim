@@ -30,7 +30,6 @@ using System.Threading;
 using System.Reflection;
 using System.Collections;
 using System.Collections.Generic;
-using System.Runtime.Remoting.Lifetime;
 using System.Security.Policy;
 using System.IO;
 using System.Xml;
@@ -87,7 +86,6 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             m_StackLeft = stackSize;
             m_HeapSize = heapSize;
             m_localsHeapUsed = 0;
-            m_arraysHeapUsed = 0;
             m_CompilerErrors = errors;
             m_StateFileName = GetStateFileName(scriptBasePath, m_ItemID);
 
@@ -516,7 +514,7 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 XmlElement scpttimeN = (XmlElement)scriptStateN.SelectSingleNode("scrpTime");
                 if (scpttimeN != null && Double.TryParse(scpttimeN.InnerText, out double t))
                 {
-                    m_XMRLSLApi.SetLSLTimer(Util.GetTimeStampMS() - t);
+                    m_XMRLSLApi.SetLSLTimerMS(Util.GetTimeStampMS() - t);
                 }
             }
 
@@ -545,6 +543,13 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 ms.Seek(0, SeekOrigin.Begin);
                 MigrateInEventHandler(ms);
             }
+
+            XmlElement localHeapN = (XmlElement)scriptStateN.SelectSingleNode("LHeapUse");
+            if (localHeapN != null)
+                m_localsHeapUsed = int.Parse(localHeapN.InnerText);
+            //XmlElement stkN = (XmlElement)scriptStateN.SelectSingleNode("stkLft");
+            //if (stkN != null)
+            //    m_StackLeft = int.Parse(stkN.InnerText);
 
             XmlElement permissionsN = (XmlElement)scriptStateN.SelectSingleNode("Permissions");
             m_Item.PermsGranter = new UUID(permissionsN.GetAttribute("granter"));
@@ -668,68 +673,65 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                             XmlNodeList varL = part.ChildNodes;
                             foreach (XmlNode var in varL)
                             {
-                                string varName;
-                                object o = ReadXTypedValue(var, out varName);
-                                Type otype = o.GetType();
-                                if (otype == typeof(LSL_Integer))
+                                object o = ReadXTypedValue(var, out string varName);
+                                if (o is LSL_Integer lio)
                                 {
                                     if (intNames.TryGetValue(varName, out indx))
-                                        ints[indx] = ((LSL_Integer)o);
+                                        ints[indx] = lio;
                                     continue;
                                 }
-                                if (otype == typeof(LSL_Float))
+                                if (o is LSL_Float lfo)
                                 {
                                     if (doubleNames.TryGetValue(varName, out indx))
-                                        doubles[indx] = ((LSL_Float)o);
+                                        doubles[indx] = lfo;
                                     continue;
                                 }
-                                if (otype == typeof(LSL_String))
+                                if (o is LSL_String lso)
                                 {
                                     if (stringNames.TryGetValue(varName, out indx))
                                     {
-                                        strings[indx] = ((LSL_String)o);
-                                        heapsz += ((LSL_String)o).Length;
+                                        strings[indx] = lso;
+                                        heapsz += lso.Length;
                                     }
                                     continue;
                                 }
-                                if (otype == typeof(LSL_Rotation))
+                                if (o is LSL_Rotation lro)
                                 {
                                     if (rotationNames.TryGetValue(varName, out indx))
-                                        rotations[indx] = ((LSL_Rotation)o);
+                                        rotations[indx] = lro;
                                     continue;
                                 }
-                                if (otype == typeof(LSL_Vector))
+                                if (o is LSL_Vector lvo)
                                 {
                                     if (vectorNames.TryGetValue(varName, out indx))
-                                        vectors[indx] = ((LSL_Vector)o);
+                                        vectors[indx] = lvo;
                                     continue;
                                 }
-                                if (otype == typeof(LSL_Key))
+                                if (o is LSL_Key lko)
                                 {
                                     if (stringNames.TryGetValue(varName, out indx))
                                     {
-                                        strings[indx] = ((LSL_Key)o);
-                                        heapsz += ((LSL_String)o).Length;
+                                        strings[indx] = lko;
+                                        heapsz += lko.Length;
                                     }
                                     continue;
                                 }
-                                if (otype == typeof(UUID))
+                                if (o is UUID uo)
                                 {
                                     if (stringNames.TryGetValue(varName, out indx))
                                     {
-                                        LSL_String id = ((UUID)o).ToString();
-                                        strings[indx] = (id);
+                                        LSL_String id = uo.ToString();
+                                        strings[indx] = id;
                                         heapsz += id.Length;
                                     }
                                     continue;
                                 }
-                                if (otype == typeof(LSL_List))
+                                if (o is LSL_List llo)
                                 {
                                     if (listNames.TryGetValue(varName, out indx))
                                     {
-                                        LSL_List lo = (LSL_List)o;
-                                        lists[indx] = (lo);
-                                        heapsz += lo.Size;
+                                        lists[indx] = (llo);
+                                        heapsz += llo.Size;
                                     }
                                     continue;
                                 }
@@ -889,20 +891,17 @@ namespace OpenSim.Region.ScriptEngine.Yengine
 
             lock (m_RunLock)
             {
-                glblVars.iarIntegers = (ints != null) ? ints : XMRInstArrays.noIntegers;
-                glblVars.iarFloats = (doubles != null) ? doubles : XMRInstArrays.noFloats;
-                glblVars.iarStrings = (strings != null) ? strings : XMRInstArrays.noStrings;
-                glblVars.iarVectors = (vectors != null) ? vectors : XMRInstArrays.noVectors;
-                glblVars.iarRotations = (rotations != null) ? rotations : XMRInstArrays.noRotations;
-                glblVars.iarLists = (lists != null) ? lists : XMRInstArrays.noLists;
-                glblVars.iarChars = XMRInstArrays.noChars;
-                glblVars.iarArrays = XMRInstArrays.noArrays;
-                glblVars.iarObjects = XMRInstArrays.noObjects;
-                glblVars.iarSDTClObjs = XMRInstArrays.noSDTClObjs;
-                glblVars.iarSDTIntfObjs = XMRInstArrays.noSDTIntfObjs;
-
-                AddArraysHeapUse(heapsz);
-                CheckRunLockInvariants(true);
+                glblVars.iarIntegers = ints ?? [];
+                glblVars.iarFloats = doubles ?? [];
+                glblVars.iarStrings = strings ?? [];
+                glblVars.iarVectors = vectors ?? [];
+                glblVars.iarRotations = rotations ?? [];
+                glblVars.iarLists = lists ?? [];
+                glblVars.iarChars = [];
+                glblVars.iarArrays = [];
+                glblVars.iarObjects = [];
+                glblVars.iarSDTClObjs = [];
+                glblVars.iarSDTIntfObjs = [];
             }
 
             lock (m_QueueLock)
@@ -963,9 +962,7 @@ namespace OpenSim.Region.ScriptEngine.Yengine
 
             if (itemType == "OpenMetaverse.UUID")
             {
-                UUID val = new UUID();
-                UUID.TryParse(tag.InnerText, out val);
-
+                UUID.TryParse(tag.InnerText, out UUID val);
                 return val;
             }
 
@@ -1154,7 +1151,7 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 this.MigrateIn(br);
 
                 //m_RunOnePhase = "MigrateInEventHandler finished";
-                CheckRunLockInvariants(true);
+                //CheckRunLockInvariants(true);
             }
         }
     }

@@ -27,7 +27,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using OpenSim.Framework;
 using OpenSim.Region.PhysicsModules.SharedBase;
@@ -46,49 +48,50 @@ namespace OpenSim.Region.PhysicsModule.ubOde
         /// <summary>
         /// Pending ray requests
         /// </summary>
-        protected OpenSim.Framework.LocklessQueue<ODERayRequest> m_PendingRequests = new OpenSim.Framework.LocklessQueue<ODERayRequest>();
+        protected ConcurrentQueue<ODERayRequest> m_PendingRequests = new();
 
         /// <summary>
         /// Scene that created this object.
         /// </summary>
-        private ODEScene m_scene;
+        private readonly ODEScene m_scene;
+        private readonly UBOdeNative.ContactGeom[] m_contacts;
 
         IntPtr ray; // the ray. we only need one for our lifetime
-        IntPtr Sphere;
-        IntPtr Box;
-        IntPtr Plane;
 
         private int CollisionContactGeomsPerTest = 25;
-        private const int DefaultMaxCount = 25;
+        private const int ResultsMaxCount = 25;
+        private const int DefaultResultsMaxCount = 25;
         private const int MaxTimePerCallMS = 30;
 
         /// <summary>
-        /// ODE near callback delegate
+        /// ODE near callback, native function pointer; this manager passed in ODE data argument as a GCHandle
         /// </summary>
-        private SafeNativeMethods.NearCallback nearCallback;
+        private static readonly unsafe IntPtr s_nearCallbackFn =
+            (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, void>)&NearNative;
+        private GCHandle m_selfHandle;
+        private IntPtr m_selfPtr;
         private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
-        private List<ContactResult> m_contactResults = new List<ContactResult>();
+        private readonly List<ContactResult> m_contactResults = new(ResultsMaxCount);
+        private readonly object m_contactResultsLock = new();
         private RayFilterFlags CurrentRayFilter;
         private int CurrentMaxCount;
+        ContactResult SharedCollisionResult = new();
 
         public ODERayCastRequestManager(ODEScene pScene)
         {
             m_scene = pScene;
-            nearCallback = near;
-            ray = SafeNativeMethods.CreateRay(IntPtr.Zero, 1.0f);
-            SafeNativeMethods.GeomSetCategoryBits(ray, 0);
-            Box = SafeNativeMethods.CreateBox(IntPtr.Zero, 1.0f, 1.0f, 1.0f);
-            SafeNativeMethods.GeomSetCategoryBits(Box, 0);
-            Sphere = SafeNativeMethods.CreateSphere(IntPtr.Zero,1.0f);
-            SafeNativeMethods.GeomSetCategoryBits(Sphere, 0);
-            Plane = SafeNativeMethods.CreatePlane(IntPtr.Zero, 0f,0f,1f,1f);
-            SafeNativeMethods.GeomSetCategoryBits(Sphere, 0);
+            m_contacts = pScene.m_contacts;
+            m_selfHandle = GCHandle.Alloc(this, GCHandleType.Weak);
+            m_selfPtr = GCHandle.ToIntPtr(m_selfHandle);
+            ray = UBOdeNative.CreateRay(IntPtr.Zero, 1.0f);
+            UBOdeNative.GeomSetCategoryBits(ray, 0);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void QueueRequest(ODERayRequest req)
         {
             if (req.Count == 0)
-                req.Count = DefaultMaxCount;
+                req.Count = DefaultResultsMaxCount;
 
             m_PendingRequests.Enqueue(req);
         }
@@ -96,182 +99,98 @@ namespace OpenSim.Region.PhysicsModule.ubOde
         /// <summary>
         /// Process all queued raycast requests
         /// </summary>
-        /// <returns>Time in MS the raycasts took to process.</returns>
-        public int ProcessQueuedRequests()
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void ProcessQueuedRequests()
         {
-
-            if (m_PendingRequests.Count <= 0)
-                return 0;
-
-            if (m_scene.ContactgeomsArray == IntPtr.Zero || ray == IntPtr.Zero)
-                // oops something got wrong or scene isn't ready still
-            {
-                m_PendingRequests.Clear();
-                return 0;
-            }
+            if (m_PendingRequests.IsEmpty)
+                return ;
 
             int time = Util.EnvironmentTickCount();
-
-            ODERayRequest req;
-            int closestHit;
-            int backfacecull;
-            CollisionCategories catflags;
-
-            while (m_PendingRequests.Dequeue(out req))
+            while (m_PendingRequests.TryDequeue(out ODERayRequest req))
             {
-                if (req.callbackMethod != null)
+                if(req.length <= 0)
                 {
-                    IntPtr geom = IntPtr.Zero;
-                    if (req.actor != null)
+                    NoContacts(req);
+                    continue;
+                }
+
+                IntPtr geom = IntPtr.Zero;
+                if (req.actor != null)
+                {
+                    if (m_scene.haveActor(req.actor))
                     {
-                        if (m_scene.haveActor(req.actor))
-                        {
-                            if (req.actor is OdePrim)
-                                geom = ((OdePrim)req.actor).prim_geom;
-                            else if (req.actor is OdeCharacter)
-                                geom = ((OdePrim)req.actor).prim_geom;
-                        }
-                        if (geom == IntPtr.Zero)
-                        {
-                            NoContacts(req);
-                            continue;
-                        }
+                        if (req.actor is OdePrim prim)
+                            geom = prim.m_prim_geom;
+                        else if (req.actor is OdeCharacter ch)
+                            geom = ch.collider;
                     }
-
-                    CurrentRayFilter = req.filter;
-                    CurrentMaxCount = req.Count;
-
-                    CollisionContactGeomsPerTest = req.Count & 0xffff;
-
-                    closestHit = ((CurrentRayFilter & RayFilterFlags.ClosestHit) == 0 ? 0 : 1);
-                    backfacecull = ((CurrentRayFilter & RayFilterFlags.BackFaceCull) == 0 ? 0 : 1);
-
-                    if (req.callbackMethod is ProbeBoxCallback)
-                    {
-                        if (CollisionContactGeomsPerTest > 80)
-                            CollisionContactGeomsPerTest = 80;
-                        SafeNativeMethods.GeomBoxSetLengths(Box, req.Normal.X, req.Normal.Y, req.Normal.Z);
-                        SafeNativeMethods.GeomSetPosition(Box, req.Origin.X, req.Origin.Y, req.Origin.Z);
-                        SafeNativeMethods.Quaternion qtmp;
-                        qtmp.X = req.orientation.X;
-                        qtmp.Y = req.orientation.Y;
-                        qtmp.Z = req.orientation.Z;
-                        qtmp.W = req.orientation.W;
-                        SafeNativeMethods.GeomSetQuaternion(Box, ref qtmp);
-                    }
-                    else if (req.callbackMethod is ProbeSphereCallback)
-                    {
-                        if (CollisionContactGeomsPerTest > 80)
-                            CollisionContactGeomsPerTest = 80;
-
-                        SafeNativeMethods.GeomSphereSetRadius(Sphere, req.length);
-                        SafeNativeMethods.GeomSetPosition(Sphere, req.Origin.X, req.Origin.Y, req.Origin.Z);
-                    }
-                    else if (req.callbackMethod is ProbePlaneCallback)
-                    {
-                        if (CollisionContactGeomsPerTest > 80)
-                            CollisionContactGeomsPerTest = 80;
-
-                        SafeNativeMethods.GeomPlaneSetParams(Plane, req.Normal.X, req.Normal.Y, req.Normal.Z, req.length);
-                    }
-
-                    else
-                    {
-                        if (CollisionContactGeomsPerTest > 25)
-                            CollisionContactGeomsPerTest = 25;
-
-                        SafeNativeMethods.GeomRaySetLength(ray, req.length);
-                        SafeNativeMethods.GeomRaySet(ray, req.Origin.X, req.Origin.Y, req.Origin.Z, req.Normal.X, req.Normal.Y, req.Normal.Z);
-                        SafeNativeMethods.GeomRaySetParams(ray, 0, backfacecull);
-
-                        if (req.callbackMethod is RaycastCallback)
-                        {
-                            // if we only want one get only one per Collision pair saving memory
-                            CurrentRayFilter |= RayFilterFlags.ClosestHit;
-                            SafeNativeMethods.GeomRaySetClosestHit(ray, 1);
-                        }
-                        else
-                            SafeNativeMethods.GeomRaySetClosestHit(ray, closestHit);
-                    }
-
-                    if ((CurrentRayFilter & RayFilterFlags.ContactsUnImportant) != 0)
-                        unchecked
-                        {
-                            CollisionContactGeomsPerTest |= (int)SafeNativeMethods.CONTACTS_UNIMPORTANT;
-                        }
-
                     if (geom == IntPtr.Zero)
                     {
-                        // translate ray filter to Collision flags
-                        catflags = 0;
-                        if ((CurrentRayFilter & RayFilterFlags.volumedtc) != 0)
-                            catflags |= CollisionCategories.VolumeDtc;
-                        if ((CurrentRayFilter & RayFilterFlags.phantom) != 0)
-                            catflags |= CollisionCategories.Phantom;
-                        if ((CurrentRayFilter & RayFilterFlags.agent) != 0)
-                            catflags |= CollisionCategories.Character;
-                        if ((CurrentRayFilter & RayFilterFlags.PrimsNonPhantom) != 0)
-                            catflags |= CollisionCategories.Geom;
-                        if ((CurrentRayFilter & RayFilterFlags.land) != 0)
-                            catflags |= CollisionCategories.Land;
-                        if ((CurrentRayFilter & RayFilterFlags.water) != 0)
-                            catflags |= CollisionCategories.Water;
-
-                        if (catflags != 0)
-                        {
-                            if (req.callbackMethod is ProbeBoxCallback)
-                            {
-                                catflags |= CollisionCategories.Space;
-                                SafeNativeMethods.GeomSetCollideBits(Box, (uint)catflags);
-                                SafeNativeMethods.GeomSetCategoryBits(Box, (uint)catflags);
-                                doProbe(req, Box);
-                            }
-                            else if (req.callbackMethod is ProbeSphereCallback)
-                            {
-                                catflags |= CollisionCategories.Space;
-                                SafeNativeMethods.GeomSetCollideBits(Sphere, (uint)catflags);
-                                SafeNativeMethods.GeomSetCategoryBits(Sphere, (uint)catflags);
-                                doProbe(req, Sphere);
-                            }
-                            else if (req.callbackMethod is ProbePlaneCallback)
-                            {
-                                catflags |= CollisionCategories.Space;
-                                SafeNativeMethods.GeomSetCollideBits(Plane, (uint)catflags);
-                                SafeNativeMethods.GeomSetCategoryBits(Plane, (uint)catflags);
-                                doPlane(req,IntPtr.Zero);
-                            }
-                            else
-                            {
-                                SafeNativeMethods.GeomSetCollideBits(ray, (uint)catflags);
-                                doSpaceRay(req);
-                            }
-                        }
+                        NoContacts(req);
+                        continue;
                     }
-                    else
+                }
+
+                CurrentRayFilter = req.filter;
+                CurrentMaxCount = req.Count;
+                if (CurrentMaxCount > 25)
+                    CurrentMaxCount = 25;
+
+                unchecked
+                {
+                    CollisionContactGeomsPerTest = ((CurrentRayFilter & RayFilterFlags.ContactsUnImportant) != 0) ?
+                        CurrentMaxCount | (int)UBOdeNative.CONTACTS_UNIMPORTANT : CurrentMaxCount;
+                }
+
+                int backfacecull = ((CurrentRayFilter & RayFilterFlags.BackFaceCull) == 0 ? 0 : 1);
+                UBOdeNative.GeomRaySetParams(ray, 0, backfacecull);
+
+                if (req.callbackMethod is RaycastCallback)
+                {
+                    // if we only want one get only one per Collision pair saving memory
+                    CurrentRayFilter |= RayFilterFlags.ClosestHit;
+                    UBOdeNative.GeomRaySetClosestHit(ray, 1);
+                }
+                else
+                {
+                    int closestHit = ((CurrentRayFilter & RayFilterFlags.ClosestHit) == 0 ? 0 : 1);
+                    UBOdeNative.GeomRaySetClosestHit(ray, closestHit);
+                }
+
+                if (geom == IntPtr.Zero)
+                {
+                    // translate ray filter to Collision flags
+                    CollisionCategories catflags = 0;
+                    if ((CurrentRayFilter & RayFilterFlags.volumedtc) != 0)
+                        catflags |= CollisionCategories.VolumeDtc;
+                    if ((CurrentRayFilter & RayFilterFlags.phantom) != 0)
+                        catflags |= CollisionCategories.Phantom;
+                    if ((CurrentRayFilter & RayFilterFlags.agent) != 0)
+                        catflags |= CollisionCategories.Character;
+                    if ((CurrentRayFilter & RayFilterFlags.PrimsNonPhantom) != 0)
+                        catflags |= CollisionCategories.Geom;
+                    if ((CurrentRayFilter & RayFilterFlags.land) != 0)
+                        catflags |= CollisionCategories.Land;
+
+                    if (catflags != 0)
                     {
-                        // if we select a geom don't use filters
-
-                        if (req.callbackMethod is ProbePlaneCallback)
-                        {
-                            SafeNativeMethods.GeomSetCollideBits(Plane, (uint)CollisionCategories.All);
-                            doPlane(req,geom);
-                        }
-                        else
-                        {
-                            SafeNativeMethods.GeomSetCollideBits(ray, (uint)CollisionCategories.All);
-                            doGeomRay(req,geom);
-                        }
+                        UBOdeNative.GeomSetCollideBits(ray, (uint)catflags);
+                        doSpaceRay(req);
                     }
+                }
+                else
+                {
+                    // if we select a geom don't use filters
+                    UBOdeNative.GeomSetCollideBits(ray, (uint)CollisionCategories.All);
+                    doGeomRay(req,geom);
                 }
 
                 if (Util.EnvironmentTickCountSubtract(time) > MaxTimePerCallMS)
                     break;
             }
 
-            lock (m_contactResults)
+            lock (m_contactResultsLock)
                 m_contactResults.Clear();
-
-            return Util.EnvironmentTickCountSubtract(time);
         }
         /// <summary>
         /// Method that actually initiates the raycast with spaces
@@ -279,37 +198,47 @@ namespace OpenSim.Region.PhysicsModule.ubOde
         /// <param name="req"></param>
         ///
 
-        private void NoContacts(ODERayRequest req)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void NoContacts(ODERayRequest req)
         {
-            if (req.callbackMethod is RaycastCallback)
-            {
-                ((RaycastCallback)req.callbackMethod)(false, Vector3.Zero, 0, 0, Vector3.Zero);
-                return;
-            }
-            List<ContactResult> cresult = new List<ContactResult>();
-
-            if (req.callbackMethod is RayCallback)
-                ((RayCallback)req.callbackMethod)(cresult);
-            else if (req.callbackMethod is ProbeBoxCallback)
-                ((ProbeBoxCallback)req.callbackMethod)(cresult);
-            else if (req.callbackMethod is ProbeSphereCallback)
-                ((ProbeSphereCallback)req.callbackMethod)(cresult);
+            if (req.callbackMethod is RaycastCallback callback)
+                callback(false, Vector3.Zero, 0, 0, Vector3.Zero);
+ 
+            else if (req.callbackMethod is RayCallback raycallback)
+                raycallback(new List<ContactResult>());
         }
 
-        private const RayFilterFlags FilterActiveSpace = RayFilterFlags.agent | RayFilterFlags.physical | RayFilterFlags.LSLPhantom;
-//        private const RayFilterFlags FilterStaticSpace = RayFilterFlags.water | RayFilterFlags.land | RayFilterFlags.nonphysical | RayFilterFlags.LSLPhanton;
-        private const RayFilterFlags FilterStaticSpace = RayFilterFlags.water | RayFilterFlags.nonphysical | RayFilterFlags.LSLPhantom;
+        private const RayFilterFlags FilterActiveSpace = RayFilterFlags.physical | RayFilterFlags.LSLPhantom;
+        private const RayFilterFlags FilterStaticSpace = RayFilterFlags.nonphysical | RayFilterFlags.LSLPhantom;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void doSpaceRay(ODERayRequest req)
         {
+            UBOdeNative.GeomRaySetLength(ray, req.length);
+            UBOdeNative.GeomRaySet(ray, req.Origin.X, req.Origin.Y, req.Origin.Z, req.Normal.X, req.Normal.Y, req.Normal.Z);
+
             // Collide tests
             if ((CurrentRayFilter & FilterActiveSpace) != 0)
+                UBOdeNative.SpaceCollide2Fn(ray, m_scene.ActiveSpace, m_selfPtr, s_nearCallbackFn);
+
+            if ((CurrentRayFilter & RayFilterFlags.agent) != 0)
             {
-                SafeNativeMethods.SpaceCollide2(ray, m_scene.ActiveSpace, IntPtr.Zero, nearCallback);
-                SafeNativeMethods.SpaceCollide2(ray, m_scene.CharsSpace, IntPtr.Zero, nearCallback);
+                foreach(OdeCharacter chr in CollectionsMarshal.AsSpan(m_scene._charactersList))
+                {
+                    if (m_contactResults.Count >= CurrentMaxCount)
+                            break;
+ 
+                    if(m_scene.CollideRaySimpleCapsule(chr, req.Origin, req.Normal, req.length, ref SharedCollisionResult))
+                    {
+                        SharedCollisionResult.ConsumerID = chr.m_baseLocalID;
+                        m_contactResults.Add(SharedCollisionResult);
+                    }
+                }
             }
+
             if ((CurrentRayFilter & FilterStaticSpace) != 0 && (m_contactResults.Count < CurrentMaxCount))
-                SafeNativeMethods.SpaceCollide2(ray, m_scene.StaticSpace, IntPtr.Zero, nearCallback);
+                UBOdeNative.SpaceCollide2Fn(ray, m_scene.StaticSpace, m_selfPtr, s_nearCallbackFn);
+
             if ((CurrentRayFilter & RayFilterFlags.land) != 0 && (m_contactResults.Count < CurrentMaxCount))
             {
                 // current ode land to ray collisions is very bad
@@ -322,14 +251,13 @@ namespace OpenSim.Region.PhysicsModule.ubOde
                     {
                         float tmp2 = req.length * req.length - tmp + 2500;
                         tmp2 = (float)Math.Sqrt(tmp2);
-                        SafeNativeMethods.GeomRaySetLength(ray, tmp2);
+                        UBOdeNative.GeomRaySetLength(ray, tmp2);
                     }
-
                 }
-                SafeNativeMethods.SpaceCollide2(ray, m_scene.GroundSpace, IntPtr.Zero, nearCallback);
+                CollideRayTerrain(m_scene.TerrainGeom);
             }
 
-            if (req.callbackMethod is RaycastCallback)
+            if (req.callbackMethod is RaycastCallback callback)
             {
                 // Define default results
                 bool hitYN = false;
@@ -339,7 +267,7 @@ namespace OpenSim.Region.PhysicsModule.ubOde
                 Vector3 snormal = Vector3.Zero;
 
                 // Find closest contact and object.
-                lock (m_contactResults)
+                lock (m_contactResultsLock)
                 {
                     foreach (ContactResult cResult in m_contactResults)
                     {
@@ -356,12 +284,12 @@ namespace OpenSim.Region.PhysicsModule.ubOde
 
                 if (distance > 0 && distance < float.MaxValue)
                     hitYN = true;
-                ((RaycastCallback)req.callbackMethod)(hitYN, closestcontact, hitConsumerID, distance, snormal);
+                callback(hitYN, closestcontact, hitConsumerID, distance, snormal);
             }
             else
             {
-                List<ContactResult> cresult = new List<ContactResult>(m_contactResults.Count);
-                lock (m_PendingRequests)
+                List<ContactResult> cresult = new(m_contactResults.Count);
+                lock (m_contactResultsLock)
                 {
                     cresult.AddRange(m_contactResults);
                     m_contactResults.Clear();
@@ -370,71 +298,20 @@ namespace OpenSim.Region.PhysicsModule.ubOde
             }
         }
 
-        private void doProbe(ODERayRequest req, IntPtr probe)
-        {
-            // Collide tests
-            if ((CurrentRayFilter & FilterActiveSpace) != 0)
-            {
-                SafeNativeMethods.SpaceCollide2(probe, m_scene.ActiveSpace, IntPtr.Zero, nearCallback);
-                SafeNativeMethods.SpaceCollide2(probe, m_scene.CharsSpace, IntPtr.Zero, nearCallback);
-            }
-            if ((CurrentRayFilter & FilterStaticSpace) != 0 && (m_contactResults.Count < CurrentMaxCount))
-                SafeNativeMethods.SpaceCollide2(probe, m_scene.StaticSpace, IntPtr.Zero, nearCallback);
-            if ((CurrentRayFilter & RayFilterFlags.land) != 0 && (m_contactResults.Count < CurrentMaxCount))
-                SafeNativeMethods.SpaceCollide2(probe, m_scene.GroundSpace, IntPtr.Zero, nearCallback);
-
-            List<ContactResult> cresult = new List<ContactResult>(m_contactResults.Count);
-            lock (m_PendingRequests)
-            {
-                cresult.AddRange(m_contactResults);
-                m_contactResults.Clear();
-            }
-            if (req.callbackMethod is ProbeBoxCallback)
-                ((ProbeBoxCallback)req.callbackMethod)(cresult);
-            else if (req.callbackMethod is ProbeSphereCallback)
-                ((ProbeSphereCallback)req.callbackMethod)(cresult);
-        }
-
-        private void doPlane(ODERayRequest req,IntPtr geom)
-        {
-            // Collide tests
-            if (geom == IntPtr.Zero)
-            {
-                if ((CurrentRayFilter & FilterActiveSpace) != 0)
-                {
-                    SafeNativeMethods.SpaceCollide2(Plane, m_scene.ActiveSpace, IntPtr.Zero, nearCallback);
-                    SafeNativeMethods.SpaceCollide2(Plane, m_scene.CharsSpace, IntPtr.Zero, nearCallback);
-                }
-                if ((CurrentRayFilter & FilterStaticSpace) != 0 && (m_contactResults.Count < CurrentMaxCount))
-                    SafeNativeMethods.SpaceCollide2(Plane, m_scene.StaticSpace, IntPtr.Zero, nearCallback);
-                if ((CurrentRayFilter & RayFilterFlags.land) != 0 && (m_contactResults.Count < CurrentMaxCount))
-                    SafeNativeMethods.SpaceCollide2(Plane, m_scene.GroundSpace, IntPtr.Zero, nearCallback);
-            }
-            else
-            {
-                SafeNativeMethods.SpaceCollide2(Plane, geom, IntPtr.Zero, nearCallback);
-            }
-
-            List<ContactResult> cresult = new List<ContactResult>(m_contactResults.Count);
-            lock (m_PendingRequests)
-            {
-                cresult.AddRange(m_contactResults);
-                m_contactResults.Clear();
-            }
-
-            ((ProbePlaneCallback)req.callbackMethod)(cresult);
-        }
-
         /// <summary>
         /// Method that actually initiates the raycast with a geom
         /// </summary>
         /// <param name="req"></param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void doGeomRay(ODERayRequest req, IntPtr geom)
         {
-            // Collide test
-            SafeNativeMethods.SpaceCollide2(ray, geom, IntPtr.Zero, nearCallback); // still do this to have full AABB pre test
+            UBOdeNative.GeomRaySetLength(ray, req.length);
+            UBOdeNative.GeomRaySet(ray, req.Origin.X, req.Origin.Y, req.Origin.Z, req.Normal.X, req.Normal.Y, req.Normal.Z);
 
-            if (req.callbackMethod is RaycastCallback)
+            // Collide test
+            UBOdeNative.SpaceCollide2Fn(ray, geom, m_selfPtr, s_nearCallbackFn); // still do this to have full AABB pre test
+
+            if (req.callbackMethod is RaycastCallback callback)
             {
                 // Define default results
                 bool hitYN = false;
@@ -444,7 +321,7 @@ namespace OpenSim.Region.PhysicsModule.ubOde
                 Vector3 snormal = Vector3.Zero;
 
                 // Find closest contact and object.
-                lock (m_contactResults)
+                lock (m_contactResultsLock)
                 {
                     foreach (ContactResult cResult in m_contactResults)
                     {
@@ -462,12 +339,12 @@ namespace OpenSim.Region.PhysicsModule.ubOde
                 if (distance > 0 && distance < float.MaxValue)
                     hitYN = true;
 
-                ((RaycastCallback)req.callbackMethod)(hitYN, closestcontact, hitConsumerID, distance, snormal);
+                callback(hitYN, closestcontact, hitConsumerID, distance, snormal);
             }
             else
             {
-                List<ContactResult> cresult = new List<ContactResult>(m_contactResults.Count);
-                lock (m_PendingRequests)
+                List<ContactResult> cresult = new(m_contactResults.Count);
+                lock (m_contactResultsLock)
                 {
                     cresult.AddRange(m_contactResults);
                     m_contactResults.Clear();
@@ -476,31 +353,35 @@ namespace OpenSim.Region.PhysicsModule.ubOde
             }
         }
 
-        private bool GetCurContactGeom(int index, ref SafeNativeMethods.ContactGeom newcontactgeom)
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void NearNative(IntPtr data, IntPtr g1, IntPtr g2)
         {
-            IntPtr ContactgeomsArray = m_scene.ContactgeomsArray;
-            if (ContactgeomsArray == IntPtr.Zero || index >= CollisionContactGeomsPerTest)
-                return false;
-
-            IntPtr contactptr = new IntPtr(ContactgeomsArray.ToInt64() + (Int64)(index * SafeNativeMethods.ContactGeom.unmanagedSizeOf));
-            newcontactgeom = (SafeNativeMethods.ContactGeom)Marshal.PtrToStructure(contactptr, typeof(SafeNativeMethods.ContactGeom));
-            return true;
+            try
+            {
+                if (GCHandle.FromIntPtr(data).Target is ODERayCastRequestManager mgr)
+                    mgr.near(g1, g2);
+            }
+            catch (Exception e)
+            {
+                // exceptions can not cross into native code
+                m_log.Warn("[PHYSICS Ray]: near callback failed: " + e.Message);
+            }
         }
 
         // This is the standard Near. g1 is the ray
-        private void near(IntPtr space, IntPtr g1, IntPtr g2)
+        private void near(IntPtr g1, IntPtr g2)
         {
-             if (g2 == IntPtr.Zero || g1 == g2)
+            if (g2 == IntPtr.Zero)
                 return;
 
-             if (m_contactResults.Count >= CurrentMaxCount)
+            if (m_contactResults.Count >= CurrentMaxCount)
                 return;
 
-            if (SafeNativeMethods.GeomIsSpace(g2))
+            if (UBOdeNative.GeomIsSpace(g2))
             {
                 try
                 {
-                    SafeNativeMethods.SpaceCollide2(g1, g2, IntPtr.Zero, nearCallback);
+                    UBOdeNative.SpaceCollide2Fn(g1, g2, m_selfPtr, s_nearCallbackFn);
                 }
                 catch (Exception e)
                 {
@@ -509,10 +390,10 @@ namespace OpenSim.Region.PhysicsModule.ubOde
                 return;
             }
 
-            int count = 0;
+            int count;
             try
             {
-                count = SafeNativeMethods.CollidePtr(g1, g2, CollisionContactGeomsPerTest, m_scene.ContactgeomsArray, SafeNativeMethods.ContactGeom.unmanagedSizeOf);
+                count = UBOdeNative.CollidePtr(g1, g2, CollisionContactGeomsPerTest, m_scene.ContactgeomsArray, UBOdeNative.SizeOfContactGeom);
             }
             catch (Exception e)
             {
@@ -522,91 +403,41 @@ namespace OpenSim.Region.PhysicsModule.ubOde
 
             if (count == 0)
                 return;
-/*
-            uint cat1 = d.GeomGetCategoryBits(g1);
-            uint cat2 = d.GeomGetCategoryBits(g2);
-            uint col1 = d.GeomGetCollideBits(g1);
-            uint col2 = d.GeomGetCollideBits(g2);
-*/
 
-            uint ID = 0;
-            PhysicsActor p2 = null;
+            PhysicsActor p2 = ODEScene.GetGeomActor(g2);
 
-            m_scene.actor_name_map.TryGetValue(g2, out p2);
-
-            if (p2 == null)
+            if (p2 is null || p2.PhysicsActorType != (int)ActorTypes.Prim)
                 return;
 
-            switch (p2.PhysicsActorType)
-            {
-                case (int)ActorTypes.Prim:
+            RayFilterFlags thisFlags = p2.IsPhysical ? RayFilterFlags.physical : RayFilterFlags.nonphysical;
 
-                    RayFilterFlags thisFlags;
+            if (p2.Phantom)
+                thisFlags |= RayFilterFlags.phantom;
 
-                    if (p2.IsPhysical)
-                        thisFlags = RayFilterFlags.physical;
-                    else
-                        thisFlags = RayFilterFlags.nonphysical;
+            if (p2.IsVolumeDtc)
+                thisFlags |= RayFilterFlags.volumedtc;
 
-                    if (p2.Phantom)
-                        thisFlags |= RayFilterFlags.phantom;
+            if ((thisFlags & CurrentRayFilter) == 0)
+                return;
 
-                    if (p2.IsVolumeDtc)
-                        thisFlags |= RayFilterFlags.volumedtc;
-
-                    if ((thisFlags & CurrentRayFilter) == 0)
-                        return;
-
-                    ID = ((OdePrim)p2).LocalID;
-                    break;
-
-                case (int)ActorTypes.Agent:
-
-                    if ((CurrentRayFilter & RayFilterFlags.agent) == 0)
-                        return;
-                    else
-                        ID = ((OdeCharacter)p2).LocalID;
-                    break;
-
-                case (int)ActorTypes.Ground:
-
-                    if ((CurrentRayFilter & RayFilterFlags.land) == 0)
-                        return;
-                    break;
-
-                case (int)ActorTypes.Water:
-
-                    if ((CurrentRayFilter & RayFilterFlags.water) == 0)
-                        return;
-                    break;
-
-                default:
-                    break;
-            }
-
-            SafeNativeMethods.ContactGeom curcontact = new SafeNativeMethods.ContactGeom();
+            uint ID = ((OdePrim)p2).LocalID;
 
             // closestHit for now only works for meshs, so must do it for others
             if ((CurrentRayFilter & RayFilterFlags.ClosestHit) == 0)
             {
                 // Loop all contacts, build results.
-                for (int i = 0; i < count; i++)
+                for (int i = 0; i < count; ++i)
                 {
-                    if (!GetCurContactGeom(i, ref curcontact))
-                        break;
-
-                    ContactResult collisionresult = new ContactResult();
-                    collisionresult.ConsumerID = ID;
-                    collisionresult.Pos.X = curcontact.pos.X;
-                    collisionresult.Pos.Y = curcontact.pos.Y;
-                    collisionresult.Pos.Z = curcontact.pos.Z;
-                    collisionresult.Depth = curcontact.depth;
-                    collisionresult.Normal.X = curcontact.normal.X;
-                    collisionresult.Normal.Y = curcontact.normal.Y;
-                    collisionresult.Normal.Z = curcontact.normal.Z;
-                    lock (m_contactResults)
+                    ref UBOdeNative.ContactGeom curCtg = ref m_contacts[i];
+                    lock (m_contactResultsLock)
                     {
-                        m_contactResults.Add(collisionresult);
+                        m_contactResults.Add(new ContactResult
+                        {
+                            ConsumerID = ID,
+                            Pos = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.pos),
+                            Normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.normal),
+                            Depth = curCtg.depth
+                        });
                         if (m_contactResults.Count >= CurrentMaxCount)
                             return;
                     }
@@ -615,32 +446,159 @@ namespace OpenSim.Region.PhysicsModule.ubOde
             else
             {
                 // keep only closest contact
-                ContactResult collisionresult = new ContactResult();
-                collisionresult.ConsumerID = ID;
-                collisionresult.Depth = float.MaxValue;
+                ref UBOdeNative.ContactGeom curCtg = ref m_contacts[0];
+                SharedCollisionResult.Pos = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.pos);
+                SharedCollisionResult.Normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.normal);
+                float depth = curCtg.depth;
+                SharedCollisionResult.Depth = depth;
 
-                for (int i = 0; i < count; i++)
+                for (int i = 1; i < count; ++i)
                 {
-                    if (!GetCurContactGeom(i, ref curcontact))
-                        break;
-
-                    if (curcontact.depth < collisionresult.Depth)
+                    curCtg = ref m_contacts[i];
+                    if (curCtg.depth < depth)
                     {
-                        collisionresult.Pos.X = curcontact.pos.X;
-                        collisionresult.Pos.Y = curcontact.pos.Y;
-                        collisionresult.Pos.Z = curcontact.pos.Z;
-                        collisionresult.Depth = curcontact.depth;
-                        collisionresult.Normal.X = curcontact.normal.X;
-                        collisionresult.Normal.Y = curcontact.normal.Y;
-                        collisionresult.Normal.Z = curcontact.normal.Z;
+                        SharedCollisionResult.Pos = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.pos);
+                        SharedCollisionResult.Normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.normal);
+                        depth = curCtg.depth;
+                        SharedCollisionResult.Depth = depth;
                     }
                 }
 
-                if (collisionresult.Depth != float.MaxValue)
+                SharedCollisionResult.ConsumerID = ID;
+                lock (m_contactResultsLock)
+                    m_contactResults.Add(SharedCollisionResult);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void CollideRayAvatar(OdeCharacter chr)
+        {
+            int count;
+            try
+            {
+                count = UBOdeNative.CollidePtr(ray, chr.collider, CollisionContactGeomsPerTest, m_scene.ContactgeomsArray, UBOdeNative.SizeOfContactGeom);
+                if (count == 0)
+                    return;
+            }
+            catch (Exception e)
+            {
+                m_log.WarnFormat("[PHYSICS Ray]: Unable to collide test an object: {0}", e.Message);
+                return;
+            }
+
+            // closestHit for now only works for meshs, so must do it for others
+            if ((CurrentRayFilter & RayFilterFlags.ClosestHit) == 0)
+            {
+                uint id = chr.LocalID;
+                // Loop all contacts, build results.
+                for (int i = 0; i < count; i++)
                 {
-                    lock (m_contactResults)
-                        m_contactResults.Add(collisionresult);
+                    ref UBOdeNative.ContactGeom curCtg = ref m_contacts[i];
+                    lock (m_contactResultsLock)
+                    {
+                        m_contactResults.Add(new ContactResult
+                        {
+                            ConsumerID = id,
+                            Pos = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.pos),
+                            Normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.normal),
+                            Depth = curCtg.depth
+                        });
+                        if (m_contactResults.Count >= CurrentMaxCount)
+                            return;
+                    }
                 }
+            }
+            else
+            {
+                // keep only closest contact
+                ref UBOdeNative.ContactGeom curCtg = ref m_contacts[0];
+                SharedCollisionResult.Pos = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.pos);
+                SharedCollisionResult.Normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.normal);
+                float depth = curCtg.depth;
+                SharedCollisionResult.Depth = depth;
+
+                for (int i = 1; i < count; ++i)
+                {
+                    curCtg = ref m_contacts[i];
+                    if (curCtg.depth < depth)
+                    {
+                        SharedCollisionResult.Pos = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.pos);
+                        SharedCollisionResult.Normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.normal);
+                        depth = curCtg.depth;
+                        SharedCollisionResult.Depth = depth;
+                    }
+                }
+
+                SharedCollisionResult.ConsumerID = chr.LocalID;
+                lock (m_contactResultsLock)
+                    m_contactResults.Add(SharedCollisionResult);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void CollideRayTerrain(IntPtr terrain)
+        {
+            if (terrain == IntPtr.Zero)
+                return;
+
+            int count;
+            try
+            {
+                count = UBOdeNative.CollidePtr(ray, terrain, CollisionContactGeomsPerTest, m_scene.ContactgeomsArray, UBOdeNative.SizeOfContactGeom);
+                if (count == 0)
+                    return;
+            }
+            catch (Exception e)
+            {
+                m_log.WarnFormat("[PHYSICS Ray]: Unable to collide test an object: {0}", e.Message);
+                return;
+            }
+
+            // closestHit for now only works for meshs, so must do it for others
+            if ((CurrentRayFilter & RayFilterFlags.ClosestHit) == 0)
+            {
+                // Loop all contacts, build results.
+                for (int i = 0; i < count; i++)
+                {
+                    ref UBOdeNative.ContactGeom curCtg = ref m_contacts[i];
+                    lock (m_contactResultsLock)
+                    {
+                        m_contactResults.Add(new ContactResult
+                        {
+                            ConsumerID = 0,
+                            Pos = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.pos),
+                            Normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.normal),
+                            Depth = curCtg.depth
+                        });
+                        if (m_contactResults.Count >= CurrentMaxCount)
+                            return;
+                    }
+                }
+            }
+            else
+            {
+                // keep only closest contact
+                ref UBOdeNative.ContactGeom curCtg = ref m_contacts[0];
+                SharedCollisionResult.Pos = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.pos);
+                SharedCollisionResult.Normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.normal);
+                float depth = curCtg.depth;
+                SharedCollisionResult.Depth = depth;
+
+                for (int i = 1; i < count; ++i)
+                {
+                    curCtg = ref m_contacts[i];
+                    if (curCtg.depth < depth)
+                    {
+                        SharedCollisionResult.Pos = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.pos);
+                        SharedCollisionResult.Normal = Unsafe.As<UBOdeNative.Vector3, Vector3>(ref curCtg.normal);
+                        depth = curCtg.depth;
+                        SharedCollisionResult.Depth = depth;
+                    }
+                }
+
+                SharedCollisionResult.ConsumerID = 0;
+                lock (m_contactResultsLock)
+                    m_contactResults.Add(SharedCollisionResult);
             }
         }
 
@@ -649,39 +607,28 @@ namespace OpenSim.Region.PhysicsModule.ubOde
         /// </summary>
         internal void Dispose()
         {
-            m_scene = null;
             if (ray != IntPtr.Zero)
             {
-                SafeNativeMethods.GeomDestroy(ray);
+                UBOdeNative.GeomDestroy(ray);
                 ray = IntPtr.Zero;
             }
-            if (Box != IntPtr.Zero)
+
+            if (m_selfHandle.IsAllocated)
             {
-                SafeNativeMethods.GeomDestroy(Box);
-                Box = IntPtr.Zero;
-            }
-            if (Sphere != IntPtr.Zero)
-            {
-                SafeNativeMethods.GeomDestroy(Sphere);
-                Sphere = IntPtr.Zero;
-            }
-            if (Plane != IntPtr.Zero)
-            {
-                SafeNativeMethods.GeomDestroy(Plane);
-                Plane = IntPtr.Zero;
+                m_selfHandle.Free();
+                m_selfPtr = IntPtr.Zero;
             }
         }
     }
 
-    public struct ODERayRequest
+    public class ODERayRequest
     {
-        public PhysicsActor actor;
         public Vector3 Origin;
         public Vector3 Normal;
+        public object callbackMethod;
+        public PhysicsActor actor;
         public int Count;
         public float length;
-        public object callbackMethod;
         public RayFilterFlags filter;
-        public Quaternion orientation;
     }
 }

@@ -31,7 +31,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection.Emit;
-using System.Runtime.Serialization;
 using System.Text;
 using System.Threading;
 
@@ -62,18 +61,6 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         private XMRInstAbstract instance;
         public int arraysHeapUse;
 
-        public static readonly XMR_Array[] noArrays = new XMR_Array[0];
-        public static readonly char[] noChars = new char[0];
-        public static readonly double[] noFloats = new double[0];
-        public static readonly int[] noIntegers = new int[0];
-        public static readonly LSL_List[] noLists = new LSL_List[0];
-        public static readonly object[] noObjects = new object[0];
-        public static readonly LSL_Rotation[] noRotations = new LSL_Rotation[0];
-        public static readonly string[] noStrings = new string[0];
-        public static readonly LSL_Vector[] noVectors = new LSL_Vector[0];
-        public static readonly XMRSDTypeClObj[] noSDTClObjs = new XMRSDTypeClObj[0];
-        public static readonly Delegate[][] noSDTIntfObjs = new Delegate[0][];
-
         public XMRInstArrays(XMRInstAbstract inst)
         {
             instance = inst;
@@ -89,24 +76,24 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         public void Clear()
         {
             int newheapUse = 0;
-            if(iarArrays != null)
+            if(iarArrays is not null)
             {
                 foreach(XMR_Array xa in iarArrays)
                     xa.__pub_clear();
             }
-            if(iarChars != null)
+            if(iarChars is not null)
                 iarChars = new char[iarChars.Length];
-            if (iarLists != null)
+            if (iarLists is not null)
                 iarLists = new LSL_List[iarLists.Length];
-            if (iarObjects != null)
+            if (iarObjects is not null)
                 iarObjects = new object[iarObjects.Length];
-            if(iarStrings != null)
+            if(iarStrings is not null)
                 iarStrings = new string[iarStrings.Length];
-            if (iarFloats != null)
+            if (iarFloats is not null)
                 newheapUse += iarFloats.Length * HeapTrackerObject.HT_DOUB;
-            if (iarIntegers != null)
+            if (iarIntegers is not null)
                 newheapUse += iarIntegers.Length * HeapTrackerObject.HT_INT;
-            if (iarRotations != null)
+            if (iarRotations is not null)
                 newheapUse += iarRotations.Length * HeapTrackerObject.HT_ROT;
             if (iarVectors != null)
                 newheapUse += iarVectors.Length * HeapTrackerObject.HT_VEC;
@@ -127,17 +114,17 @@ namespace OpenSim.Region.ScriptEngine.Yengine
 
             arraysHeapUse = instance.UpdateArraysHeapUse(arraysHeapUse, newuse);
 
-            iarArrays = (ars.iasArrays > 0) ? new XMR_Array[ars.iasArrays] : noArrays;
-            iarChars = (ars.iasChars > 0) ? new char[ars.iasChars] : noChars;
-            iarFloats = (ars.iasFloats > 0) ? new double[ars.iasFloats] : noFloats;
-            iarIntegers = (ars.iasIntegers > 0) ? new int[ars.iasIntegers] : noIntegers;
-            iarLists = (ars.iasLists > 0) ? new LSL_List[ars.iasLists] : noLists;
-            iarObjects = (ars.iasObjects > 0) ? new object[ars.iasObjects] : noObjects;
-            iarRotations = (ars.iasRotations > 0) ? new LSL_Rotation[ars.iasRotations] : noRotations;
-            iarStrings = (ars.iasStrings > 0) ? new string[ars.iasStrings] : noStrings;
-            iarVectors = (ars.iasVectors > 0) ? new LSL_Vector[ars.iasVectors] : noVectors;
-            iarSDTClObjs = (ars.iasSDTClObjs > 0) ? new XMRSDTypeClObj[ars.iasSDTClObjs] : noSDTClObjs;
-            iarSDTIntfObjs = (ars.iasSDTIntfObjs > 0) ? new Delegate[ars.iasSDTIntfObjs][] : noSDTIntfObjs;
+            iarArrays = (ars.iasArrays > 0) ? new XMR_Array[ars.iasArrays] : [];
+            iarChars = (ars.iasChars > 0) ? new char[ars.iasChars] : [];
+            iarFloats = (ars.iasFloats > 0) ? new double[ars.iasFloats] : [];
+            iarIntegers = (ars.iasIntegers > 0) ? new int[ars.iasIntegers] : [];
+            iarLists = (ars.iasLists > 0) ? new LSL_List[ars.iasLists] : [];
+            iarObjects = (ars.iasObjects > 0) ? new object[ars.iasObjects] : [];
+            iarRotations = (ars.iasRotations > 0) ? new LSL_Rotation[ars.iasRotations] : [];
+            iarStrings = (ars.iasStrings > 0) ? new string[ars.iasStrings] : [];
+            iarVectors = (ars.iasVectors > 0) ? new LSL_Vector[ars.iasVectors] : [];
+            iarSDTClObjs = (ars.iasSDTClObjs > 0) ? new XMRSDTypeClObj[ars.iasSDTClObjs] : [];
+            iarSDTIntfObjs = (ars.iasSDTIntfObjs > 0) ? new Delegate[ars.iasSDTIntfObjs][] : [];
         }
 
         /**
@@ -200,77 +187,78 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         {
             ClearOldArrays();
 
-            iarArrays = (XMR_Array[])recver();
-            if(iarArrays == null)
-                iarArrays = noArrays;
+            iarArrays = (XMR_Array[])recver() ?? [];
 
             int newheapuse = arraysHeapUse;
 
             char[] chrs = (char[])recver();
-            if (chrs != null)
+            if (chrs is not null)
             {
                 newheapuse += chrs.Length * HeapTrackerObject.HT_CHAR;
                 iarChars = chrs;
             }
             else
-                iarChars = noChars;
+                iarChars = [];
 
             double[] flts = (double[])recver();
-            if (flts != null)
+            if (flts is not null)
             {
                 newheapuse += flts.Length * HeapTrackerObject.HT_DOUB;
                 iarFloats = flts;
             }
             else
-                iarFloats = noFloats;
+                iarFloats = [];
 
             int[] ints = (int[])recver();
-            if (ints != null)
+            if (ints is not null)
             {
                 newheapuse += ints.Length * HeapTrackerObject.HT_INT;
                 iarIntegers = ints;
             }
             else
-                iarIntegers = noIntegers;
+                iarIntegers = [];
 
             LSL_List[] liss = (LSL_List[])recver();
-            if (liss != null)
+            if (liss is not null)
             {
                 foreach (LSL_List lis in liss)
-                    newheapuse += HeapTrackerList.Size(lis);
+                {
+                    if(lis is not null)
+                        newheapuse += lis.Size;
+                }
                 iarLists = liss;
             }
             else
-                iarLists = noLists;
+                iarLists = [];
 
             object[] objs = (object[])recver();
-            if (objs != null)
+            if (objs is not null)
             {
                 foreach (object obj in objs)
                     newheapuse += HeapTrackerObject.Size(obj);
                 iarObjects = objs;
             }
             else
-                iarObjects = noObjects;
+                iarObjects = [];
 
             LSL_Rotation[] rots = (LSL_Rotation[])recver();
-            if (rots != null)
+            if (rots is not null)
             {
                 newheapuse += rots.Length * HeapTrackerObject.HT_ROT;
                 iarRotations = rots;
             }
             else
-                iarRotations = noRotations;
+                iarRotations = [];
 
             string[] strs = (string[])recver();
-            if (strs != null)
+            if (strs is not null)
             {
                 foreach (string str in strs)
                     newheapuse += HeapTrackerString.Size(str);
                 iarStrings = strs;
             }
             else
-                iarStrings = noStrings;
+                iarStrings = [];
 
             LSL_Vector[] vecs = (LSL_Vector[])recver();
             if (vecs != null)
@@ -279,20 +267,18 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 iarVectors = vecs;
             }
             else
-                iarVectors = noVectors;
+                iarVectors = [];
 
-            iarSDTClObjs = (XMRSDTypeClObj[])recver();
-            if(iarSDTClObjs == null)
-                iarSDTClObjs = noSDTClObjs;
+            iarSDTClObjs = (XMRSDTypeClObj[])recver() ?? [];
 
             Delegate[][] dels = (Delegate[][])recver();
-            if(dels != null)
+            if(dels is not null)
             {
                 newheapuse += dels.Length * HeapTrackerObject.HT_DELE;
                 iarSDTIntfObjs = dels;
             }
             else
-                iarSDTIntfObjs = noSDTIntfObjs;
+                iarSDTIntfObjs = [];
 
             // update script heap usage, throwing an exception before finalizing changes
             arraysHeapUse = instance.UpdateArraysHeapUse(arraysHeapUse, newheapuse);
@@ -304,51 +290,54 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             int newheapuse = arraysHeapUse;
 
             iarArrays = null;
-            if(iarChars != null)
+            if(iarChars is not null)
             {
                 newheapuse -= iarChars.Length * HeapTrackerObject.HT_CHAR;
                 iarChars = null;
             }
-            if(iarFloats != null)
+            if(iarFloats is not null)
             {
                 newheapuse -= iarFloats.Length * HeapTrackerObject.HT_DOUB;
                 iarFloats = null;
             }
-            if(iarIntegers != null)
+            if(iarIntegers is not null)
             {
                 newheapuse -= iarIntegers.Length * HeapTrackerObject.HT_INT;
                 iarIntegers = null;
             }
-            if(iarLists != null)
+            if(iarLists is not null)
             {
                 foreach(LSL_List lis in iarLists)
-                    newheapuse -= HeapTrackerList.Size(lis);
+                {
+                    if ((lis is not null))
+                        newheapuse += lis.Size;
+                }
                 iarLists = null;
             }
-            if(iarObjects != null)
+            if(iarObjects is not null)
             {
                 foreach(object obj in iarObjects)
                     newheapuse -= HeapTrackerObject.Size(obj);
                 iarObjects = null;
             }
-            if(iarRotations != null)
+            if(iarRotations is not null)
             {
                 newheapuse -= iarRotations.Length * HeapTrackerObject.HT_ROT;
                 iarRotations = null;
             }
-            if(iarStrings != null)
+            if(iarStrings is not null)
             {
                 foreach(string str in iarStrings)
                     newheapuse -= HeapTrackerString.Size(str);
                 iarStrings = null;
             }
-            if(iarVectors != null)
+            if(iarVectors is not null)
             {
                 newheapuse -= iarVectors.Length * HeapTrackerObject.HT_VEC;
                 iarVectors = null;
             }
             iarSDTClObjs = null;
-            if(iarSDTIntfObjs != null)
+            if(iarSDTIntfObjs is not null)
             {
                 newheapuse -= iarSDTIntfObjs.Length * HeapTrackerObject.HT_DELE;
                 iarSDTIntfObjs = null;
@@ -507,32 +496,25 @@ namespace OpenSim.Region.ScriptEngine.Yengine
 
         protected int heapLimit;
         public int m_localsHeapUsed;
-        public int m_arraysHeapUsed;
 
         public virtual int UpdateLocalsHeapUse(int olduse, int newuse)
         {
             int newtotal = Interlocked.Add(ref m_localsHeapUsed, newuse - olduse);
             if (newtotal + glblVars.arraysHeapUse > heapLimit)
-                throw new OutOfHeapException(m_arraysHeapUsed + newtotal + olduse - newuse, newtotal, heapLimit);
+                throw new OutOfHeapException(glblVars.arraysHeapUse + newtotal + olduse - newuse, newtotal + glblVars.arraysHeapUse, heapLimit);
             return newuse;
         }
         // not in use
         public virtual int UpdateArraysHeapUse(int olduse, int newuse)
         {
-            //int newtotal = Interlocked.Add(ref m_arraysheapUsed, newuse - olduse);
             if(newuse + glblVars.arraysHeapUse > heapLimit)
-                throw new OutOfHeapException(m_arraysHeapUsed + newuse + olduse - newuse, newuse, heapLimit);
+                throw new OutOfHeapException(glblVars.arraysHeapUse, glblVars.arraysHeapUse + newuse, heapLimit);
             return newuse;
         }
 
         public virtual void AddLocalsHeapUse(int delta)
         {
             Interlocked.Add(ref m_localsHeapUsed, delta);
-        }
-
-        public virtual void AddArraysHeapUse(int delta)
-        {
-            Interlocked.Add(ref m_arraysHeapUsed, delta);
         }
 
         public int xmrHeapLeft()
@@ -558,18 +540,18 @@ namespace OpenSim.Region.ScriptEngine.Yengine
 
             // CallMode_NORMAL:  run event handler from the beginning normally
             // CallMode_RESTORE: restore event handler stack from stackFrames
-            callMode = (stackFrames == null) ? XMRInstAbstract.CallMode_NORMAL :
+            callMode = (stackFrames is null) ? XMRInstAbstract.CallMode_NORMAL :
                                                XMRInstAbstract.CallMode_RESTORE;
 
             while(true)
             {
-                if(this.newStateCode < 0)
+                if(newStateCode < 0)
                 {
                     // Process event given by 'stateCode' and 'eventCode'.
                     // The event handler should call CheckRun() as often as convenient.
-                    int newState = this.stateCode;
-                    seh = this.m_ObjCode.scriptEventHandlerTable[newState, (int)this.eventCode];
-                    if(seh != null)
+                    int newState = stateCode;
+                    seh = m_ObjCode.scriptEventHandlerTable[newState, (int)eventCode];
+                    if(seh is not null)
                     {
                         try
                         {
@@ -580,25 +562,25 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                             newState = scse.newState;
                         }
                     }
-                    this.ehArgs = null;  // we are done with them and no args for
+                    ehArgs = null;  // we are done with them and no args for
                                          // exit_state()/enter_state() anyway
 
                     // The usual case is no state change.
                     // Even a 'state <samestate>;' statement has no effect except to exit out.
                     // It does not execute the state_exit() or state_entry() handlers.
                     // See http://wiki.secondlife.com/wiki/State
-                    if(newState == this.stateCode)
+                    if(newState == stateCode)
                         break;
 
                     // Save new state in a more permanent location in case we
                     // get serialized out while in the state_exit() handler.
-                    this.newStateCode = newState;
+                    newStateCode = newState;
                 }
 
                 // Call old state's state_exit() handler.
-                this.eventCode = ScriptEventCode.state_exit;
-                seh = this.m_ObjCode.scriptEventHandlerTable[this.stateCode, (int)ScriptEventCode.state_exit];
-                if(seh != null)
+                eventCode = ScriptEventCode.state_exit;
+                seh = m_ObjCode.scriptEventHandlerTable[stateCode, (int)ScriptEventCode.state_exit];
+                if(seh is not null)
                 {
                     try
                     {
@@ -606,24 +588,25 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                     }
                     catch(ScriptChangeStateException scse)
                     {
-                        this.newStateCode = scse.newState;
+                        newStateCode = scse.newState;
                     }
                 }
 
                 // Switch over to the new state's state_entry() handler.
-                this.stateCode = this.newStateCode;
-                this.eventCode = ScriptEventCode.state_entry;
-                this.newStateCode = -1;
+                stateCode = newStateCode;
+                eventCode = ScriptEventCode.state_entry;
+                newStateCode = -1;
 
                 // Now that the old state can't possibly start any more activity,
                 // cancel any listening handlers, etc, of the old state.
-                this.StateChange();
+                StateChange();
 
                 // Loop back to execute new state's state_entry() handler.
             }
 
             // Event no longer being processed.
-            this.eventCode = ScriptEventCode.None;
+            stackFrames = null;
+            eventCode = ScriptEventCode.None;
         }
 
         /**
@@ -651,7 +634,7 @@ namespace OpenSim.Region.ScriptEngine.Yengine
          */
         public void CheckRunQuick()
         {
-            //            if (suspendOnCheckRunHold || suspendOnCheckRunTemp)
+            //if (suspendOnCheckRunHold || suspendOnCheckRunTemp)
             CheckRunWork();
         }
 
@@ -700,13 +683,12 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         public static LSL_List FixLLParcelMediaQuery(LSL_List oldlist)
         {
             object[] oldarray = oldlist.Data;
-            int len = oldarray.Length;
-            object[] newarray = new object[len];
-            for(int i = 0; i < len; i++)
+            object[] newarray = new object[oldarray.Length];
+            for(int i = 0; i < oldarray.Length; i++)
             {
                 object obj = oldarray[i];
-                if(obj is LSL_Integer)
-                    obj = (int)(LSL_Integer)obj;
+                if(obj is LSL_Integer io)
+                    obj = io.value;
                 newarray[i] = obj;
             }
             return new LSL_List(newarray);
@@ -719,19 +701,18 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         public static LSL_List FixLLParcelMediaCommandList(LSL_List oldlist)
         {
             object[] oldarray = oldlist.Data;
-            int len = oldarray.Length;
-            object[] newarray = new object[len];
+            object[] newarray = new object[oldarray.Length];
             int verbatim = 0;
-            for(int i = 0; i < len; i++)
+            for(int i = 0; i < oldarray.Length; i++)
             {
                 object obj = oldarray[i];
                 if(--verbatim < 0)
                 {
-                    if(obj is LSL_Integer)
-                        obj = (int)(LSL_Integer)obj;
-                    if(obj is int)
+                    if(obj is LSL_Integer lio)
+                        obj = lio.value;
+                    if(obj is int io)
                     {
-                        switch((int)obj)
+                        switch(io)
                         {
                             case ScriptBaseClass.PARCEL_MEDIA_COMMAND_AUTO_ALIGN:
                                 // leave next integer as LSL_Integer
@@ -809,20 +790,19 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             // If that is the case, convert it to the object of the script-defined 
             // class that is implementing the interface.  This should let the next 
             // step get the script-defined type name of the object.
-            if(o is Delegate[])
-                o = ((Delegate[])o)[0].Target;
+            if(o is Delegate[] dao)
+                o = dao[0].Target;
 
             // If script-defined class instance, get the script-defined 
             // type name.
-            if(o is XMRSDTypeClObj)
-                return ((XMRSDTypeClObj)o).sdtcClass.longName.val;
+            if(o is XMRSDTypeClObj XMRSDTypeClObjo) 
+                return XMRSDTypeClObjo.sdtcClass.longName.val;
 
             // If it's a delegate, maybe we can look up its script-defined type name.
             Type ot = o.GetType();
             if(o is Delegate)
             {
-                String os;
-                if(m_ObjCode.sdDelTypes.TryGetValue(ot, out os))
+                if(m_ObjCode.sdDelTypes.TryGetValue(ot, out string os))
                     return os;
             }
 
@@ -840,9 +820,9 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         public void xmrEventCallHandler(LSL_List ev)
         {
             object[] data = ev.Data;
-            int evc = (int)(ev.GetLSLIntegerItem(0).value & 0xFFFFFFFF);
+            int evc = ev.GetIntegerItem(0);
             ScriptEventHandler seh = m_ObjCode.scriptEventHandlerTable[stateCode, evc];
-            if(seh != null)
+            if(seh is not null)
             {
                 int nargs = data.Length - 1;
                 object[] args = new object[nargs];
@@ -851,13 +831,13 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 object[] saveEHArgs = this.ehArgs;
                 ScriptEventCode saveEventCode = this.eventCode;
 
-                this.ehArgs = args;
-                this.eventCode = (ScriptEventCode)evc;
+                ehArgs = args;
+                eventCode = (ScriptEventCode)evc;
 
                 seh(this);
 
-                this.ehArgs = saveEHArgs;
-                this.eventCode = saveEventCode;
+                ehArgs = saveEHArgs;
+                eventCode = saveEventCode;
             }
         }
 
@@ -969,9 +949,9 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             TokenDeclSDType sdType = inst.m_ObjCode.sdObjTypesIndx[sdtypeindex];
 
             // If it is a script-defined interface object, convert to the original XMRSDTypeClObj.
-            if(thrown is Delegate[])
+            if(thrown is Delegate[] dt)
             {
-                thrown = ((Delegate[])thrown)[0].Target;
+                thrown = dt[0].Target;
             }
 
             // If it is a script-defined delegate object, make sure it is an instance of the expected type.
@@ -983,12 +963,12 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             }
 
             // If it is a script-defined class object, make sure it is an instance of the expected class.
-            if(thrown is XMRSDTypeClObj)
+            if(thrown is XMRSDTypeClObj XMRSDTypeClObjthrown)
             {
                 // Step from the object's actual class rootward.
                 // If we find the requested class along the way, the cast is valid.
                 // If we run off the end of the root, the cast is not valid.
-                for(TokenDeclSDTypeClass ac = ((XMRSDTypeClObj)thrown).sdtcClass; ac != null; ac = ac.extends)
+                for(TokenDeclSDTypeClass ac = XMRSDTypeClObjthrown.sdtcClass; ac is not null; ac = ac.extends)
                 {
                     if(ac == sdType)
                         return thrown;
@@ -1130,14 +1110,14 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 object src = srcarray.GetValue(i + start);
                 if(src == null)
                     throw new NullReferenceException("null element " + i);
-                if(src is double)
+                if(src is double dsrc)
                 {
-                    output[i] = new LSL_Float((double)src);
+                    output[i] = new LSL_Float(dsrc);
                     continue;
                 }
-                if(src is int)
+                if(src is int isrc)
                 {
-                    output[i] = new LSL_Integer((int)src);
+                    output[i] = new LSL_Integer(isrc);
                     continue;
                 }
                 if(src is LSL_Rotation)
@@ -1150,9 +1130,9 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                     output[i] = src;
                     continue;
                 }
-                if(src is string)
+                if(src is string ssrc)
                 {
-                    output[i] = new LSL_String((string)src);
+                    output[i] = new LSL_String(ssrc);
                     continue;
                 }
                 throw new InvalidCastException("invalid element " + i + " type " + src.GetType().Name);
@@ -1187,12 +1167,12 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             for(int i = 0; i < count; i++)
             {
                 object obj = srcarr[i + srcstart];
-                if(obj is LSL_Float)
-                    obj = ((LSL_Float)obj).value;
-                else if(obj is LSL_Integer)
-                    obj = ((LSL_Integer)obj).value;
-                else if(obj is LSL_String)
-                    obj = ((LSL_String)obj).m_string;
+                if(obj is LSL_Float lfo)
+                    obj = lfo.value;
+                else if(obj is LSL_Integer lio)
+                    obj = lio.value;
+                else if(obj is LSL_String lso)
+                    obj = lso.m_string;
                 dstarr.SetValue(obj, i + dststart);
             }
         }
@@ -1280,12 +1260,12 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         // Return exception's short type name, eg, NullReferenceException, ScriptThrownException, etc.
         public static string xmrExceptionTypeName(Exception ex)
         {
-            return ex.GetType().Name;
+            return ex is ScriptRestoredException sre ? sre.OriginalTypeName : ex.GetType().Name;
         }
 
         public static string yExceptionTypeName(Exception ex)
         {
-            return ex.GetType().Name;
+            return xmrExceptionTypeName(ex);
         }
 
         // internal use only: converts any IL addresses in script-defined methods to source location equivalent
@@ -1479,9 +1459,14 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             DELEGATE,
             SDTCLOBJ,
             SYSCHAR,
-            SYSERIAL,
-            THROWNEX
+            SYSERIAL,   // legacy: BinaryFormatter blob. Read only, decoded without BinaryFormatter
+            THROWNEX,   // legacy: BinaryFormatter blob. Read only, decoded without BinaryFormatter
+            SYSEXCEPT,  // exception: type name, message, stack trace
+            THROWNEX2   // ScriptThrownException: message, stack trace, then the thrown value
         }
+
+        // limit for legacy blobs and strings read from untrusted script state
+        private const int MAX_LEGACY_BLOB = 1024 * 1024;
 
         /**
          * @brief Write state out to a stream.
@@ -1491,32 +1476,32 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         {
             try
             {
-                this.migrateOutWriter = mow;
-                this.migrateOutObjects = new Dictionary<object, int>();
-                this.migrateOutLists = new Dictionary<object[], ObjLslList>();
-                this.SendObjValue(this.ehArgs);
-                mow.Write(this.doGblInit);
-                mow.Write(this.stateCode);
-                mow.Write((int)this.eventCode);
-                this.glblVars.SendArrays(this.SendObjValue);
-                if(this.newStateCode >= 0)
+                migrateOutWriter = mow;
+                migrateOutObjects = new Dictionary<object, int>();
+                migrateOutLists = new Dictionary<object[], ObjLslList>();
+                SendObjValue(ehArgs);
+                mow.Write(doGblInit);
+                mow.Write(stateCode);
+                mow.Write((int)eventCode);
+                glblVars.SendArrays(SendObjValue);
+                if(newStateCode >= 0)
                 {
                     mow.Write("**newStateCode**");
-                    mow.Write(this.newStateCode);
+                    mow.Write(newStateCode);
                 }
-                for(XMRStackFrame thisSF = this.stackFrames; thisSF != null; thisSF = thisSF.nextSF)
+                for(XMRStackFrame thisSF = stackFrames; thisSF is not null; thisSF = thisSF.nextSF)
                 {
                     mow.Write(thisSF.funcName);
                     mow.Write(thisSF.callNo);
-                    this.SendObjValue(thisSF.objArray);
+                    SendObjValue(thisSF.objArray);
                 }
                 mow.Write("");
             }
             finally
             {
-                this.migrateOutWriter = null;
-                this.migrateOutObjects = null;
-                this.migrateOutLists = null;
+                migrateOutWriter = null;
+                migrateOutObjects = null;
+                migrateOutLists = null;
             }
         }
 
@@ -1529,10 +1514,10 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         private Dictionary<object[], ObjLslList> migrateOutLists;
         public void SendObjValue(object graph)
         {
-            BinaryWriter mow = this.migrateOutWriter;
+            BinaryWriter mow = migrateOutWriter;
 
             // Value types (including nulls) are always output directly.
-            if(graph == null)
+            if(graph is null)
             {
                 mow.Write((byte)Ser.NULL);
                 return;
@@ -1543,47 +1528,45 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 mow.Write((int)graph);
                 return;
             }
-            if(graph is LSL_Float)
+            if(graph is LSL_Float lfg)
             {
                 mow.Write((byte)Ser.LSLFLOAT);
-                mow.Write((double)((LSL_Float)graph).value);
+                mow.Write(lfg.value);
                 return;
             }
-            if(graph is LSL_Integer)
+            if(graph is LSL_Integer lig)
             {
                 mow.Write((byte)Ser.LSLINT);
-                mow.Write((int)((LSL_Integer)graph).value);
+                mow.Write(lig.value);
                 return;
             }
-            if(graph is LSL_Key)
+            if(graph is LSL_Key lkg)
             {
                 mow.Write((byte)Ser.LSLKEY);
-                LSL_Key key = (LSL_Key)graph;
-                SendObjValue(key.m_string);  // m_string can be null
+                SendObjValue(lkg.m_string);  // m_string can be null
                 return;
             }
-            if(graph is LSL_Rotation)
+            if(graph is LSL_Rotation lrg)
             {
                 mow.Write((byte)Ser.LSLROT);
-                mow.Write((double)((LSL_Rotation)graph).x);
-                mow.Write((double)((LSL_Rotation)graph).y);
-                mow.Write((double)((LSL_Rotation)graph).z);
-                mow.Write((double)((LSL_Rotation)graph).s);
+                mow.Write(lrg.x);
+                mow.Write(lrg.y);
+                mow.Write(lrg.z);
+                mow.Write(lrg.s);
                 return;
             }
-            if(graph is LSL_String)
+            if(graph is LSL_String lsg)
             {
                 mow.Write((byte)Ser.LSLSTR);
-                LSL_String str = (LSL_String)graph;
-                SendObjValue(str.m_string);  // m_string can be null
+                SendObjValue(lsg.m_string);  // m_string can be null
                 return;
             }
-            if(graph is LSL_Vector)
+            if(graph is LSL_Vector lvg)
             {
                 mow.Write((byte)Ser.LSLVEC);
-                mow.Write((double)((LSL_Vector)graph).x);
-                mow.Write((double)((LSL_Vector)graph).y);
-                mow.Write((double)((LSL_Vector)graph).z);
+                mow.Write(lvg.x);
+                mow.Write(lvg.y);
+                mow.Write(lvg.z);
                 return;
             }
             if(graph is bool)
@@ -1592,28 +1575,28 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 mow.Write((bool)graph);
                 return;
             }
-            if(graph is double)
+            if(graph is double dg)
             {
                 mow.Write((byte)Ser.SYSDOUB);
                 mow.Write((double)graph);
                 return;
             }
-            if(graph is float)
+            if(graph is float fg)
             {
                 mow.Write((byte)Ser.SYSFLOAT);
-                mow.Write((float)graph);
+                mow.Write(fg);
                 return;
             }
-            if(graph is int)
+            if(graph is int ig)
             {
                 mow.Write((byte)Ser.SYSINT);
                 mow.Write((int)graph);
                 return;
             }
-            if(graph is char)
+            if(graph is char cg)
             {
                 mow.Write((byte)Ser.SYSCHAR);
-                mow.Write((char)graph);
+                mow.Write(cg);
                 return;
             }
 
@@ -1627,17 +1610,16 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             // Convert lists to object type.
             // This is compatible with old migration data and also
             // two vars pointing to same list won't duplicate it.
-            if(graph is LSL_List)
+            if(graph is LSL_List llg)
             {
-                object[] data = ((LSL_List)graph).Data;
-                ObjLslList oll;
-                if(!this.migrateOutLists.TryGetValue(data, out oll))
+                object[] data = llg.Data;
+                if(!migrateOutLists.TryGetValue(data, out ObjLslList ollg))
                 {
-                    oll = new ObjLslList();
-                    oll.objarray = data;
-                    this.migrateOutLists[data] = oll;
+                    ollg = new ObjLslList();
+                    ollg.objarray = data;
+                    migrateOutLists[data] = ollg;
                 }
-                graph = oll;
+                graph = ollg;
             }
 
             // If this same exact object was already serialized,
@@ -1646,8 +1628,7 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             // new object with the same values.  Also this prevents
             // self-referencing objects (like arrays) from causing
             // an infinite loop.
-            int ident;
-            if(this.migrateOutObjects.TryGetValue(graph, out ident))
+            if(migrateOutObjects.TryGetValue(graph, out int ident))
             {
                 mow.Write((byte)Ser.DUPREF);
                 mow.Write(ident);
@@ -1656,51 +1637,47 @@ namespace OpenSim.Region.ScriptEngine.Yengine
 
             // Object not seen before, save its address with an unique
             // ident number that the receiver can easily regenerate.
-            ident = this.migrateOutObjects.Count;
-            this.migrateOutObjects.Add(graph, ident);
+            ident = migrateOutObjects.Count;
+            migrateOutObjects.Add(graph, ident);
 
             // Now output the object's value(s).
             // If the object self-references, the object is alreay entered
             // in the dictionary and so the self-reference will just emit
             // a DUPREF tag instead of trying to output the whole object 
             // again.
-            if(graph is ObjLslList)
+            if(graph is ObjLslList oll)
             {
                 mow.Write((byte)Ser.LSLLIST);
-                ObjLslList oll = (ObjLslList)graph;
                 SendObjValue(oll.objarray);
             }
-            else if(graph is XMR_Array)
+            else if(graph is XMR_Array xg)
             {
                 mow.Write((byte)Ser.XMRARRAY);
-                ((XMR_Array)graph).SendArrayObj(this.SendObjValue);
+                xg.SendArrayObj(SendObjValue);
             }
-            else if(graph is Array)
+            else if(graph is Array array)
             {
-                Array array = (Array)graph;
                 mow.Write((byte)Ser.SYSARRAY);
                 mow.Write(SysType2String(array.GetType().GetElementType()));
-                mow.Write((int)array.Length);
+                mow.Write(array.Length);
                 for(int i = 0; i < array.Length; i++)
-                    this.SendObjValue(array.GetValue(i));
+                    SendObjValue(array.GetValue(i));
             }
-            else if(graph is string)
+            else if(graph is string sg)
             {
                 mow.Write((byte)Ser.SYSSTR);
-                mow.Write((string)graph);
+                mow.Write(sg);
             }
-            else if(graph is Delegate)
+            else if(graph is Delegate del)
             {
-                Delegate del = (Delegate)graph;
                 mow.Write((byte)Ser.DELEGATE);
                 mow.Write(del.Method.Name);
                 Type delType = del.GetType();
                 foreach(KeyValuePair<string, TokenDeclSDType> kvp in m_ObjCode.sdObjTypesName)
                 {
                     TokenDeclSDType sdt = kvp.Value;
-                    if(sdt is TokenDeclSDTypeDelegate)
+                    if(sdt is TokenDeclSDTypeDelegate sdtd)
                     {
-                        TokenDeclSDTypeDelegate sdtd = (TokenDeclSDTypeDelegate)sdt;
                         if(sdtd.GetSysType() == delType)
                         {
                             mow.Write(kvp.Key);
@@ -1712,33 +1689,30 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 found:
                 SendObjValue(del.Target);
             }
-            else if(graph is XMRSDTypeClObj)
+            else if(graph is XMRSDTypeClObj XMRSDTypeClObjgraph)
             {
                 mow.Write((byte)Ser.SDTCLOBJ);
-                ((XMRSDTypeClObj)graph).Capture(this.SendObjValue);
+                XMRSDTypeClObjgraph.Capture(this.SendObjValue);
             }
-            else if(graph is ScriptThrownException)
+            else if(graph is ScriptThrownException ScriptThrownExceptiongraph)
             {
-                MemoryStream memoryStream = new MemoryStream();
-                System.Runtime.Serialization.Formatters.Binary.BinaryFormatter bformatter =
-                        new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter();
-                bformatter.Serialize(memoryStream, graph);
-                byte[] rawBytes = memoryStream.ToArray();
-                mow.Write((byte)Ser.THROWNEX);
-                mow.Write((int)rawBytes.Length);
-                mow.Write(rawBytes);
-                SendObjValue(((ScriptThrownException)graph).thrown);
+                mow.Write((byte)Ser.THROWNEX2);
+                mow.Write(ScriptThrownExceptiongraph.Message ?? string.Empty);
+                mow.Write(ScriptThrownExceptiongraph.StackTrace ?? string.Empty);
+                SendObjValue(ScriptThrownExceptiongraph.thrown);
+            }
+            else if(graph is Exception exceptiongraph)
+            {
+                mow.Write((byte)Ser.SYSEXCEPT);
+                mow.Write(xmrExceptionTypeName(exceptiongraph));
+                mow.Write(exceptiongraph.Message ?? string.Empty);
+                mow.Write(exceptiongraph.StackTrace ?? string.Empty);
             }
             else
             {
-                MemoryStream memoryStream = new MemoryStream();
-                System.Runtime.Serialization.Formatters.Binary.BinaryFormatter bformatter =
-                        new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter();
-                bformatter.Serialize(memoryStream, graph);
-                byte[] rawBytes = memoryStream.ToArray();
-                mow.Write((byte)Ser.SYSERIAL);
-                mow.Write((int)rawBytes.Length);
-                mow.Write(rawBytes);
+                // BinaryFormatter used to be the fallback here. It is unsafe to read back
+                // (state comes from untrusted object XML), so unknown types are not saved.
+                throw new NotSupportedException("YEngine: cannot save script value of type " + graph.GetType().FullName);
             }
         }
 
@@ -1750,13 +1724,13 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             if(type.IsArray && (type.GetArrayRank() == 1))
             {
                 string str = KnownSysType2String(type.GetElementType());
-                if(str != null)
+                if(str is not null)
                     return str + "[]";
             }
             else
             {
                 string str = KnownSysType2String(type);
-                if(str != null)
+                if(str is not null)
                     return str;
             }
             return type.ToString();
@@ -1832,29 +1806,29 @@ namespace OpenSim.Region.ScriptEngine.Yengine
         {
             try
             {
-                this.migrateInReader = mir;
-                this.migrateInObjects = new Dictionary<int, object>();
-                this.ehArgs = (object[])this.RecvObjValue();
-                this.doGblInit = mir.ReadBoolean();
-                this.stateCode = mir.ReadInt32();
-                this.eventCode = (ScriptEventCode)mir.ReadInt32();
-                this.newStateCode = -1;
-                this.glblVars.RecvArrays(this.RecvObjValue);
+                migrateInReader = mir;
+                migrateInObjects = new Dictionary<int, object>();
+                ehArgs = (object[])RecvObjValue() ?? [];
+                doGblInit = mir.ReadBoolean();
+                stateCode = mir.ReadInt32();
+                eventCode = (ScriptEventCode)mir.ReadInt32();
+                newStateCode = -1;
+                glblVars.RecvArrays(RecvObjValue);
                 XMRStackFrame lastSF = null;
                 string funcName;
                 while((funcName = mir.ReadString()) != "")
                 {
                     if(funcName == "**newStateCode**")
                     {
-                        this.newStateCode = mir.ReadInt32();
+                        newStateCode = mir.ReadInt32();
                         continue;
                     }
                     XMRStackFrame thisSF = new XMRStackFrame();
                     thisSF.funcName = funcName;
                     thisSF.callNo = mir.ReadInt32();
-                    thisSF.objArray = (object[])this.RecvObjValue();
+                    thisSF.objArray = (object[])RecvObjValue() ?? [];
                     if(lastSF == null)
-                        this.stackFrames = thisSF;
+                        stackFrames = thisSF;
                     else
                         lastSF.nextSF = thisSF;
                     lastSF = thisSF;
@@ -1862,8 +1836,8 @@ namespace OpenSim.Region.ScriptEngine.Yengine
             }
             finally
             {
-                this.migrateInReader = null;
-                this.migrateInObjects = null;
+                migrateInReader = null;
+                migrateInObjects = null;
             }
         }
 
@@ -1898,7 +1872,7 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 case Ser.LSLLIST:
                 {
                     this.migrateInObjects.Add(ident, null);    // placeholder
-                    object[] data = (object[])RecvObjValue();  // read data, maybe using another index
+                    object[] data = (object[])RecvObjValue() ?? [];  // read data, maybe using another index
                     LSL_List list = new LSL_List(data);        // make LSL-level list
                     this.migrateInObjects[ident] = list;        // fill in slot
                     return list;
@@ -1927,8 +1901,14 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                 {
                     Type eletype = String2SysType(mir.ReadString());
                     int length = mir.ReadInt32();
+                    if(length == 0)
+                    {
+                        migrateInObjects.Add(ident, null);
+                        return null;
+                    }
+
                     Array array = Array.CreateInstance(eletype, length);
-                    this.migrateInObjects.Add(ident, array);
+                    migrateInObjects.Add(ident, array);
                     for(int i = 0; i < length; i++)
                         array.SetValue(RecvObjValue(), i);
                     return array;
@@ -1989,34 +1969,91 @@ namespace OpenSim.Region.ScriptEngine.Yengine
                     clobj.Restore(this, this.RecvObjValue);
                     return clobj;
 
+                // Legacy BinaryFormatter blobs. Never given to BinaryFormatter: script state
+                // arrives in object XML from other regions, hypergrid visitors and OARs, and
+                // BinaryFormatter would instantiate whatever types the blob names.
+                // Only exceptions were ever stored this way, so decode just their text.
                 case Ser.SYSERIAL:
                 {
-                    int rawLength = mir.ReadInt32();
-                    byte[] rawBytes = mir.ReadBytes(rawLength);
-                    MemoryStream memoryStream = new MemoryStream(rawBytes);
-                    System.Runtime.Serialization.Formatters.Binary.BinaryFormatter bformatter =
-                            new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter();
-                    object graph = bformatter.Deserialize(memoryStream);
+                    byte[] rawBytes = ReadLegacyBlob(mir);
+                    if(!TryDecodeLegacyException(rawBytes, out string typeName, out string message, out string stack))
+                        throw new Exception("unsupported legacy serialized value in script state");
+                    Exception graph = new ScriptRestoredException(ShortTypeName(typeName), message, stack);
                     this.migrateInObjects.Add(ident, graph);
                     return graph;
                 }
 
                 case Ser.THROWNEX:
                 {
-                    int rawLength = mir.ReadInt32();
-                    byte[] rawBytes = mir.ReadBytes(rawLength);
-                    MemoryStream memoryStream = new MemoryStream(rawBytes);
-                    System.Runtime.Serialization.Formatters.Binary.BinaryFormatter bformatter =
-                            new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter();
-                    object graph = bformatter.Deserialize(memoryStream);
+                    byte[] rawBytes = ReadLegacyBlob(mir);
+                    if(!TryDecodeLegacyException(rawBytes, out _, out string message, out string stack))
+                        throw new Exception("unsupported legacy thrown exception in script state");
+                    ScriptThrownException graph = ScriptThrownException.Restore(message, stack);
                     this.migrateInObjects.Add(ident, graph);
-                    ((ScriptThrownException)graph).thrown = RecvObjValue();
+                    graph.thrown = RecvObjValue();
+                    return graph;
+                }
+
+                case Ser.SYSEXCEPT:
+                {
+                    string typeName = mir.ReadString();
+                    string message = mir.ReadString();
+                    string stack = mir.ReadString();
+                    Exception graph = new ScriptRestoredException(typeName, message, stack);
+                    this.migrateInObjects.Add(ident, graph);
+                    return graph;
+                }
+
+                case Ser.THROWNEX2:
+                {
+                    string message = mir.ReadString();
+                    string stack = mir.ReadString();
+                    ScriptThrownException graph = ScriptThrownException.Restore(message, stack);
+                    this.migrateInObjects.Add(ident, graph);
+                    graph.thrown = RecvObjValue();
                     return graph;
                 }
 
                 default:
                     throw new Exception("bad stream code " + code.ToString());
             }
+        }
+
+        private static byte[] ReadLegacyBlob(BinaryReader mir)
+        {
+            int rawLength = mir.ReadInt32();
+            Stream s = mir.BaseStream;
+            if(rawLength < 0 || rawLength > MAX_LEGACY_BLOB || (s.CanSeek && rawLength > s.Length - s.Position))
+                throw new Exception("bad legacy blob length in script state");
+            byte[] rawBytes = mir.ReadBytes(rawLength);
+            if(rawBytes.Length != rawLength)
+                throw new EndOfStreamException();
+            return rawBytes;
+        }
+
+        /**
+         * @brief Get the text of a System.Exception that was saved by BinaryFormatter,
+         *        without using BinaryFormatter. Nothing in the blob is instantiated.
+         */
+        public static bool TryDecodeLegacyException(byte[] data, out string typeName, out string message, out string stackTrace)
+        {
+            typeName = message = stackTrace = null;
+            if(!global::OpenSim.Framework.NrbfReader.TryRead(data, out global::OpenSim.Framework.NrbfPayload p) ||
+                    p.Root is not global::OpenSim.Framework.NrbfObject root)
+                return false;
+            // System.Exception's ISerializable data always carries ClassName and Message
+            if(p.Get(root, "ClassName") is not string className)
+                return false;
+            typeName = className;
+            message = p.Get(root, "Message") as string ?? string.Empty;
+            stackTrace = p.Get(root, "StackTraceString") as string ?? string.Empty;
+            return true;
+        }
+
+        private static string ShortTypeName(string fullName)
+        {
+            int i = fullName.LastIndexOfAny(new char[] { '.', '+' });
+            return i < 0 ? fullName : fullName.Substring(i + 1);
         }
 
         // wrapper around list object arrays to make sure they are always object types for migration purposes
@@ -2050,7 +2087,7 @@ namespace OpenSim.Region.ScriptEngine.Yengine
     public class OutOfHeapException: Exception
     {
         public OutOfHeapException(int oldtotal, int newtotal, int limit)
-                : base("oldtotal=" + oldtotal + ", newtotal=" + newtotal + ", limit=" + limit)
+                : base("(OWNER)oldtotal=" + oldtotal + ", newtotal=" + newtotal + ", limit=" + limit)
         {
         }
     }

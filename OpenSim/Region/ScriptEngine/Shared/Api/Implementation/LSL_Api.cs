@@ -42,8 +42,8 @@ using OpenSim.Region.PhysicsModules.SharedBase;
 using OpenSim.Region.ScriptEngine.Interfaces;
 using OpenSim.Region.ScriptEngine.Shared.Api.Interfaces;
 using OpenSim.Region.ScriptEngine.Shared.ScriptBase;
-using OpenSim.Services.Interfaces;
 using OpenSim.Services.Connectors.Hypergrid;
+using OpenSim.Services.Interfaces;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -52,7 +52,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.Reflection;
-using System.Runtime.Remoting.Lifetime;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -65,6 +66,7 @@ using LSL_List = OpenSim.Region.ScriptEngine.Shared.LSL_Types.list;
 using LSL_Rotation = OpenSim.Region.ScriptEngine.Shared.LSL_Types.Quaternion;
 using LSL_String = OpenSim.Region.ScriptEngine.Shared.LSL_Types.LSLString;
 using LSL_Vector = OpenSim.Region.ScriptEngine.Shared.LSL_Types.Vector3;
+using MappingType = OpenMetaverse.MappingType;
 using PermissionMask = OpenSim.Framework.PermissionMask;
 using PresenceInfo = OpenSim.Services.Interfaces.PresenceInfo;
 using PrimType = OpenSim.Region.Framework.Scenes.PrimType;
@@ -78,7 +80,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
     /// <summary>
     /// Contains all LSL ll-functions. This class will be in Default AppDomain.
     /// </summary>
-    public class LSL_Api : MarshalByRefObject, ILSL_Api, IScriptApi
+    public class LSL_Api : ILSL_Api, IScriptApi
     {
         private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
@@ -96,9 +98,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
        }
 
         protected IScriptEngine m_ScriptEngine;
+        public Scene World;
+
         protected SceneObjectPart m_host;
 
         protected UUID RegionScopeID = UUID.Zero;
+        protected string m_regionName = String.Empty;
         /// <summary>
         /// The item that hosts this script
         /// </summary>
@@ -112,10 +117,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         protected float m_recoilScaleFactor = 0.0f;
         protected bool m_AllowGodFunctions;
 
-        protected double m_timer = Util.GetTimeStampMS();
+        protected double m_timer = Util.GetTimeStamp();
         protected bool m_waitingForScriptAnswer = false;
         protected bool m_automaticLinkPermission = false;
-        protected int m_notecardLineReadCharsMax = 255;
+        protected int m_notecardLineReadCharsMax = 1024;
         protected int m_scriptConsoleChannel = 0;
         protected bool m_scriptConsoleChannelEnabled = false;
         protected bool m_debuggerSafe = false;
@@ -128,7 +133,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         protected IUserAccountService m_userAccountService = null;
         protected IMessageTransferModule m_TransferModule = null;
 
-        protected ExpiringCacheOS<UUID, PresenceInfo> m_PresenceInfoCache = new ExpiringCacheOS<UUID, PresenceInfo>(10000);
+        protected ExpiringCacheOS<UUID, PresenceInfo> m_PresenceInfoCache = new(10000);
         protected int EMAIL_PAUSE_TIME = 20;  // documented delay value for smtp.
         protected int m_sleepMsOnSetTexture = 200;
         protected int m_sleepMsOnSetLinkTexture = 200;
@@ -167,13 +172,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         protected int m_sleepMsOnXorBase64Strings = 300;
         protected int m_sleepMsOnSetParcelMusicURL = 2000;
         protected int m_sleepMsOnGetPrimMediaParams = 1000;
-        protected int m_sleepMsOnGetLinkMedia = 1000;
+        //protected int m_sleepMsOnGetLinkMedia = 1000;
         protected int m_sleepMsOnSetPrimMediaParams = 1000;
         protected int m_sleepMsOnSetLinkMedia = 1000;
         protected int m_sleepMsOnClearPrimMedia = 1000;
         protected int m_sleepMsOnClearLinkMedia = 1000;
         protected int m_sleepMsOnRequestSimulatorData = 1000;
-        protected int m_sleepMsOnLoadURL = 10000;
+        protected int m_sleepMsOnLoadURL = 1000;
         protected int m_sleepMsOnParcelMediaCommandList = 2000;
         protected int m_sleepMsOnParcelMediaQuery = 2000;
         protected int m_sleepMsOnModPow = 1000;
@@ -244,11 +249,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         protected int m_msPerAvatarInCastRay = 10;
         protected int m_msMinInCastRay = 2;
         protected int m_msMaxInCastRay = 40;
-        protected static List<CastRayCall> m_castRayCalls = new List<CastRayCall>();
+        protected static List<CastRayCall> m_castRayCalls = new();
         protected bool m_useMeshCacheInCastRay = true;
-        protected static Dictionary<ulong, FacetedMesh> m_cachedMeshes = new Dictionary<ulong, FacetedMesh>();
+        protected static Dictionary<ulong, FacetedMesh> m_cachedMeshes = new();
 
-//        protected Timer m_ShoutSayTimer;
+        //protected Timer m_ShoutSayTimer;
         protected int m_SayShoutCount = 0;
         DateTime m_lastSayShoutCheck;
 
@@ -261,36 +266,38 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         private string m_lsl_shard = "OpenSim";
         private string m_lsl_user_agent = string.Empty;
 
-        private static readonly Dictionary<string, string> MovementAnimationsForLSL =
-                new Dictionary<string, string> {
-                        {"CROUCH", "Crouching"},
-                        {"CROUCHWALK", "CrouchWalking"},
-                        {"FALLDOWN", "Falling Down"},
-                        {"FLY", "Flying"},
-                        {"FLYSLOW", "FlyingSlow"},
-                        {"HOVER", "Hovering"},
-                        {"HOVER_UP", "Hovering Up"},
-                        {"HOVER_DOWN", "Hovering Down"},
-                        {"JUMP", "Jumping"},
-                        {"LAND", "Landing"},
-                        {"PREJUMP", "PreJumping"},
-                        {"RUN", "Running"},
-                        {"SIT","Sitting"},
-                        {"SITGROUND","Sitting on Ground"},
-                        {"STAND", "Standing"},
-                        {"STANDUP", "Standing Up"},
-                        {"STRIDE","Striding"},
-                        {"SOFT_LAND", "Soft Landing"},
-                        {"TURNLEFT", "Turning Left"},
-                        {"TURNRIGHT", "Turning Right"},
-                        {"WALK", "Walking"}
-                };
+        private int m_linksetDataLimit = 32 * 1024;
+
+        private static readonly Dictionary<string, string> MovementAnimationsForLSL = new(StringComparer.InvariantCultureIgnoreCase)
+        {
+            {"CROUCH", "Crouching"},
+            {"CROUCHWALK", "CrouchWalking"},
+            {"FALLDOWN", "Falling Down"},
+            {"FLY", "Flying"},
+            {"FLYSLOW", "FlyingSlow"},
+            {"HOVER", "Hovering"},
+            {"HOVER_UP", "Hovering Up"},
+            {"HOVER_DOWN", "Hovering Down"},
+            {"JUMP", "Jumping"},
+            {"LAND", "Landing"},
+            {"PREJUMP", "PreJumping"},
+            {"RUN", "Running"},
+            {"SIT","Sitting"},
+            {"SITGROUND","Sitting on Ground"},
+            {"STAND", "Standing"},
+            {"STANDUP", "Standing Up"},
+            {"STRIDE","Striding"},
+            {"SOFT_LAND", "Soft Landing"},
+            {"TURNLEFT", "Turning Left"},
+            {"TURNRIGHT", "Turning Right"},
+            {"WALK", "Walking"}
+        };
 
         //llHTTPRequest custom headers use control
         // true means fatal error,
         // false means ignore,
         // missing means allowed
-        private static readonly Dictionary<string,bool> HttpForbiddenHeaders = new Dictionary<string, bool>(StringComparer.InvariantCultureIgnoreCase)
+        private static readonly Dictionary<string,bool> HttpForbiddenHeaders = new(StringComparer.InvariantCultureIgnoreCase)
         {
             {"Accept", true},
             {"Accept-Charset", true},
@@ -372,7 +379,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {"x-secondlife-owner-key", false},
         };
 
-        private static readonly HashSet<string> HttpForbiddenInHeaders = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase)
+        private static readonly HashSet<string> HttpForbiddenInHeaders = new(StringComparer.InvariantCultureIgnoreCase)
         {
             "x-secondlife-shard", "x-secondlife-object-name",  "x-secondlife-object-key",
             "x-secondlife-region", "x-secondlife-local-position", "x-secondlife-local-velocity",
@@ -381,20 +388,19 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             "referer", "trailer", "transfer-encoding", "via", "authorization"
         };
 
-        public void Initialize(
-            IScriptEngine scriptEngine, SceneObjectPart host, TaskInventoryItem item)
+        public void Initialize(IScriptEngine scriptEngine, SceneObjectPart host, TaskInventoryItem item)
         {
             m_lastSayShoutCheck = DateTime.UtcNow;
 
             m_ScriptEngine = scriptEngine;
+            World = m_ScriptEngine.World;
             m_host = host;
             m_item = item;
             m_debuggerSafe = m_ScriptEngine.Config.GetBoolean("DebuggerSafe", false);
 
             LoadConfig();
 
-            m_TransferModule =
-                    m_ScriptEngine.World.RequestModuleInterface<IMessageTransferModule>();
+            m_TransferModule = m_ScriptEngine.World.RequestModuleInterface<IMessageTransferModule>();
             m_UrlModule = m_ScriptEngine.World.RequestModuleInterface<IUrlModule>();
             m_SoundModule = m_ScriptEngine.World.RequestModuleInterface<ISoundModule>();
             m_materialsModule = m_ScriptEngine.World.RequestModuleInterface<IMaterialsModule>();
@@ -405,8 +411,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             m_AsyncCommands = new AsyncCommandManager(m_ScriptEngine);
             m_userAccountService = World.UserAccountService;
             if(World.RegionInfo != null)
+            {
                 RegionScopeID = World.RegionInfo.ScopeID;
-
+                m_regionName = World.RegionInfo.RegionName;
+            }
         }
 
         /// <summary>
@@ -418,7 +426,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             IConfig seConfig = m_ScriptEngine.Config;
 
-            if (seConfig != null)
+            if (seConfig is not null)
             {
                 float scriptDistanceFactor = seConfig.GetFloat("ScriptDistanceLimitFactor", 1.0f);
                 m_Script10mDistance = 10.0f * scriptDistanceFactor;
@@ -436,6 +444,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 m_AllowGodFunctions = seConfig.GetBoolean("AllowGodFunctions", false);
 
                 m_disable_underground_movement = seConfig.GetBoolean("DisableUndergroundMovement", true);
+
+                m_linksetDataLimit = seConfig.GetInt("LinksetDataLimit", m_linksetDataLimit);
             }
 
             if (m_notecardLineReadCharsMax > 65535)
@@ -526,19 +536,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             m_sleepMsOnEmail = EMAIL_PAUSE_TIME * 1000;
         }
 
-        public override Object InitializeLifetimeService()
-        {
-            ILease lease = (ILease)base.InitializeLifetimeService();
-
-            if (lease.CurrentState == LeaseState.Initial)
-            {
-                lease.InitialLeaseTime = TimeSpan.FromMinutes(0);
-//                lease.RenewOnCallTime = TimeSpan.FromSeconds(10.0);
-//                lease.SponsorshipTimeout = TimeSpan.FromMinutes(1.0);
-            }
-            return lease;
-        }
-
         protected SceneObjectPart MonitoringObject()
         {
             UUID m = m_host.ParentGroup.MonitoringObject;
@@ -569,16 +566,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 m_ScriptEngine.SleepScript(m_item.ItemID, delay);
         }
 
-        /// <summary>
-        /// Check for co-operative termination.
-        /// </summary>
-        /// <param name='delay'>If called with 0, then just the check is performed with no wait.</param>
-
-        public Scene World
-        {
-            get { return m_ScriptEngine.World; }
-        }
-
         [DebuggerNonUserCode]
         public void state(string newState)
         {
@@ -592,11 +579,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         [DebuggerNonUserCode]
         public void llResetScript()
         {
-
             // We need to tell the URL module, if we hav one, to release
             // the allocated URLs
-            if (m_UrlModule != null)
-                m_UrlModule.ScriptRemoved(m_item.ItemID);
+            m_UrlModule?.ScriptRemoved(m_item.ItemID);
 
             m_ScriptEngine.ApiResetScript(m_item.ItemID);
         }
@@ -610,7 +595,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 Error("llResetOtherScript", "Can't find script '" + name + "'");
                 return;
             }
-            if(item == m_item.ItemID)
+            if(item.Equals(m_item.ItemID))
                 llResetScript();
             else
             {
@@ -645,7 +630,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             if (!item.IsZero())
             {
-                m_ScriptEngine.SetScriptState(item, run == 0 ? false : true, item.Equals(m_item.ItemID));
+                m_ScriptEngine.SetScriptState(item, run != 0, item.Equals(m_item.ItemID));
             }
             else
             {
@@ -655,13 +640,20 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public List<ScenePresence> GetLinkAvatars(int linkType)
         {
-            List<ScenePresence> ret = new List<ScenePresence>();
-            if (m_host == null || m_host.ParentGroup == null || m_host.ParentGroup.IsDeleted)
+            if (m_host is null)
+                return new List<ScenePresence>();
+
+            return GetLinkAvatars(linkType, m_host.ParentGroup);
+
+        }
+
+        public static List<ScenePresence> GetLinkAvatars(int linkType, SceneObjectGroup sog)
+        {
+            List<ScenePresence> ret = new();
+            if (sog is null || sog.IsDeleted)
                 return ret;
 
-            //            List<ScenePresence> avs = m_host.ParentGroup.GetLinkedAvatars();
-            // this needs check
-            List<ScenePresence> avs = m_host.ParentGroup.GetSittingAvatars();
+            List<ScenePresence> avs = sog.GetSittingAvatars();
             switch (linkType)
             {
                 case ScriptBaseClass.LINK_SET:
@@ -683,22 +675,22 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     if (linkType < 0)
                         return ret;
 
-                    int partCount = m_host.ParentGroup.GetPartCount();
+                    int partCount = sog.GetPartCount();
 
-                    if (linkType <= partCount)
+                    linkType -= partCount;
+                    if (linkType <= 0)
                     {
                         return ret;
                     }
                     else
                     {
-                        linkType = linkType - partCount;
                         if (linkType > avs.Count)
                         {
                             return ret;
                         }
                         else
                         {
-                            ret.Add(avs[linkType-1]);
+                            ret.Add(avs[linkType - 1]);
                             return ret;
                         }
                     }
@@ -727,53 +719,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// Otherwise, if a positive linknum is given which is greater than the number of entities in the linkset, then
         /// null is returned.
         /// </param>
-        public ISceneEntity GetLinkEntity(SceneObjectPart part, int linknum)
+        public static ISceneEntity GetLinkEntity(SceneObjectPart part, int linknum)
         {
-            if (linknum < 0)
-            {
-                if (linknum == ScriptBaseClass.LINK_THIS)
-                    return part;
-                else
-                    return null;
-            }
+            if (linknum == ScriptBaseClass.LINK_THIS)
+               return part;
 
-            int actualPrimCount = part.ParentGroup.PrimCount;
-            List<ScenePresence> sittingAvatars = part.ParentGroup.GetSittingAvatars();
-            int adjustedPrimCount = actualPrimCount + sittingAvatars.Count;
+            if (linknum <= part.ParentGroup.PrimCount)
+                return part.ParentGroup.GetLinkNumPart(linknum);
 
-            // Special case for a single prim.  In this case the linknum is zero.  However, this will not match a single
-            // prim that has any avatars sat upon it (in which case the root prim is link 1).
-            if (linknum == 0)
-            {
-                if (actualPrimCount == 1 && sittingAvatars.Count == 0)
-                    return part;
-
-                return null;
-            }
-            // Special case to handle a single prim with sitting avatars.  GetLinkPart() would only match zero but
-            // here we must match 1 (ScriptBaseClass.LINK_ROOT).
-            else if (linknum == ScriptBaseClass.LINK_ROOT && actualPrimCount == 1)
-            {
-                if (sittingAvatars.Count > 0)
-                    return part.ParentGroup.RootPart;
-                else
-                    return null;
-            }
-            else if (linknum <= adjustedPrimCount)
-            {
-                if (linknum <= actualPrimCount)
-                {
-                    return part.ParentGroup.GetLinkNumPart(linknum);
-                }
-                else
-                {
-                    return sittingAvatars[linknum - actualPrimCount - 1];
-                }
-            }
-            else
-            {
-                return null;
-            }
+            return part.ParentGroup.GetLinkSitingAvatar(linknum);
         }
 
         public List<SceneObjectPart> GetLinkParts(int linkType)
@@ -783,47 +737,36 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public static List<SceneObjectPart> GetLinkParts(SceneObjectPart part, int linkType)
         {
-            List<SceneObjectPart> ret = new List<SceneObjectPart>();
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
-                return ret;
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
+                return new List<SceneObjectPart>();
 
+            List<SceneObjectPart> ret;
             switch (linkType)
             {
-            case ScriptBaseClass.LINK_SET:
-                return new List<SceneObjectPart>(part.ParentGroup.Parts);
+                case ScriptBaseClass.LINK_SET:
+                    return new List<SceneObjectPart>(part.ParentGroup.Parts);
 
-            case ScriptBaseClass.LINK_ROOT:
-                ret.Add(part.ParentGroup.RootPart);
-                return ret;
+                case ScriptBaseClass.LINK_ROOT:
+                    return new List<SceneObjectPart> { part.ParentGroup.RootPart };
 
-            case ScriptBaseClass.LINK_ALL_OTHERS:
-                ret = new List<SceneObjectPart>(part.ParentGroup.Parts);
-
-                if (ret.Contains(part))
+                case ScriptBaseClass.LINK_ALL_OTHERS:
+                    ret = new List<SceneObjectPart>(part.ParentGroup.Parts);
                     ret.Remove(part);
+                    return ret;
 
-                return ret;
-
-            case ScriptBaseClass.LINK_ALL_CHILDREN:
-                ret = new List<SceneObjectPart>(part.ParentGroup.Parts);
-
-                if (ret.Contains(part.ParentGroup.RootPart))
+                case ScriptBaseClass.LINK_ALL_CHILDREN:
+                    ret = new List<SceneObjectPart>(part.ParentGroup.Parts);
                     ret.Remove(part.ParentGroup.RootPart);
-                return ret;
-
-            case ScriptBaseClass.LINK_THIS:
-                ret.Add(part);
-                return ret;
-
-            default:
-                if (linkType < 0)
                     return ret;
 
-                SceneObjectPart target = part.ParentGroup.GetLinkNumPart(linkType);
-                if (target == null)
-                    return ret;
-                ret.Add(target);
-                return ret;
+                case ScriptBaseClass.LINK_THIS:
+                    return new List<SceneObjectPart> { part };
+
+                default:
+                    SceneObjectPart target = part.ParentGroup.GetLinkNumPart(linkType);
+                    if (target is not null)
+                        return new List<SceneObjectPart> { target };
+                    return new List<SceneObjectPart>();
             }
         }
 
@@ -832,7 +775,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return GetLinkEntities(m_host, linkType);
         }
 
-        public List<ISceneEntity> GetLinkEntities(SceneObjectPart part, int linkType)
+        public static List<ISceneEntity> GetLinkEntities(SceneObjectPart part, int linkType)
         {
             List<ISceneEntity> ret;
 
@@ -846,20 +789,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 case ScriptBaseClass.LINK_ALL_OTHERS:
                     ret = new List<ISceneEntity>(part.ParentGroup.Parts);
-
-                    if (ret.Contains(part))
-                        ret.Remove(part);
-
+                    ret.Remove(part);
                     return ret;
 
                 case ScriptBaseClass.LINK_ALL_CHILDREN:
                     ret = new List<ISceneEntity>(part.ParentGroup.Parts);
-
-                    if (ret.Contains(part.ParentGroup.RootPart))
-                        ret.Remove(part.ParentGroup.RootPart);
+                    ret.Remove(part.ParentGroup.RootPart);
 
                     List<ScenePresence> avs = part.ParentGroup.GetSittingAvatars();
-                    if(avs!= null && avs.Count > 0)
+                    if(avs is not null && avs.Count > 0)
                         ret.AddRange(avs);
 
                     return ret;
@@ -872,7 +810,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         return new List<ISceneEntity>();
 
                     ISceneEntity target = GetLinkEntity(part, linkType);
-                    if (target == null)
+                    if (target is null)
                         return new List<ISceneEntity>();
 
                     return new List<ISceneEntity>() { target };
@@ -895,9 +833,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return Math.Tan(f);
         }
 
-        public LSL_Float llAtan2(LSL_Float x, LSL_Float y)
+        public LSL_Float llAtan2(LSL_Float y, LSL_Float x)
         {
-            return Math.Atan2(x, y);
+            return Math.Atan2(y, x);
         }
 
         public LSL_Float llSqrt(double f)
@@ -926,10 +864,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Float llFrand(double mag)
         {
-            lock (Util.RandomClass)
-            {
-                return Util.RandomClass.NextDouble() * mag;
-            }
+            return Random.Shared.NextDouble() * mag;
         }
 
         public LSL_Integer llFloor(double f)
@@ -959,7 +894,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return LSL_Vector.Norm(v);
         }
 
-        private double VecDist(LSL_Vector a, LSL_Vector b)
+        private static double VecDist(LSL_Vector a, LSL_Vector b)
         {
             double dx = a.x - b.x;
             double dy = a.y - b.y;
@@ -967,7 +902,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return Math.Sqrt(dx * dx + dy * dy + dz * dz);
         }
 
-        private double VecDistSquare(LSL_Vector a, LSL_Vector b)
+        private static double VecDistSquare(LSL_Vector a, LSL_Vector b)
         {
             double dx = a.x - b.x;
             double dy = a.y - b.y;
@@ -980,62 +915,58 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return VecDist(a, b);
         }
 
-        //Now we start getting into quaternions which means sin/cos, matrices and vectors. ckrinke
-
-        // Utility function for llRot2Euler
-
         public LSL_Vector llRot2Euler(LSL_Rotation q1)
         {
-            LSL_Vector eul = new LSL_Vector();
+            double sqw = q1.s * q1.s;
+            double sqx = q1.x * q1.x;
+            double sqy = q1.z * q1.z;
+            double sqz = q1.y * q1.y;
+            double norm = sqx + sqy + sqz + sqw; // if normalised is one, otherwise is correction factor
+            double halfnorm = 0.49999 * norm;
 
-            double sqw = q1.s*q1.s;
-            double sqx = q1.x*q1.x;
-            double sqy = q1.z*q1.z;
-            double sqz = q1.y*q1.y;
-            double unit = sqx + sqy + sqz + sqw; // if normalised is one, otherwise is correction factor
-            double test = q1.x*q1.z + q1.y*q1.s;
-            if (test > 0.4999*unit) { // singularity at north pole
-                eul.z = 2 * Math.Atan2(q1.x,q1.s);
-                eul.y = Math.PI/2;
-                eul.x = 0;
-                return eul;
+            double test = q1.x * q1.z + q1.y * q1.s;
+            if (test > halfnorm) // singularity at north pole
+            {
+                return new LSL_Vector(
+                    0,
+                    Math.PI / 2,
+                    2 * Math.Atan2(q1.x, q1.s)
+                    );
             }
-            if (test < -0.4999*unit) { // singularity at south pole
-                eul.z = -2 * Math.Atan2(q1.x,q1.s);
-                eul.y = -Math.PI/2;
-                eul.x = 0;
-                return eul;
+            if (test < -halfnorm) // singularity at south pole
+            {
+                return new LSL_Vector(
+                    0,
+                    -Math.PI / 2,
+                    -2 * Math.Atan2(q1.x, q1.s)
+                    );
             }
-            eul.z = Math.Atan2(2*q1.z*q1.s-2*q1.x*q1.y , sqx - sqy - sqz + sqw);
-            eul.y = Math.Asin(2*test/unit);
-            eul.x = Math.Atan2(2*q1.x*q1.s-2*q1.z*q1.y , -sqx + sqy - sqz + sqw);
-            return eul;
+
+            return new LSL_Vector(
+                Math.Atan2(2 * q1.x * q1.s - 2 * q1.z * q1.y , -sqx + sqy - sqz + sqw),
+                Math.Asin( 2 * test / norm),
+                Math.Atan2(2 * q1.z * q1.s - 2 * q1.x * q1.y, sqx - sqy - sqz + sqw)
+                );
         }
 
         public LSL_Rotation llEuler2Rot(LSL_Vector v)
         {
+            double a = v.x * 0.5;
+            double s1 = Math.Sin(a);
+            double c1 = Math.Cos(a);
+            a = v.y * 0.5;
+            double s2 = Math.Sin(a);
+            double c2 = Math.Cos(a);
+            a = v.z * 0.5;
+            double s3 = Math.Sin(a);
+            double c3 = Math.Cos(a);
 
-            double x,y,z,s;
-            v.x *= 0.5;
-            v.y *= 0.5;
-            v.z *= 0.5;
-            double c1 = Math.Cos(v.x);
-            double c2 = Math.Cos(v.y);
-            double c1c2 = c1 * c2;
-            double s1 = Math.Sin(v.x);
-            double s2 = Math.Sin(v.y);
-            double s1s2 = s1 * s2;
-            double c1s2 = c1 * s2;
-            double s1c2 = s1 * c2;
-            double c3 = Math.Cos(v.z);
-            double s3 = Math.Sin(v.z);
-
-            x = s1c2 * c3 + c1s2 * s3;
-            y = c1s2 * c3 - s1c2 * s3;
-            z = s1s2 * c3 + c1c2 * s3;
-            s = c1c2 * c3 - s1s2 * s3;
-
-            return new LSL_Rotation(x, y, z, s);
+            return new LSL_Rotation(
+                s1 * c2 * c3 + c1 * s2 * s3,
+                c1 * s2 * c3 - s1 * c2 * s3,
+                s1 * s2 * c3 + c1 * c2 * s3,
+                c1 * c2 * c3 - s1 * s2 * s3
+                );
         }
 
         public LSL_Rotation llAxes2Rot(LSL_Vector fwd, LSL_Vector left, LSL_Vector up)
@@ -1094,13 +1025,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Vector llRot2Fwd(LSL_Rotation r)
         {
-
-            double x, y, z, m;
-
-            m = r.x * r.x + r.y * r.y + r.z * r.z + r.s * r.s;
-            // m is always greater than zero
-            // if m is not equal to 1 then Rotation needs to be normalized
-            if (Math.Abs(1.0 - m) > 0.000001) // allow a little slop here for calculation precision
+            double m = r.x * r.x + r.y * r.y + r.z * r.z + r.s * r.s;
+            if (Math.Abs(1.0 - m) > 0.000001)
             {
                 m = 1.0 / Math.Sqrt(m);
                 r.x *= m;
@@ -1109,21 +1035,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 r.s *= m;
             }
 
-            // Fast Algebric Calculations instead of Vectors & Quaternions Product
-            x = r.x * r.x - r.y * r.y - r.z * r.z + r.s * r.s;
-            y = 2 * (r.x * r.y + r.z * r.s);
-            z = 2 * (r.x * r.z - r.y * r.s);
-            return (new LSL_Vector(x, y, z));
+            return new LSL_Vector(
+                r.x * r.x - r.y * r.y - r.z * r.z + r.s * r.s,
+                2 * (r.x * r.y + r.z * r.s),
+                2 * (r.x * r.z - r.y * r.s)
+                );
         }
 
         public LSL_Vector llRot2Left(LSL_Rotation r)
         {
-
-            double x, y, z, m;
-
-            m = r.x * r.x + r.y * r.y + r.z * r.z + r.s * r.s;
-            // m is always greater than zero
-            // if m is not equal to 1 then Rotation needs to be normalized
+            double m = r.x * r.x + r.y * r.y + r.z * r.z + r.s * r.s;
             if (Math.Abs(1.0 - m) > 0.000001) // allow a little slop here for calculation precision
             {
                 m = 1.0 / Math.Sqrt(m);
@@ -1133,20 +1054,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 r.s *= m;
             }
 
-            // Fast Algebric Calculations instead of Vectors & Quaternions Product
-            x = 2 * (r.x * r.y - r.z * r.s);
-            y = -r.x * r.x + r.y * r.y - r.z * r.z + r.s * r.s;
-            z = 2 * (r.x * r.s + r.y * r.z);
-            return (new LSL_Vector(x, y, z));
+            return new LSL_Vector(
+                2 * (r.x * r.y - r.z * r.s),
+                -r.x * r.x + r.y * r.y - r.z * r.z + r.s * r.s,
+                2 * (r.x * r.s + r.y * r.z)
+                );
         }
 
         public LSL_Vector llRot2Up(LSL_Rotation r)
         {
-            double x, y, z, m;
-
-            m = r.x * r.x + r.y * r.y + r.z * r.z + r.s * r.s;
-            // m is always greater than zero
-            // if m is not equal to 1 then Rotation needs to be normalized
+            double m = r.x * r.x + r.y * r.y + r.z * r.z + r.s * r.s;
             if (Math.Abs(1.0 - m) > 0.000001) // allow a little slop here for calculation precision
             {
                 m = 1.0 / Math.Sqrt(m);
@@ -1156,11 +1073,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 r.s *= m;
             }
 
-            // Fast Algebric Calculations instead of Vectors & Quaternions Product
-            x = 2 * (r.x * r.z + r.y * r.s);
-            y = 2 * (-r.x * r.s + r.y * r.z);
-            z = -r.x * r.x - r.y * r.y + r.z * r.z + r.s * r.s;
-            return (new LSL_Vector(x, y, z));
+            return new LSL_Vector(
+                2 * (r.x * r.z + r.y * r.s),
+                2 * (-r.x * r.s + r.y * r.z),
+                -r.x * r.x - r.y * r.y + r.z * r.z + r.s * r.s
+                );
         }
 
         public LSL_Rotation llRotBetween(LSL_Vector a, LSL_Vector b)
@@ -1217,17 +1134,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llWhisper(int channelID, string text)
         {
-
-            if (text.Length > 1023)
-                text = text.Substring(0, 1023);
-
             byte[] binText = Utils.StringToBytesNoTerm(text, 1023);
             World.SimChat(binText,
                           ChatTypeEnum.Whisper, channelID, m_host.AbsolutePosition, m_host.Name, m_host.UUID, false);
 
             IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-            if (wComm != null)
-                wComm.DeliverMessage(ChatTypeEnum.Whisper, channelID, m_host.Name, m_host.UUID, Util.UTF8.GetString(binText));
+            wComm?.DeliverMessage(ChatTypeEnum.Whisper, channelID, m_host.Name, m_host.UUID, Util.UTF8.GetString(binText), m_host.AbsolutePosition);
         }
 
         private void CheckSayShoutTime()
@@ -1271,8 +1183,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                               ChatTypeEnum.Say, channelID, m_host.AbsolutePosition, m_host.Name, m_host.UUID, false);
 
                 IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-                if (wComm != null)
-                    wComm.DeliverMessage(ChatTypeEnum.Say, channelID, m_host.Name, m_host.UUID, Util.UTF8.GetString(binText));
+                wComm?.DeliverMessage(ChatTypeEnum.Say, channelID, m_host.Name, m_host.UUID, Util.UTF8.GetString(binText), m_host.AbsolutePosition);
             }
         }
 
@@ -1292,8 +1203,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                           ChatTypeEnum.Shout, channelID, m_host.AbsolutePosition, m_host.Name, m_host.UUID, true);
 
             IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-            if (wComm != null)
-                wComm.DeliverMessage(ChatTypeEnum.Shout, channelID, m_host.Name, m_host.UUID, Util.UTF8.GetString(binText));
+            wComm?.DeliverMessage(ChatTypeEnum.Shout, channelID, m_host.Name, m_host.UUID, Util.UTF8.GetString(binText), m_host.AbsolutePosition);
         }
 
         public void llRegionSay(int channelID, string text)
@@ -1311,67 +1221,62 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 World.SimChat(binText,
                     ChatTypeEnum.Shout, channelID, m_host.ParentGroup.RootPart.AbsolutePosition, m_host.Name, m_host.UUID, true);
-
             }
 
             IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-            if (wComm != null)
-                wComm.DeliverMessage(ChatTypeEnum.Region, channelID, m_host.Name, m_host.UUID, Util.UTF8.GetString(binText));
+            wComm?.DeliverMessage(ChatTypeEnum.Region, channelID, m_host.Name, m_host.UUID, Util.UTF8.GetString(binText));
         }
 
         public void  llRegionSayTo(string target, int channel, string msg)
         {
-            if (msg.Length > 1023)
-                msg = msg.Substring(0, 1023);
-
-
             if (channel == ScriptBaseClass.DEBUG_CHANNEL)
                 return;
 
-            UUID.TryParse(target, out UUID TargetID);
+            if(UUID.TryParse(target, out UUID TargetID) && TargetID.IsNotZero())
+            {
+                IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
+                if (wComm != null)
+                {
+                    if (msg.Length > 1023)
+                        msg = msg[..1023];
 
-            IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-            if (wComm != null)
-                wComm.DeliverMessageTo(TargetID, channel, m_host.AbsolutePosition, m_host.Name, m_host.UUID, msg);
+                    wComm.DeliverMessageTo(TargetID, channel, m_host.AbsolutePosition, m_host.Name, m_host.UUID, msg);
+                }
+            }
         }
 
         public LSL_Integer llListen(int channelID, string name, string ID, string msg)
         {
-            UUID.TryParse(ID, out UUID keyID);
             IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-            if (wComm != null)
-                return wComm.Listen(m_host.LocalId, m_item.ItemID, m_host.UUID, channelID, name, keyID, msg);
-            else
-                return -1;
+            if (wComm is not null)
+            { 
+                _ = UUID.TryParse(ID, out UUID keyID);
+                return wComm.Listen(m_item.ItemID, m_host.UUID, channelID, name, keyID, msg);
+            }
+            return -1;
         }
 
         public void llListenControl(int number, int active)
         {
             IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-            if (wComm != null)
-                wComm.ListenControl(m_item.ItemID, number, active);
+            wComm?.ListenControl(m_item.ItemID, number, active);
         }
 
         public void llListenRemove(int number)
         {
             IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-            if (wComm != null)
-                wComm.ListenRemove(m_item.ItemID, number);
+            wComm?.ListenRemove(m_item.ItemID, number);
         }
 
         public void llSensor(string name, string id, int type, double range, double arc)
         {
-            UUID keyID = UUID.Zero;
-            UUID.TryParse(id, out keyID);
-
+            _ = UUID.TryParse(id, out UUID keyID);
             m_AsyncCommands.SensorRepeatPlugin.SenseOnce(m_host.LocalId, m_item.ItemID, name, keyID, type, range, arc, m_host);
-       }
+        }
 
         public void llSensorRepeat(string name, string id, int type, double range, double arc, double rate)
         {
-            UUID keyID = UUID.Zero;
-            UUID.TryParse(id, out keyID);
-
+            _ = UUID.TryParse(id, out UUID keyID);
             m_AsyncCommands.SensorRepeatPlugin.SetSenseRepeatEvent(m_host.LocalId, m_item.ItemID, name, keyID, type, range, arc, rate, m_host);
         }
 
@@ -1384,14 +1289,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             // try avatar username surname
             UserAccount account = m_userAccountService.GetUserAccount(RegionScopeID, objecUUID);
-            if (account != null)
+            if (account is not null)
             {
                 string avatarname = account.Name;
                 return avatarname;
             }
             // try an scene object
             SceneObjectPart SOP = World.GetSceneObjectPart(objecUUID);
-            if (SOP != null)
+            if (SOP is not null)
             {
                 string objectname = SOP.Name;
                 return objectname;
@@ -1399,16 +1304,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             World.Entities.TryGetValue(objecUUID, out EntityBase SensedObject);
 
-            if (SensedObject == null)
+            if (SensedObject is null)
             {
                 IGroupsModule groups = World.RequestModuleInterface<IGroupsModule>();
-                if (groups != null)
+                if (groups is not null)
                 {
                     GroupRecord gr = groups.GetGroupRecord(objecUUID);
-                    if (gr != null)
+                    if (gr is not null)
                         return gr.GroupName;
                 }
-                return String.Empty;
+                return string.Empty;
             }
 
             return SensedObject.Name;
@@ -1417,85 +1322,65 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_String llDetectedName(int number)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (detectedParams == null)
-                return String.Empty;
-            return detectedParams.Name;
+            return detectedParams is null ? LSL_String.Empty : detectedParams.Name;
         }
 
         public LSL_Key llDetectedKey(int number)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (detectedParams == null)
-                return String.Empty;
-            return detectedParams.Key.ToString();
+            return detectedParams is null ? LSL_String.Empty : detectedParams.Key.ToString();
         }
 
         public LSL_Key llDetectedOwner(int number)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (detectedParams == null)
-                return String.Empty;
-            return detectedParams.Owner.ToString();
+            return detectedParams is null ? LSL_String.Empty : detectedParams.Owner.ToString();
         }
 
         public LSL_Integer llDetectedType(int number)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (detectedParams == null)
-                return 0;
-            return new LSL_Integer(detectedParams.Type);
+            return detectedParams is null ? 0 : new LSL_Integer(detectedParams.Type);
         }
 
         public LSL_Vector llDetectedPos(int number)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (detectedParams == null)
-                return new LSL_Vector();
-            return detectedParams.Position;
+            return detectedParams is null ?  new LSL_Vector() : detectedParams.Position;
         }
 
         public LSL_Vector llDetectedVel(int number)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (detectedParams == null)
-                return new LSL_Vector();
-            return detectedParams.Velocity;
+            return  detectedParams == null ? new LSL_Vector() : detectedParams.Velocity;
         }
 
         public LSL_Vector llDetectedGrab(int number)
         {
             DetectParams parms = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (parms == null)
-                return new LSL_Vector(0, 0, 0);
-
-            return parms.OffsetPos;
+            return parms is null ? new LSL_Vector() : parms.OffsetPos;
         }
 
         public LSL_Rotation llDetectedRot(int number)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (detectedParams == null)
-                return new LSL_Rotation();
-            return detectedParams.Rotation;
+            return detectedParams is null ? new LSL_Rotation() : detectedParams.Rotation;
         }
 
         public LSL_Integer llDetectedGroup(int number)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (detectedParams == null)
-                return new LSL_Integer(0);
-            if (m_host.GroupID == detectedParams.Group)
-                return new LSL_Integer(1);
-            return new LSL_Integer(0);
+            if (detectedParams is null)
+                return LSL_Integer.Zero;
+            if (m_host.GroupID.Equals(detectedParams.Group))
+                return LSL_Integer.One;
+            return LSL_Integer.Zero;
         }
 
         public LSL_Integer llDetectedLinkNumber(int number)
         {
             DetectParams parms = m_ScriptEngine.GetDetectParams(m_item.ItemID, number);
-            if (parms == null)
-                return new LSL_Integer(0);
-
-            return new LSL_Integer(parms.LinkNum);
+            return parms is null ? LSL_Integer.Zero : new LSL_Integer(parms.LinkNum);
         }
 
         /// <summary>
@@ -1504,9 +1389,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_Vector llDetectedTouchBinormal(int index)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, index);
-            if (detectedParams == null)
-                return new LSL_Vector();
-            return detectedParams.TouchBinormal;
+             return detectedParams is null ? new LSL_Vector() : detectedParams.TouchBinormal;
         }
 
         /// <summary>
@@ -1515,9 +1398,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_Integer llDetectedTouchFace(int index)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, index);
-            if (detectedParams == null)
-                return new LSL_Integer(-1);
-            return new LSL_Integer(detectedParams.TouchFace);
+            return detectedParams is null ?  new LSL_Integer(-1) : new LSL_Integer(detectedParams.TouchFace);
         }
 
         /// <summary>
@@ -1526,9 +1407,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_Vector llDetectedTouchNormal(int index)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, index);
-            if (detectedParams == null)
-                return new LSL_Vector();
-            return detectedParams.TouchNormal;
+            return detectedParams is null ? new LSL_Vector() : detectedParams.TouchNormal;
         }
 
         /// <summary>
@@ -1537,9 +1416,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_Vector llDetectedTouchPos(int index)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, index);
-            if (detectedParams == null)
-                return new LSL_Vector();
-            return detectedParams.TouchPos;
+            return detectedParams is null ? new LSL_Vector() : detectedParams.TouchPos;
         }
 
         /// <summary>
@@ -1548,9 +1425,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_Vector llDetectedTouchST(int index)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, index);
-            if (detectedParams == null)
-                return new LSL_Vector(-1.0, -1.0, 0.0);
-            return detectedParams.TouchST;
+            return detectedParams is null ? new LSL_Vector(-1.0, -1.0, 0.0) : detectedParams.TouchST;
         }
 
         /// <summary>
@@ -1559,9 +1434,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_Vector llDetectedTouchUV(int index)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, index);
-            if (detectedParams == null)
-                return new LSL_Vector(-1.0, -1.0, 0.0);
-            return detectedParams.TouchUV;
+            return detectedParams is null ? new LSL_Vector(-1.0, -1.0, 0.0) : detectedParams.TouchUV;
         }
 
         [DebuggerNonUserCode]
@@ -1572,54 +1445,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Float llGround(LSL_Vector offset)
         {
-            Vector3 pos = m_host.GetWorldPosition() + (Vector3)offset;
+            Vector3 pos = m_host.GetWorldPosition();
+            pos.X += (float)offset.x;
+            pos.Y += (float)offset.y;
 
-            //Get the slope normal.  This gives us the equation of the plane tangent to the slope.
-            LSL_Vector vsn = llGroundNormal(offset);
-
-            // Clamp to valid position
-            if (pos.X < 0)
-                pos.X = 0;
-            else if (pos.X >= World.Heightmap.Width)
-                pos.X = World.Heightmap.Width - 1;
-            if (pos.Y < 0)
-                pos.Y = 0;
-            else if (pos.Y >= World.Heightmap.Height)
-                pos.Y = World.Heightmap.Height - 1;
-
-            //Get the height for the integer coordinates from the Heightmap
-            float baseheight = (float)World.Heightmap[(int)pos.X, (int)pos.Y];
-
-            //Calculate the difference between the actual coordinates and the integer coordinates
-            float xdiff = pos.X - (float)((int)pos.X);
-            float ydiff = pos.Y - (float)((int)pos.Y);
-
-            //Use the equation of the tangent plane to adjust the height to account for slope
-
-            return (((vsn.x * xdiff) + (vsn.y * ydiff)) / (-1 * vsn.z)) + baseheight;
+            return World.GetGroundHeight(pos.X, pos.Y);
         }
 
         public LSL_Float llCloud(LSL_Vector offset)
         {
-            float cloudCover = 0f;
-            ICloudModule module = World.RequestModuleInterface<ICloudModule>();
-            if (module != null)
-            {
-                Vector3 pos = m_host.GetWorldPosition();
-                int x = (int)(pos.X + offset.x);
-                int y = (int)(pos.Y + offset.y);
-
-                cloudCover = module.CloudCover(x, y, 0);
-
-            }
-            return cloudCover;
+            return 0;
         }
 
         public LSL_Vector llWind(LSL_Vector offset)
         {
-            LSL_Vector wind = new LSL_Vector(0, 0, 0);
+            LSL_Vector wind = new();
             IWindModule module = World.RequestModuleInterface<IWindModule>();
-            if (module != null)
+            if (module is not null)
             {
                 Vector3 pos = m_host.GetWorldPosition();
                 int x = (int)(pos.X + offset.x);
@@ -1635,188 +1477,100 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llSetStatus(int status, int value)
         {
-            if (m_host == null || m_host.ParentGroup == null || m_host.ParentGroup.IsDeleted)
+            if (m_host is null || m_host.ParentGroup is null || m_host.ParentGroup.IsDeleted)
                 return;
 
-            int statusrotationaxis = 0;
+            if ((status & ScriptBaseClass.STATUS_CAST_SHADOWS) != 0)
+                m_host.AddFlag(PrimFlags.CastShadows);
 
-            if ((status & ScriptBaseClass.STATUS_PHYSICS) == ScriptBaseClass.STATUS_PHYSICS)
+            if ((status & ScriptBaseClass.STATUS_BLOCK_GRAB) != 0)
+                m_host.BlockGrab = value != 0;
+
+            if ((status & ScriptBaseClass.STATUS_BLOCK_GRAB_OBJECT) != 0)
+                m_host.ParentGroup.BlockGrabOverride = value != 0;
+
+            if ((status & ScriptBaseClass.STATUS_DIE_AT_EDGE) != 0)
+                    m_host.SetDieAtEdge(value != 0);
+
+            if ((status & ScriptBaseClass.STATUS_RETURN_AT_EDGE) != 0)
+                m_host.SetReturnAtEdge(value != 0);
+
+            if ((status & ScriptBaseClass.STATUS_SANDBOX) != 0)
+                m_host.SetStatusSandbox(value != 0);
+
+            int statusrotationaxis = status & (ScriptBaseClass.STATUS_ROTATE_X | ScriptBaseClass.STATUS_ROTATE_Y | ScriptBaseClass.STATUS_ROTATE_Z);
+            if (statusrotationaxis != 0)
+                m_host.ParentGroup.SetAxisRotation(statusrotationaxis, value);
+
+            if ((status & ScriptBaseClass.STATUS_PHANTOM) != 0)
+                m_host.ParentGroup.ScriptSetPhantomStatus(value != 0);
+
+            if ((status & ScriptBaseClass.STATUS_PHYSICS) != 0)
             {
                 if (value != 0)
                 {
                     SceneObjectGroup group = m_host.ParentGroup;
-                    bool allow = true;
-
-                    int maxprims = World.m_linksetPhysCapacity;
-                    bool checkShape = (maxprims > 0 && group.PrimCount > maxprims);
-
-                    foreach (SceneObjectPart part in group.Parts)
+                    if (group.RootPart.PhysActor is null || !group.RootPart.PhysActor.IsPhysical)
                     {
-                        if (part.PhysicsShapeType == (byte)PhysicsShapeType.None)
-                            continue;
+                        bool allow = true;
+                        int maxprims = World.m_linksetPhysCapacity;
+                        bool checkShape = (maxprims > 0 && group.PrimCount > maxprims);
 
-                        if (part.Scale.X > World.m_maxPhys || part.Scale.Y > World.m_maxPhys || part.Scale.Z > World.m_maxPhys)
+                        foreach (SceneObjectPart part in group.Parts)
                         {
-                            allow = false;
-                            break;
-                        }
-                        if (checkShape)
-                        {
-                            if (--maxprims < 0)
+                            if (part.PhysicsShapeType == (byte)PhysicsShapeType.None)
+                                continue;
+
+                            if (checkShape)
+                            {
+                                if (--maxprims < 0)
+                                {
+                                    allow = false;
+                                    break;
+                                }
+                            }
+
+                            if (part.Scale.X > World.m_maxPhys || part.Scale.Y > World.m_maxPhys || part.Scale.Z > World.m_maxPhys)
                             {
                                 allow = false;
                                 break;
                             }
                         }
+
+                        if (allow)
+                            m_host.ScriptSetPhysicsStatus(true);
                     }
-
-                    if (!allow)
-                        return;
-
-                    if (m_host.ParentGroup.RootPart.PhysActor != null &&
-                        m_host.ParentGroup.RootPart.PhysActor.IsPhysical)
-                        return;
-
-                    m_host.ScriptSetPhysicsStatus(true);
                 }
                 else
                 {
                     m_host.ScriptSetPhysicsStatus(false);
                 }
             }
-
-            if ((status & ScriptBaseClass.STATUS_PHANTOM) == ScriptBaseClass.STATUS_PHANTOM)
-            {
-                m_host.ParentGroup.ScriptSetPhantomStatus(value != 0);
-            }
-
-            if ((status & ScriptBaseClass.STATUS_CAST_SHADOWS) == ScriptBaseClass.STATUS_CAST_SHADOWS)
-            {
-                m_host.AddFlag(PrimFlags.CastShadows);
-            }
-
-            if ((status & ScriptBaseClass.STATUS_ROTATE_X) == ScriptBaseClass.STATUS_ROTATE_X)
-            {
-                statusrotationaxis |= ScriptBaseClass.STATUS_ROTATE_X;
-            }
-
-            if ((status & ScriptBaseClass.STATUS_ROTATE_Y) == ScriptBaseClass.STATUS_ROTATE_Y)
-            {
-                statusrotationaxis |= ScriptBaseClass.STATUS_ROTATE_Y;
-            }
-
-            if ((status & ScriptBaseClass.STATUS_ROTATE_Z) == ScriptBaseClass.STATUS_ROTATE_Z)
-            {
-                statusrotationaxis |= ScriptBaseClass.STATUS_ROTATE_Z;
-            }
-
-            if ((status & ScriptBaseClass.STATUS_BLOCK_GRAB) == ScriptBaseClass.STATUS_BLOCK_GRAB)
-                m_host.BlockGrab = value != 0;
-
-            if ((status & ScriptBaseClass.STATUS_BLOCK_GRAB_OBJECT) == ScriptBaseClass.STATUS_BLOCK_GRAB_OBJECT)
-                m_host.ParentGroup.BlockGrabOverride = value != 0;
-
-            if ((status & ScriptBaseClass.STATUS_DIE_AT_EDGE) == ScriptBaseClass.STATUS_DIE_AT_EDGE)
-            {
-                if (value != 0)
-                    m_host.SetDieAtEdge(true);
-                else
-                    m_host.SetDieAtEdge(false);
-            }
-
-            if ((status & ScriptBaseClass.STATUS_RETURN_AT_EDGE) == ScriptBaseClass.STATUS_RETURN_AT_EDGE)
-            {
-                if (value != 0)
-                    m_host.SetReturnAtEdge(true);
-                else
-                    m_host.SetReturnAtEdge(false);
-            }
-
-            if ((status & ScriptBaseClass.STATUS_SANDBOX) == ScriptBaseClass.STATUS_SANDBOX)
-            {
-                if (value != 0)
-                    m_host.SetStatusSandbox(true);
-                else
-                    m_host.SetStatusSandbox(false);
-            }
-
-            if (statusrotationaxis != 0)
-            {
-                m_host.SetAxisRotation(statusrotationaxis, value);
-            }
         }
 
         private bool IsPhysical()
         {
-            return ((m_host.GetEffectiveObjectFlags() & (uint)PrimFlags.Physics) == (uint)PrimFlags.Physics);
+            return ((m_host.GetEffectiveObjectFlags() & (uint)PrimFlags.Physics) != 0);
         }
 
         public LSL_Integer llGetStatus(int status)
         {
             // m_log.Debug(m_host.ToString() + " status is " + m_host.GetEffectiveObjectFlags().ToString());
-            switch (status)
+            return status switch
             {
-                case ScriptBaseClass.STATUS_PHYSICS:
-                    return IsPhysical() ? 1 : 0;
-
-                case ScriptBaseClass.STATUS_PHANTOM:
-                    if ((m_host.GetEffectiveObjectFlags() & (uint)PrimFlags.Phantom) == (uint)PrimFlags.Phantom)
-                    {
-                        return 1;
-                    }
-                    return 0;
-
-                case ScriptBaseClass.STATUS_CAST_SHADOWS:
-                    if ((m_host.GetEffectiveObjectFlags() & (uint)PrimFlags.CastShadows) == (uint)PrimFlags.CastShadows)
-                    {
-                        return 1;
-                    }
-                    return 0;
-
-                case ScriptBaseClass.STATUS_BLOCK_GRAB:
-                    return m_host.BlockGrab ? 1 : 0;
-
-                case ScriptBaseClass.STATUS_BLOCK_GRAB_OBJECT:
-                    return m_host.ParentGroup.BlockGrabOverride ? 1 : 0;
-
-                case ScriptBaseClass.STATUS_DIE_AT_EDGE:
-                    if (m_host.GetDieAtEdge())
-                        return 1;
-                    else
-                        return 0;
-
-                case ScriptBaseClass.STATUS_RETURN_AT_EDGE:
-                    if (m_host.GetReturnAtEdge())
-                        return 1;
-                    else
-                        return 0;
-
-                case ScriptBaseClass.STATUS_ROTATE_X:
-                    // if (m_host.GetAxisRotation(2) != 0)
-                    if (m_host.GetAxisRotation((int)SceneObjectGroup.axisSelect.STATUS_ROTATE_X) != 0)
-                        return 1;
-                    else
-                        return 0;
-
-                case ScriptBaseClass.STATUS_ROTATE_Y:
-                    if (m_host.GetAxisRotation((int)SceneObjectGroup.axisSelect.STATUS_ROTATE_Y) != 0)
-                        return 1;
-                    else
-                        return 0;
-
-                case ScriptBaseClass.STATUS_ROTATE_Z:
-                    if (m_host.GetAxisRotation((int)SceneObjectGroup.axisSelect.STATUS_ROTATE_Z) != 0)
-                        return 1;
-                    else
-                        return 0;
-
-                case ScriptBaseClass.STATUS_SANDBOX:
-                    if (m_host.GetStatusSandbox())
-                        return 1;
-                    else
-                        return 0;
-            }
-            return 0;
+                ScriptBaseClass.STATUS_PHYSICS => (LSL_Integer)(IsPhysical() ? 1 : 0),
+                ScriptBaseClass.STATUS_PHANTOM => (LSL_Integer)((m_host.GetEffectiveObjectFlags() & (uint)PrimFlags.Phantom) != 0 ? 1 : 0),
+                ScriptBaseClass.STATUS_CAST_SHADOWS => (LSL_Integer)((m_host.GetEffectiveObjectFlags() & (uint)PrimFlags.CastShadows) != 0 ? 1 : 0),
+                ScriptBaseClass.STATUS_BLOCK_GRAB => (LSL_Integer)(m_host.BlockGrab ? 1 : 0),
+                ScriptBaseClass.STATUS_BLOCK_GRAB_OBJECT => (LSL_Integer)(m_host.ParentGroup.BlockGrabOverride ? 1 : 0),
+                ScriptBaseClass.STATUS_DIE_AT_EDGE => (LSL_Integer)(m_host.GetDieAtEdge() ? 1 : 0),
+                ScriptBaseClass.STATUS_RETURN_AT_EDGE => (LSL_Integer)(m_host.GetReturnAtEdge() ? 1 : 0),
+                ScriptBaseClass.STATUS_ROTATE_X => (LSL_Integer)(m_host.GetAxisRotation((int)SceneObjectGroup.axisSelect.STATUS_ROTATE_X) != 0 ? 1 : 0),
+                ScriptBaseClass.STATUS_ROTATE_Y => (LSL_Integer)(m_host.GetAxisRotation((int)SceneObjectGroup.axisSelect.STATUS_ROTATE_Y) != 0 ? 1 : 0),
+                ScriptBaseClass.STATUS_ROTATE_Z => (LSL_Integer)(m_host.GetAxisRotation((int)SceneObjectGroup.axisSelect.STATUS_ROTATE_Z) != 0 ? 1 : 0),
+                ScriptBaseClass.STATUS_SANDBOX => (LSL_Integer)(m_host.GetStatusSandbox() ? 1 : 0),
+                _ => (LSL_Integer)0,
+            };
         }
 
         public LSL_Integer llScaleByFactor(double scaling_factor)
@@ -1828,26 +1582,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if(scaling_factor > 1e6)
                 return ScriptBaseClass.FALSE;
 
-            if (group == null || group.IsDeleted || group.inTransit)
+            if (group is null || group.IsDeleted || group.inTransit)
                 return ScriptBaseClass.FALSE;
 
-            if (group.RootPart.PhysActor != null && group.RootPart.PhysActor.IsPhysical)
+            if (group.RootPart.PhysActor is not null && group.RootPart.PhysActor.IsPhysical)
                 return ScriptBaseClass.FALSE;
 
-            if (group.RootPart.KeyframeMotion != null)
+            if (group.RootPart.KeyframeMotion is not null)
                 return ScriptBaseClass.FALSE;
 
-            if(group.GroupResize(scaling_factor))
-                return ScriptBaseClass.TRUE;
-            else
-                return ScriptBaseClass.FALSE;
+            return group.GroupResize(scaling_factor) ? 1 : 0;
         }
 
         public LSL_Float llGetMaxScaleFactor()
         {
             SceneObjectGroup group = m_host.ParentGroup;
 
-            if (group == null || group.IsDeleted || group.inTransit)
+            if (group is null || group.IsDeleted || group.inTransit)
                 return 1.0f;
 
             return (LSL_Float)group.GetMaxGroupResizeScale();
@@ -1857,7 +1608,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             SceneObjectGroup group = m_host.ParentGroup;
 
-            if (group == null || group.IsDeleted || group.inTransit)
+            if (group is null || group.IsDeleted || group.inTransit)
                 return 1.0f;
 
             return (LSL_Float)group.GetMinGroupResizeScale();
@@ -1868,35 +1619,24 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             SetScale(m_host, scale);
         }
 
-        protected void SetScale(SceneObjectPart part, LSL_Vector scale)
+        protected void SetScale(SceneObjectPart part, LSL_Vector lscale)
         {
-            // TODO: this needs to trigger a persistance save as well
-            if (part == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup.IsDeleted)
                 return;
 
-            // First we need to check whether or not we need to clamp the size of a physics-enabled prim
+            Vector3 scale = lscale;
             PhysicsActor pa = part.ParentGroup.RootPart.PhysActor;
             if (pa != null && pa.IsPhysical)
-            {
-                scale.x = Math.Max(World.m_minPhys, Math.Min(World.m_maxPhys, scale.x));
-                scale.y = Math.Max(World.m_minPhys, Math.Min(World.m_maxPhys, scale.y));
-                scale.z = Math.Max(World.m_minPhys, Math.Min(World.m_maxPhys, scale.z));
-            }
+                scale.Clamp(World.m_minPhys, World.m_maxPhys);
             else
-            {
-                // If not physical, then we clamp the scale to the non-physical min/max
-                scale.x = Math.Max(World.m_minNonphys, Math.Min(World.m_maxNonphys, scale.x));
-                scale.y = Math.Max(World.m_minNonphys, Math.Min(World.m_maxNonphys, scale.y));
-                scale.z = Math.Max(World.m_minNonphys, Math.Min(World.m_maxNonphys, scale.z));
-            }
+                scale.Clamp(World.m_minNonphys, World.m_maxNonphys);
 
-            Vector3 tmp = part.Scale;
-            tmp.X = (float)scale.x;
-            tmp.Y = (float)scale.y;
-            tmp.Z = (float)scale.z;
-            part.Scale = tmp;
-            part.ParentGroup.HasGroupChanged = true;
-            part.SendFullUpdateToAllClients();
+            if(scale.NotEqual(part.Scale))
+            {
+                part.Scale = scale;
+                part.ParentGroup.HasGroupChanged = true;
+                part.SendFullUpdateToAllClients();
+            }
         }
 
         public LSL_Vector llGetScale()
@@ -1906,9 +1646,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llSetClickAction(int action)
         {
+            byte old = m_host.ClickAction;
             m_host.ClickAction = (byte)action;
-            m_host.ParentGroup.HasGroupChanged = true;
-            m_host.ScheduleFullUpdate();
+            if(m_host.ClickAction != old)
+            {
+                m_host.ParentGroup.HasGroupChanged = true;
+                m_host.ScheduleFullUpdate();
+            }
             return;
         }
 
@@ -1928,88 +1672,86 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llSetContentType(LSL_Key reqid, LSL_Integer type)
         {
-
             if (m_UrlModule == null)
                 return;
 
-            if(!UUID.TryParse(reqid, out UUID id))
-                return;
-
-            // Make sure the content type is text/plain to start with
-            m_UrlModule.HttpContentType(id, "text/plain");
-
-            // Is the object owner online and in the region
-            ScenePresence agent = World.GetScenePresence(m_host.ParentGroup.OwnerID);
-            if (agent == null || agent.IsChildAgent || agent.IsDeleted)
-                return;  // Fail if the owner is not in the same region
-
-            // Is it the embeded browser?
-            string userAgent = m_UrlModule.GetHttpHeader(id, "user-agent");
-            if(string.IsNullOrEmpty(userAgent))
-                return;
-
-            if (userAgent.IndexOf("SecondLife") < 0)
-                return; // Not the embedded browser
-
-            // Use the IP address of the client and check against the request
-            // seperate logins from the same IP will allow all of them to get non-text/plain as long
-            // as the owner is in the region. Same as SL!
-            string logonFromIPAddress = agent.ControllingClient.RemoteEndPoint.Address.ToString();
-            if (string.IsNullOrEmpty(logonFromIPAddress))
-                return;
-
-            string requestFromIPAddress = m_UrlModule.GetHttpHeader(id, "x-remote-ip");
-            //m_log.Debug("IP from header='" + requestFromIPAddress + "' IP from endpoint='" + logonFromIPAddress + "'");
-            if (requestFromIPAddress == null)
-                return;
-
-            requestFromIPAddress = requestFromIPAddress.Trim();
-
-            // If the request isnt from the same IP address then the request cannot be from the owner
-            if (!requestFromIPAddress.Equals(logonFromIPAddress))
+            if(!UUID.TryParse(reqid, out UUID id) || id.IsZero())
                 return;
 
             switch (type)
             {
                 case ScriptBaseClass.CONTENT_TYPE_HTML:
-                    m_UrlModule.HttpContentType(new UUID(id), "text/html");
+                {
+                    // Make sure the content type is text/plain to start with
+                    m_UrlModule.HttpContentType(id, "text/plain");
+
+                    // Is the object owner online and in the region
+                    ScenePresence agent = World.GetScenePresence(m_host.ParentGroup.OwnerID);
+                    if (agent == null || agent.IsChildAgent || agent.IsDeleted)
+                        return;  // Fail if the owner is not in the same region
+
+                    // Is it the embeded browser?
+                    string userAgent = m_UrlModule.GetHttpHeader(id, "user-agent");
+                    if(string.IsNullOrEmpty(userAgent) || userAgent.IndexOf("SecondLife") < 0)
+                        return; // Not the embedded browser
+
+                    // Use the IP address of the client and check against the request
+                    // seperate logins from the same IP will allow all of them to get non-text/plain as long
+                    // as the owner is in the region. Same as SL!
+                    string logonFromIPAddress = agent.ControllingClient.RemoteEndPoint.Address.ToString();
+                    if (string.IsNullOrEmpty(logonFromIPAddress))
+                        return;
+
+                    string requestFromIPAddress = m_UrlModule.GetHttpHeader(id, "x-remote-ip");
+                    //m_log.Debug("IP from header='" + requestFromIPAddress + "' IP from endpoint='" + logonFromIPAddress + "'");
+                    if (requestFromIPAddress == null)
+                        return;
+
+                    requestFromIPAddress = requestFromIPAddress.Trim();
+
+                    // If the request isnt from the same IP address then the request cannot be from the owner
+                    if (!requestFromIPAddress.Equals(logonFromIPAddress))
+                        return;
+
+                    m_UrlModule.HttpContentType(id, "text/html");
                     break;
+                }
                 case ScriptBaseClass.CONTENT_TYPE_XML:
-                    m_UrlModule.HttpContentType(new UUID(id), "application/xml");
+                    m_UrlModule.HttpContentType(id, "application/xml");
                     break;
                 case ScriptBaseClass.CONTENT_TYPE_XHTML:
-                    m_UrlModule.HttpContentType(new UUID(id), "application/xhtml+xml");
+                    m_UrlModule.HttpContentType(id, "application/xhtml+xml");
                     break;
                 case ScriptBaseClass.CONTENT_TYPE_ATOM:
-                    m_UrlModule.HttpContentType(new UUID(id), "application/atom+xml");
+                    m_UrlModule.HttpContentType(id, "application/atom+xml");
                     break;
                 case ScriptBaseClass.CONTENT_TYPE_JSON:
-                    m_UrlModule.HttpContentType(new UUID(id), "application/json");
+                    m_UrlModule.HttpContentType(id, "application/json");
                     break;
                 case ScriptBaseClass.CONTENT_TYPE_LLSD:
-                    m_UrlModule.HttpContentType(new UUID(id), "application/llsd+xml");
+                    m_UrlModule.HttpContentType(id, "application/llsd+xml");
                     break;
                 case ScriptBaseClass.CONTENT_TYPE_FORM:
-                    m_UrlModule.HttpContentType(new UUID(id), "application/x-www-form-urlencoded");
+                    m_UrlModule.HttpContentType(id, "application/x-www-form-urlencoded");
                     break;
                 case ScriptBaseClass.CONTENT_TYPE_RSS:
-                    m_UrlModule.HttpContentType(new UUID(id), "application/rss+xml");
+                    m_UrlModule.HttpContentType(id, "application/rss+xml");
                     break;
                 default:
-                    m_UrlModule.HttpContentType(new UUID(id), "text/plain");
+                    m_UrlModule.HttpContentType(id, "text/plain");
                     break;
             }
         }
 
-        public void SetTexGen(SceneObjectPart part, int face,int style)
+        public static void SetTexGen(SceneObjectPart part, int face,int style)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
             Primitive.TextureEntry tex = part.Shape.Textures;
             MappingType textype;
             textype = MappingType.Default;
-            if (style == (int)ScriptBaseClass.PRIM_TEXGEN_PLANAR)
+            if (style == ScriptBaseClass.PRIM_TEXGEN_PLANAR)
                 textype = MappingType.Planar;
 
             int nsides = GetNumberOfSides(part);
@@ -2025,10 +1767,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 for (uint i = 0; i < nsides; i++)
                 {
-                    if (tex.FaceTextures[i] != null)
-                    {
+                    if (tex.FaceTextures[i] is not null)
                         tex.FaceTextures[i].TexMapType = textype;
-                    }
                 }
                 tex.DefaultTexture.TexMapType = textype;
                 part.UpdateTextureEntry(tex);
@@ -2036,9 +1776,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
         }
 
-        public void SetGlow(SceneObjectPart part, int face, float glow)
+        public static void SetGlow(SceneObjectPart part, int face, float glow)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
             Primitive.TextureEntry tex = part.Shape.Textures;
@@ -2055,10 +1795,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 for (uint i = 0; i < nsides; i++)
                 {
-                    if (tex.FaceTextures[i] != null)
-                    {
+                    if (tex.FaceTextures[i] is not null)
                         tex.FaceTextures[i].Glow = glow;
-                    }
                 }
                 tex.DefaultTexture.Glow = glow;
                 part.UpdateTextureEntry(tex);
@@ -2066,32 +1804,18 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
         }
 
-        public void SetShiny(SceneObjectPart part, int face, int shiny, Bumpiness bump)
+        public static void SetShiny(SceneObjectPart part, int face, int shiny, Bumpiness bump)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
-
-            Shininess sval = new Shininess();
-
-            switch (shiny)
+            var sval = shiny switch
             {
-            case 0:
-                sval = Shininess.None;
-                break;
-            case 1:
-                sval = Shininess.Low;
-                break;
-            case 2:
-                sval = Shininess.Medium;
-                break;
-            case 3:
-                sval = Shininess.High;
-                break;
-            default:
-                sval = Shininess.None;
-                break;
-            }
-
+                0 => Shininess.None,
+                1 => Shininess.Low,
+                2 => Shininess.Medium,
+                3 => Shininess.High,
+                _ => Shininess.None,
+            };
             int nsides = GetNumberOfSides(part);
 
             Primitive.TextureEntry tex = part.Shape.Textures;
@@ -2107,7 +1831,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 for (uint i = 0; i < nsides; i++)
                 {
-                    if (tex.FaceTextures[i] != null)
+                    if (tex.FaceTextures[i] is not null)
                     {
                         tex.FaceTextures[i].Shiny = sval;
                         tex.FaceTextures[i].Bump = bump;
@@ -2120,9 +1844,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
         }
 
-        public void SetFullBright(SceneObjectPart part, int face, bool bright)
+        public static void SetFullBright(SceneObjectPart part, int face, bool bright)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
              int nsides = GetNumberOfSides(part);
@@ -2139,7 +1863,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 tex.DefaultTexture.Fullbright = bright;
                 for (uint i = 0; i < nsides; i++)
                  {
-                    if(tex.FaceTextures[i] != null)
+                    if(tex.FaceTextures[i] is not null)
                         tex.FaceTextures[i].Fullbright = bright;
                  }
                  part.UpdateTextureEntry(tex);
@@ -2153,7 +1877,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return GetAlpha(m_host, face);
         }
 
-        protected LSL_Float GetAlpha(SceneObjectPart part, int face)
+        protected static LSL_Float GetAlpha(SceneObjectPart part, int face)
         {
             Primitive.TextureEntry tex = part.Shape.Textures;
             int nsides = GetNumberOfSides(part);
@@ -2162,12 +1886,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 int i;
                 double sum = 0.0;
                 for (i = 0 ; i < nsides; i++)
-                    sum += (double)tex.GetFace((uint)i).RGBA.A;
+                    sum += tex.GetFace((uint)i).RGBA.A;
                 return sum;
             }
             if (face >= 0 && face < nsides)
             {
-                return (double)tex.GetFace((uint)face).RGBA.A;
+                return tex.GetFace((uint)face).RGBA.A;
             }
             return 0.0;
         }
@@ -2193,9 +1917,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
         }
 
-        protected void SetAlpha(SceneObjectPart part, double alpha, int face)
+        protected static void SetAlpha(SceneObjectPart part, double alpha, int face)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
             Primitive.TextureEntry tex = part.Shape.Textures;
@@ -2205,7 +1929,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (face >= 0 && face < nsides)
             {
                 texcolor = tex.CreateFace((uint)face).RGBA;
-                texcolor.A = Util.Clip((float)alpha, 0.0f, 1.0f);
+                texcolor.A = Utils.Clamp((float)alpha, 0.0f, 1.0f);
                 tex.FaceTextures[face].RGBA = texcolor;
                 part.UpdateTextureEntry(tex);
                 return;
@@ -2214,20 +1938,20 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 for (int i = 0; i < nsides; i++)
                 {
-                    if (tex.FaceTextures[i] != null)
+                    if (tex.FaceTextures[i] is not null)
                     {
                         texcolor = tex.FaceTextures[i].RGBA;
-                        texcolor.A = Util.Clip((float)alpha, 0.0f, 1.0f);
+                        texcolor.A = Utils.Clamp((float)alpha, 0.0f, 1.0f);
                         tex.FaceTextures[i].RGBA = texcolor;
                     }
                 }
 
                 // In some cases, the default texture can be null, eg when every face
                 // has a unique texture
-                if (tex.DefaultTexture != null)
+                if (tex.DefaultTexture is not null)
                 {
                     texcolor = tex.DefaultTexture.RGBA;
-                    texcolor.A = Util.Clip((float)alpha, 0.0f, 1.0f);
+                    texcolor.A = Utils.Clamp((float)alpha, 0.0f, 1.0f);
                     tex.DefaultTexture.RGBA = texcolor;
                 }
 
@@ -2249,7 +1973,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// <param name="wind"></param>
         /// <param name="tension"></param>
         /// <param name="Force"></param>
-        protected void SetFlexi(SceneObjectPart part, bool flexi, int softness, float gravity, float friction,
+        protected static void SetFlexi(SceneObjectPart part, bool flexi, int softness, float gravity, float friction,
             float wind, float tension, LSL_Vector Force)
         {
             if (part == null)
@@ -2274,7 +1998,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (!pbs.SculptEntry && (pbs.PathCurve == (byte)Extrusion.Straight || pbs.PathCurve == (byte)Extrusion.Flexible))
             {
                 if(flexi)
-                {                 
+                {
                     pbs.PathCurve = (byte)Extrusion.Flexible;
                     if(!sog.IsPhantom)
                     {
@@ -2304,7 +2028,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// <param name="intensity"></param>
         /// <param name="radius"></param>
         /// <param name="falloff"></param>
-        protected void SetPointLight(SceneObjectPart part, bool light, LSL_Vector color, float intensity, float radius, float falloff)
+        protected static void SetPointLight(SceneObjectPart part, bool light, LSL_Vector color, float intensity, float radius, float falloff)
         {
             if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
                 return;
@@ -2314,12 +2038,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (light)
             {
                 pbs.LightEntry = true;
-                pbs.LightColorR = Util.Clip((float)color.x, 0.0f, 1.0f);
-                pbs.LightColorG = Util.Clip((float)color.y, 0.0f, 1.0f);
-                pbs.LightColorB = Util.Clip((float)color.z, 0.0f, 1.0f);
-                pbs.LightIntensity = Util.Clip((float)intensity, 0.0f, 1.0f);
-                pbs.LightRadius = Util.Clip((float)radius, 0.1f, 20.0f);
-                pbs.LightFalloff = Util.Clip((float)falloff, 0.01f, 2.0f);
+                pbs.LightColorR = Utils.Clamp((float)color.x, 0.0f, 1.0f);
+                pbs.LightColorG = Utils.Clamp((float)color.y, 0.0f, 1.0f);
+                pbs.LightColorB = Utils.Clamp((float)color.z, 0.0f, 1.0f);
+                pbs.LightIntensity = Utils.Clamp(intensity, 0.0f, 1.0f);
+                pbs.LightRadius = Utils.Clamp(radius, 0.1f, 20.0f);
+                pbs.LightFalloff = Utils.Clamp(falloff, 0.01f, 2.0f);
             }
             else
             {
@@ -2335,11 +2059,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return GetColor(m_host, face);
         }
 
-        protected LSL_Vector GetColor(SceneObjectPart part, int face)
+        public LSL_Vector GetColor(SceneObjectPart part, int face)
         {
             Primitive.TextureEntry tex = part.Shape.Textures;
             Color4 texcolor;
-            LSL_Vector rgb = new LSL_Vector();
+            LSL_Vector rgb = new();
             int nsides = GetNumberOfSides(part);
 
             if (face == ScriptBaseClass.ALL_SIDES)
@@ -2370,10 +2094,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 return rgb;
             }
-            else
-            {
-                return new LSL_Vector();
-            }
+
+            return LSL_Vector.Zero;
         }
 
         public void llSetTexture(string texture, int face)
@@ -2404,18 +2126,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
                 return;
 
-            UUID textureID = new UUID();
-            bool dotexture = true;
-            if(String.IsNullOrEmpty(texture) || texture == ScriptBaseClass.NULL_KEY)
-                dotexture = false;
-            else
+            UUID textureID = UUID.Zero;
+            bool dotexture = false;
+            if(!string.IsNullOrEmpty(texture) && texture != ScriptBaseClass.NULL_KEY)
             {
                 textureID = ScriptUtils.GetAssetIdFromItemName(m_host, texture, (int)AssetType.Texture);
-                if (textureID.IsZero())
-                {
-                    if (!UUID.TryParse(texture, out textureID))
-                        dotexture = false;
-                }
+                dotexture = textureID.IsNotZero() || 
+                    (UUID.TryParse(texture, out textureID) && textureID.IsNotZero());
             }
 
             Primitive.TextureEntry tex = part.Shape.Textures;
@@ -2467,17 +2184,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
                 return;
 
-            UUID textureID = new UUID();
-
-            textureID = ScriptUtils.GetAssetIdFromItemName(m_host, texture, (int)AssetType.Texture);
+            UUID textureID = ScriptUtils.GetAssetIdFromItemName(m_host, texture, (int)AssetType.Texture);
             if (textureID.IsZero())
             {
-                if (!UUID.TryParse(texture, out textureID))
+                if (!UUID.TryParse(texture, out textureID) || textureID.IsZero())
                     return;
             }
 
             Primitive.TextureEntry tex = part.Shape.Textures;
-            int nsides = GetNumberOfSides(part); 
+            int nsides = GetNumberOfSides(part);
 
             if (face >= 0 && face < nsides)
             {
@@ -2504,14 +2219,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llScaleTexture(double u, double v, int face)
         {
-
             ScaleTexture(m_host, u, v, face);
             ScriptSleep(m_sleepMsOnScaleTexture);
         }
 
-        protected void ScaleTexture(SceneObjectPart part, double u, double v, int face)
+        protected static void ScaleTexture(SceneObjectPart part, double u, double v, int face)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
             Primitive.TextureEntry tex = part.Shape.Textures;
@@ -2530,7 +2244,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 for (int i = 0; i < nsides; i++)
                 {
-                    if (tex.FaceTextures[i] != null)
+                    if (tex.FaceTextures[i] is not null)
                     {
                         tex.FaceTextures[i].RepeatU = (float)u;
                         tex.FaceTextures[i].RepeatV = (float)v;
@@ -2549,9 +2263,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             ScriptSleep(m_sleepMsOnOffsetTexture);
         }
 
-        protected void OffsetTexture(SceneObjectPart part, double u, double v, int face)
+        protected static void OffsetTexture(SceneObjectPart part, double u, double v, int face)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
             Primitive.TextureEntry tex = part.Shape.Textures;
@@ -2570,7 +2284,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 for (int i = 0; i < nsides; i++)
                 {
-                    if (tex.FaceTextures[i] != null)
+                    if (tex.FaceTextures[i] is not null)
                     {
                         tex.FaceTextures[i].OffsetU = (float)u;
                         tex.FaceTextures[i].OffsetV = (float)v;
@@ -2589,9 +2303,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             ScriptSleep(m_sleepMsOnRotateTexture);
         }
 
-        protected void RotateTexture(SceneObjectPart part, double rotation, int face)
+        protected static void RotateTexture(SceneObjectPart part, double rotation, int face)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
             Primitive.TextureEntry tex = part.Shape.Textures;
@@ -2609,7 +2323,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 for (int i = 0; i < nsides; i++)
                 {
-                    if (tex.FaceTextures[i] != null)
+                    if (tex.FaceTextures[i] is not null)
                     {
                         tex.FaceTextures[i].Rotation = (float)rotation;
                     }
@@ -2625,40 +2339,31 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return GetTexture(m_host, face);
         }
 
-        protected LSL_String GetTexture(SceneObjectPart part, int face)
+        protected static LSL_String GetTexture(SceneObjectPart part, int face)
         {
+            if (face == ScriptBaseClass.ALL_SIDES)
+                face = 0;
+            else if (face < 0)
+                return ScriptBaseClass.NULL_KEY;
+
             Primitive.TextureEntry tex = part.Shape.Textures;
             int nsides = GetNumberOfSides(part);
-
-            if (face == ScriptBaseClass.ALL_SIDES)
-            {
-                face = 0;
-            }
-
-            if (face >= 0 && face < nsides)
-            {
-                Primitive.TextureEntryFace texface;
-                texface = tex.GetFace((uint)face);
-                string texture = texface.TextureID.ToString();
-
-                lock (part.TaskInventory)
-                {
-                    foreach (KeyValuePair<UUID, TaskInventoryItem> inv in part.TaskInventory)
-                    {
-                        if (inv.Value.AssetID == texface.TextureID)
-                        {
-                            texture = inv.Value.Name.ToString();
-                            break;
-                        }
-                    }
-                }
-
-                return texture;
-            }
-            else
-            {
+            if (face >= nsides)
                 return ScriptBaseClass.NULL_KEY;
+
+            Primitive.TextureEntryFace texface;
+            texface = tex.GetFace((uint)face);
+
+            lock (part.TaskInventory)
+            {
+                foreach (KeyValuePair<UUID, TaskInventoryItem> inv in part.TaskInventory)
+                {
+                    if (inv.Value.AssetID.Equals(texface.TextureID))
+                        return inv.Value.Name.ToString();
+                }
             }
+
+            return texface.TextureID.ToString();
         }
 
         public void llSetPos(LSL_Vector pos)
@@ -2713,7 +2418,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             // we're only checking prim limits if it's moving to a different parcel under the assumption that if the object got onto the parcel without exceeding the prim limits.
 
-            bool sameParcel = here.GlobalID == there.GlobalID;
+            bool sameParcel = here.GlobalID.Equals(there.GlobalID);
 
             if (!sameParcel && !World.Permissions.CanRezObject(
                 m_host.ParentGroup.PrimCount, m_host.ParentGroup.OwnerID, pos))
@@ -2773,7 +2478,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             SceneObjectGroup grp = part.ParentGroup;
             if (grp == null || grp.IsDeleted || grp.inTransit)
                 return;
- 
+
             LSL_Vector currentPos = GetPartLocalPos(part);
             LSL_Vector toPos = GetSetPosTarget(part, targetPos, currentPos, adjust);
 
@@ -2803,28 +2508,20 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return GetPartLocalPos(m_host);
         }
 
-        protected LSL_Vector GetPartLocalPos(SceneObjectPart part)
+        protected static LSL_Vector GetPartLocalPos(SceneObjectPart part)
         {
-            Vector3 pos;
             if (part.IsRoot)
             {
                 if (part.ParentGroup.IsAttachment)
-                    pos = part.AttachedPos;
-                else
-                    pos = part.AbsolutePosition;
-            }
-            else
-            {
-                pos = part.OffsetPosition;
-            }
+                    return new LSL_Vector(part.AttachedPos);
 
-            //m_log.DebugFormat("[LSL API]: Returning {0} in GetPartLocalPos()", pos);
-            return new LSL_Vector(pos);
+                return new LSL_Vector(part.AbsolutePosition);
+            }
+            return new LSL_Vector(part.OffsetPosition);
         }
 
         public void llSetRot(LSL_Rotation rot)
         {
-
             // try to let this work as in SL...
             if (m_host.ParentID == 0 || (m_host.ParentGroup != null && m_host == m_host.ParentGroup.RootPart))
             {
@@ -2850,7 +2547,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             ScriptSleep(m_sleepMsOnSetLocalRot);
         }
 
-        protected void SetRot(SceneObjectPart part, Quaternion rot)
+        protected static void SetRot(SceneObjectPart part, Quaternion rot)
         {
             if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
                 return;
@@ -2893,6 +2590,34 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     }
                 }
             }
+        }
+
+        public void llSetAgentRot( LSL_Rotation rot, LSL_Integer flags )
+        {
+            if (m_item.PermsGranter.IsZero())
+                return;
+
+            if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TRIGGER_ANIMATION) == 0)
+            {
+                Error("llSetAgentRot","PERMISSION_TRIGGER_ANIMATION permission not set");
+                return;
+            }
+
+            ScenePresence sp = World.GetScenePresence(m_item.PermsGranter);
+            if(sp is null || sp.ParentID != 0)
+                return;
+
+            Quaternion sprot = new(0,0,(float)rot.z,(float)rot.s);
+            sprot.Normalize();
+            sp.AllowMovement = false;
+            sp.Rotation = sprot;
+            sp.UpdateFlags |= (uint)PrimFlags.DieAtEdge;
+            sp.SendAvatarDataToAgentNF(sp);
+            sp.SendAgentTerseUpdate(sp);
+            sp.UpdateFlags &= ~(uint)PrimFlags.DieAtEdge;
+            sp.SendAvatarDataToAgentNF(sp);
+            sp.AllowMovement = true;
+            //sp.SendTerseUpdateToAllClients();
         }
 
         /// <summary>
@@ -2969,10 +2694,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return GetPartLocalRot(m_host);
         }
 
-        private LSL_Rotation GetPartLocalRot(SceneObjectPart part)
+        private static LSL_Rotation GetPartLocalRot(SceneObjectPart part)
         {
-            Quaternion rot = part.RotationOffset;
-            return new LSL_Rotation(rot.X, rot.Y, rot.Z, rot.W);
+            return new LSL_Rotation(part.RotationOffset);
         }
 
         public void llSetForce(LSL_Vector force, int local)
@@ -2989,15 +2713,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Vector llGetForce()
         {
-            LSL_Vector force = new LSL_Vector(0.0, 0.0, 0.0);
-
-
             if (!m_host.ParentGroup.IsDeleted)
-            {
-                force = m_host.ParentGroup.RootPart.GetForce();
-            }
+                return m_host.ParentGroup.RootPart.GetForce();
 
-            return force;
+            return LSL_Vector.Zero;
         }
 
         public void llSetVelocity(LSL_Vector vel, int local)
@@ -3046,7 +2765,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (v.Length() > 20000.0f)
             {
                 v.Normalize();
-                v = v * 20000.0f;
+                v *= 20000.0f;
             }
             m_host.ApplyImpulse(v, local != 0);
         }
@@ -3118,21 +2837,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Float llGetTime()
         {
-            double ScriptTime = Util.GetTimeStampMS() - m_timer;
-            return (float)Math.Round((ScriptTime / 1000.0), 3);
+            double ScriptTime = Util.GetTimeStamp() - m_timer;
+            return Math.Round(ScriptTime, 3);
         }
 
         public void llResetTime()
         {
-            m_timer = Util.GetTimeStampMS();
+            m_timer = Util.GetTimeStamp();
         }
 
         public LSL_Float llGetAndResetTime()
         {
-            double now = Util.GetTimeStampMS();
+            double now = Util.GetTimeStamp();
             double ScriptTime = now - m_timer;
             m_timer = now;
-            return (float)Math.Round((ScriptTime / 1000.0), 3);
+            return Math.Round(ScriptTime, 3);
         }
 
         public void llSound(string sound, double volume, int queue, int loop)
@@ -3149,56 +2868,96 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return;
 
             UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
-            if(soundID.IsZero())
+            if(soundID.IsNotZero())
+                m_SoundModule.SendSound(m_host, soundID, volume, false, 0, false, false);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void llLinkPlaySound(LSL_Integer linknumber, string sound, double volume)
+        {
+            llLinkPlaySound(linknumber, sound, volume, 0);
+        }
+
+        public void llLinkPlaySound(LSL_Integer linknumber, string sound, double volume, LSL_Integer flags)
+        {
+            if (m_SoundModule is null)
+                return;
+            if (m_host.ParentGroup is null || m_host.ParentGroup.IsDeleted)
                 return;
 
-            // send the sound, once, to all clients in range           
-            m_SoundModule.SendSound(m_host.UUID, soundID, volume, false, 0, false, false);
+            UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
+            if (soundID.IsZero())
+                return;
+
+            List<SceneObjectPart> parts = GetLinkParts(m_host, linknumber.value);
+            if (parts.Count == 0)
+                return;
+
+            switch (flags)
+            {
+                case ScriptBaseClass.SOUND_PLAY: // play
+                    foreach (SceneObjectPart sop in parts)
+                        m_SoundModule.SendSound(sop, soundID, volume, false, 0, false, false);
+                    break;
+                case ScriptBaseClass.SOUND_LOOP: // loop
+                    foreach (SceneObjectPart sop in parts)
+                        m_SoundModule.LoopSound(sop, soundID, volume, false, false);
+                    break;
+                case ScriptBaseClass.SOUND_TRIGGER: //trigger
+                    foreach (SceneObjectPart sop in parts)
+                        m_SoundModule.SendSound(sop, soundID, volume, true, 0, false, false);
+                    break;
+                case ScriptBaseClass.SOUND_SYNC: // play slave
+                    foreach (SceneObjectPart sop in parts)
+                        m_SoundModule.SendSound(sop, soundID, volume, false, 0, true, false);
+                    break;
+                case ScriptBaseClass.SOUND_SYNC | ScriptBaseClass.SOUND_LOOP: // loop slave
+                    foreach (SceneObjectPart sop in parts)
+                        m_SoundModule.LoopSound(sop, soundID, volume, false, true);
+                    break;
+            }
         }
 
         public void llLoopSound(string sound, double volume)
         {
 
-            if (m_SoundModule == null)
+            if (m_SoundModule is null)
                 return;
 
             UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
-            if(soundID == UUID.Zero)
+            if(soundID.IsZero())
                 return;
 
-            m_SoundModule.LoopSound(m_host.UUID, soundID, volume, false,false);
+            m_SoundModule.LoopSound(m_host, soundID, volume, false, false);
         }
 
         public void llLoopSoundMaster(string sound, double volume)
         {
-
-            if (m_SoundModule == null)
+            if (m_SoundModule is null)
                 return;
 
             UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
             if(soundID.IsZero())
                 return;
 
-            m_SoundModule.LoopSound(m_host.UUID, soundID, volume, true, false);
+            m_SoundModule.LoopSound(m_host, soundID, volume, true, false);
         }
 
         public void llLoopSoundSlave(string sound, double volume)
         {
-
-            if (m_SoundModule == null)
+            if (m_SoundModule is null)
                 return;
 
             UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
             if(soundID.IsZero())
                 return;
 
-            m_SoundModule.LoopSound(m_host.UUID, soundID, volume, false, true);
+            m_SoundModule.LoopSound(m_host, soundID, volume, false, true);
         }
 
         public void llPlaySoundSlave(string sound, double volume)
         {
-
-            if (m_SoundModule == null)
+            if (m_SoundModule is null)
                 return;
 
             UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
@@ -3206,13 +2965,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return;
 
             // send the sound, once, to all clients in range
-            m_SoundModule.SendSound(m_host.UUID, soundID, volume, false, 0, true, false);
+            m_SoundModule.SendSound(m_host, soundID, volume, false, 0, true, false);
         }
 
         public void llTriggerSound(string sound, double volume)
         {
-
-            if (m_SoundModule == null)
+            if (m_SoundModule is null)
                 return;
 
             UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
@@ -3220,27 +2978,33 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return;
 
             // send the sound, once, to all clients in rangeTrigger or play an attached sound in this part's inventory.
-            m_SoundModule.SendSound(m_host.UUID, soundID, volume, true, 0, false, false);
+            m_SoundModule.SendSound(m_host, soundID, volume, true, 0, false, false);
         }
 
         public void llStopSound()
         {
+            m_SoundModule?.StopSound(m_host);
+        }
 
-            if (m_SoundModule != null)
-                m_SoundModule.StopSound(m_host.UUID);
+        public void llLinkStopSound(LSL_Integer linknumber)
+        {
+            if (m_SoundModule is not null)
+            {
+                foreach(SceneObjectPart sop in GetLinkParts(linknumber))
+                    m_SoundModule.StopSound(sop);
+            }
         }
 
         public void llPreloadSound(string sound)
         {
-
-            if (m_SoundModule == null)
+            if (m_SoundModule is null)
                 return;
 
             UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
             if(soundID.IsZero())
                 return;
 
-            m_SoundModule.PreloadSound(m_host.UUID, soundID);
+            m_SoundModule.PreloadSound(m_host, soundID);
             ScriptSleep(m_sleepMsOnPreloadSound);
         }
 
@@ -3252,7 +3016,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// </summary>
         public LSL_String llGetSubString(string src, int start, int end)
         {
-
             // Normalize indices (if negative).
             // After normlaization they may still be
             // negative, but that is now relative to
@@ -3287,10 +3050,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 if (start < 0)
                 {
-                    return src.Substring(0,end+1);
+                    return src[..(end + 1)];
                 }
                 // Both indices are positive
-                return src.Substring(start, (end + 1) - start);
+                return src[start..(end + 1)];
             }
 
             // Inverted substring (end < start)
@@ -3316,7 +3079,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 {
                     if (start < src.Length)
                     {
-                        return src.Substring(start);
+                        return src[start..];
                     }
                     else
                     {
@@ -3327,11 +3090,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 {
                     if (start < src.Length)
                     {
-                        return src.Substring(0, end + 1) + src.Substring(start);
+                        return src[..(end + 1)] + src[start..];
                     }
                     else
                     {
-                        return src.Substring(0, end + 1);
+                        return src[..(end + 1)];
                     }
                 }
             }
@@ -3426,19 +3189,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         // this is actually wrong. according to SL wiki, this function should not support negative indexes.
         public LSL_String llInsertString(string dest, int index, string src)
         {
+            if(string.IsNullOrEmpty(src))
+                return dest;
+
             // Normalize indices (if negative).
             // After normalization they may still be
             // negative, but that is now relative to
             // the start, rather than the end, of the
             // sequence.
+
             char c;
             if (index < 0)
             {
-                index = dest.Length+index;
+                index = dest.Length + index;
 
                 // Negative now means it is less than the lower
                 // bound of the string.
-                if(index > 0)
+                if(index >= 0 && index < dest.Length)
                 {
                     c = dest[index];
                     if (c >= 0xDC00 && c <= 0xDFFF)
@@ -3447,11 +3214,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 if (index < 0)
                 {
-                    return src+dest;
+                    return src + dest;
                 }
 
             }
-            else
+            else if(index < dest.Length)
             {
                 c = dest[index];
                 if (c >= 0xDC00 && c <= 0xDFFF)
@@ -3468,7 +3235,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             // be assigned to the first character of the inserted string.
             // So unlike the other string operations, we do not add one
             // to get the correct string length.
-            return dest.Substring(0, index) + src + dest.Substring(index);
+            return dest[..index] + src + dest[index..];
 
         }
 
@@ -3484,7 +3251,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Integer llGiveMoney(LSL_Key destination, LSL_Integer amount)
         {
-
             if (m_item.PermsGranter.IsZero())
                 return 0;
 
@@ -3494,26 +3260,24 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return 0;
             }
 
-            UUID toID = new UUID();
-
-            if (!UUID.TryParse(destination, out toID))
+            if (!UUID.TryParse(destination, out UUID toID))
             {
                 Error("llGiveMoney", "Bad key in llGiveMoney");
                 return 0;
             }
 
             IMoneyModule money = World.RequestModuleInterface<IMoneyModule>();
-            if (money == null)
+            if (money is null)
             {
                 NotImplemented("llGiveMoney");
                 return 0;
             }
 
-            Action<string> act = dontcare =>
+            void act(string _)
             {
                 money.ObjectGiveMoney(m_host.ParentGroup.RootPart.UUID, m_host.ParentGroup.RootPart.OwnerID,
-                                        toID, amount,UUID.Zero, out string reason);
-            };
+                                        toID, amount, UUID.Zero, out _);
+            }
 
             m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
             return 0;
@@ -3577,7 +3341,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 List<SceneObjectGroup> new_groups = World.RezObject(m_host, item, pos, wrot, vel, param, atRoot);
 
                 // If either of these are null, then there was an unknown error.
-                if (new_groups == null)
+                if (new_groups == null || new_groups.Count == 0)
                     return;
 
                 bool notAttachment = !m_host.ParentGroup.IsAttachment;
@@ -3593,18 +3357,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             "object_rez", new Object[] {
                             new LSL_String(
                             group.RootPart.UUID.ToString()) },
-                            new DetectParams[0]));
+                            Array.Empty<DetectParams>()));
 
                     if (notAttachment)
                     {
-                        float groupmass = group.GetMass();
-
                         PhysicsActor pa = group.RootPart.PhysActor;
 
                         //Recoil.
                         if (pa != null && pa.IsPhysical && !((Vector3)vel).IsZero())
                         {
-                            Vector3 recoil = -vel * groupmass * m_recoilScaleFactor;
+                            Vector3 recoil = -vel * group.GetMass() * m_recoilScaleFactor;
                             if (!recoil.IsZero())
                             {
                                 llApplyImpulse(recoil, 0);
@@ -3623,8 +3385,519 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             doObjectRez(inventory, pos, vel, rot, param, false);
         }
 
+        public LSL_Key llRezObjectWithParams(string inventory, LSL_List lparam)
+        {
+            /* flags not supported
+             * REZ_FLAG_DIE_ON_NOENTRY
+             * REZ_FLAG_NO_COLLIDE_OWNER
+             * REZ_FLAG_NO_COLLIDE_FAMILY
+             *
+             * parameters not supported
+             * REZ_ACCEL
+             * REZ_DAMAGE
+             * REZ_DAMAGE_TYPE
+             * REZ_OMEGA only does viewer side lltargetomega
+             */
+
+            if (string.IsNullOrEmpty(inventory))
+                return LSL_Key.NullKey;
+
+            TaskInventoryItem item = m_host.Inventory.GetInventoryItem(inventory);
+            if (item == null)
+            {
+               Error("llRezObjectWithParams", "Can't find object '" + inventory + "'");
+               return LSL_Key.NullKey;
+            }
+
+            if (item.InvType != (int)InventoryType.Object)
+            {
+               Error("llRezObjectWithParams", "Can't create requested object; object is missing from database");
+               return LSL_Key.NullKey;
+            }
+
+            int flags = 0;
+            Vector3 pos = Vector3.Zero;
+            Vector3 vel = Vector3.Zero;
+            Quaternion rot = Quaternion.Identity;
+            Vector3 acel = Vector3.Zero;
+            Vector3 omega = Vector3.Zero;
+            float omegaSpin = 0;
+            float omegaGain = 0;
+
+            float damage = 0;
+
+            string sound = null;
+            float soundVol = 0;
+            bool  soundLoop = false;
+
+            string collisionSound = null;
+            float CollisionSoundVol = 0;
+
+            int param = 0;
+
+            Vector3 lockAxis = Vector3.Zero;
+
+            string stringparam = null;
+            bool atRoot = false;
+
+            if(lparam != null && lparam.Length > 0)
+            {
+                try
+                {
+                    int idx = 0;
+                    while (idx < lparam.Length)
+                    {
+                        int rezrelative = 0;
+                        int code = lparam.GetIntegerItem(idx++);
+                        switch(code)
+                        {
+                            case ScriptBaseClass.REZ_PARAM:
+                                try
+                                {
+                                    param = lparam.GetIntegerItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must a integer");
+                                }
+                                break;
+
+                            case ScriptBaseClass.REZ_FLAGS:
+                                try
+                                {
+                                    flags = lparam.GetIntegerItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must a integer");
+                                }
+                                break;
+
+                            case ScriptBaseClass.REZ_POS:
+                                try
+                                {
+                                    pos = lparam.GetVector3Item(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be vector");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    rezrelative = lparam.GetIntegerItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be integer");
+                                }
+
+                                idx++;
+                                int rezAtRot = 0;
+                                try
+                                {
+                                    rezAtRot = lparam.GetIntegerItem(idx);
+                                    atRoot = rezAtRot != 0;
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be integer");
+                                }
+
+                                if(rezrelative != 0)
+                                {
+                                    if(pos.LengthSquared() > m_Script10mDistanceSquare)
+                                        return LSL_Key.NullKey;
+                                    pos += m_host.GetWorldPosition();
+                                }
+                                else if ((pos - m_host.GetWorldPosition()).LengthSquared() > m_Script10mDistanceSquare)
+                                    return LSL_Key.NullKey;
+
+                                break;
+
+                            case ScriptBaseClass.REZ_ROT:
+                                try
+                                {
+                                    rot = lparam.GetQuaternionItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be rotation");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    rezrelative = lparam.GetIntegerItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be integer");
+                                }
+
+                                if(rezrelative > 0)
+                                    rot *= m_host.GetWorldRotation();
+
+                                rot.Normalize();
+                                break;
+
+                            case ScriptBaseClass.REZ_VEL:
+                                try
+                                {
+                                    vel = lparam.GetVector3Item(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be vector");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    rezrelative = lparam.GetIntegerItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be integer");
+                                }
+
+                                idx++;
+                                int addVel = 0;
+                                try
+                                {
+                                    addVel = lparam.GetIntegerItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be integer");
+                                }
+
+                                if(rezrelative > 0)
+                                    vel *= m_host.GetWorldRotation();
+                                if(addVel > 0)
+                                    vel += m_host.ParentGroup.Velocity;
+
+                                break;
+
+                            case ScriptBaseClass.REZ_ACCEL:
+                                try
+                                {
+                                    acel = lparam.GetVector3Item(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be vector");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    rezrelative = lparam.GetIntegerItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be integer");
+                                }
+
+                                break;
+
+                            case ScriptBaseClass.REZ_OMEGA:
+                                try
+                                {
+                                    omega = lparam.GetVector3Item(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be vector");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    rezrelative = lparam.GetIntegerItem(idx);
+                                    if(rezrelative > 0)
+                                        omega *= m_host.GetWorldRotation();
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be integer");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    omegaSpin = lparam.GetFloatItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be float");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    omegaGain = lparam.GetFloatItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be float");
+                                }
+
+                                break;
+
+                            case ScriptBaseClass.REZ_DAMAGE:
+                                try
+                                {
+                                    damage = lparam.GetFloatItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be float");
+                                }
+                                break;
+
+                            case ScriptBaseClass.REZ_SOUND:
+                                try
+                                {
+                                    sound = lparam.GetStringItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be string");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    soundVol = lparam.GetFloatItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be float");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    soundLoop = lparam.GetIntegerItem(idx) > 0;
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be integer");
+                                }
+                                break;
+
+                            case ScriptBaseClass.REZ_SOUND_COLLIDE:
+                                try
+                                {
+                                    collisionSound = lparam.GetStringItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be string");
+                                }
+
+                                idx++;
+                                try
+                                {
+                                    CollisionSoundVol = lparam.GetFloatItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be float");
+                                }
+                                break;
+
+                            case ScriptBaseClass.REZ_LOCK_AXES:
+                                try
+                                {
+                                    lockAxis = lparam.GetVector3Item(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be vector");
+                                }
+                                break;
+                            case ScriptBaseClass.REZ_DAMAGE_TYPE:
+                                try
+                                {
+                                    int damageType = lparam.GetIntegerItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be integer");
+                                }
+                                break;
+
+                            case ScriptBaseClass.REZ_PARAM_STRING:
+                                try
+                                {
+                                    stringparam = lparam.GetStringItem(idx);
+                                }
+                                catch (InvalidCastException)
+                                {
+                                    throw new InvalidCastException($"arg #{idx} must be string");
+                                }
+
+                                _ = Utils.osUTF8GetBytesCount(stringparam, 1024, out int maxsourcelen);
+                                if(maxsourcelen < stringparam.Length)
+                                    stringparam = stringparam[..maxsourcelen];
+                                break;
+
+                            default:
+                                Error("llRezObjectWithParams", $"Unknown parameter {code} at {idx}");
+                                return LSL_Key.NullKey;
+                        }
+                        idx++;
+                    }
+                }
+                catch (Exception e)
+                {
+                    Error("llRezObjectWithParams", "error " + e.Message);
+                    return LSL_Key.NullKey;
+                }
+            }
+
+            UUID newID = UUID.Random();
+
+            Util.FireAndForget(x =>
+            {
+                SceneObjectGroup sog = m_host.Inventory.GetSingleRezReadySceneObject(item, m_host.OwnerID, m_host.GroupID);
+                if(sog is null)
+                    return;
+
+                int totalPrims  = sog.PrimCount;
+
+                if (!World.Permissions.CanRezObject(totalPrims, m_host.OwnerID, pos))
+                    return;
+
+                if (!World.Permissions.BypassPermissions())
+                {
+                    if ((item.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
+                        m_host.Inventory.RemoveInventoryItem(item.ItemID);
+                }
+
+                //  position adjust
+                if (!atRoot && totalPrims > 1) // nothing to do on a single prim
+                {
+                    pos -= sog.GetGeometricCenter() * rot;
+                }
+
+                if (sog.IsAttachment == false && sog.RootPart.Shape.State != 0)
+                {
+                    sog.RootPart.AttachedPos = sog.AbsolutePosition;
+                    sog.RootPart.Shape.LastAttachPoint = (byte)sog.AttachmentPoint;
+                }
+
+                sog.RezzerID = m_host.ParentGroup.RootPart.UUID;
+                sog.UUID = newID;
+
+                // We can only call this after adding the scene object, since the scene object references the scene
+                // to find out if scripts should be activated at all.
+ 
+                SceneObjectPart groot = sog.RootPart;
+
+                if(groot.PhysActor != null)
+                    groot.PhysActor.Building = true;
+
+                // objects rezzed with this method are die_at_edge by default.
+                groot.SetDieAtEdge(true);
+
+                if((flags & ScriptBaseClass.REZ_FLAG_TEMP) != 0)
+                    groot.AddFlag(PrimFlags.TemporaryOnRez);
+                else 
+                    groot.RemFlag(PrimFlags.TemporaryOnRez);
+
+                if(!sog.IsVolumeDetect && (flags & ScriptBaseClass.REZ_FLAG_PHYSICAL) != 0)
+                {
+                    groot.KeyframeMotion?.Stop();
+                    groot.KeyframeMotion = null;
+                    groot.AddFlag(PrimFlags.Physics);
+                }
+                else
+                    groot.RemFlag(PrimFlags.Physics);
+
+                if((flags & ScriptBaseClass.REZ_FLAG_PHANTOM) != 0)
+                    groot.AddFlag(PrimFlags.Phantom);
+                else if (!sog.IsVolumeDetect)
+                    groot.RemFlag(PrimFlags.Phantom);
+
+                sog.BlockGrabOverride = (flags & ScriptBaseClass.REZ_FLAG_BLOCK_GRAB_OBJECT) != 0;
+
+                if(groot.PhysActor != null)
+                    groot.PhysActor.Building = false;
+
+                sog.RezStringParameter = stringparam;
+
+                sog.InvalidateEffectivePerms();
+                if(omegaGain > 1e-6)
+                {
+                    groot.UpdateAngularVelocity(omega * omegaSpin);
+                }
+
+                if(lockAxis.IsNotZero())
+                {
+                    byte axislock = 0;
+                    if(lockAxis.X != 0)
+                        axislock = 2;
+                    if(lockAxis.Y != 0)
+                        axislock |= 4;
+                    if(lockAxis.X != 0)
+                        axislock |= 8;
+                    groot.RotationAxisLocks = axislock;
+                }
+
+                if(collisionSound != null)
+                {
+                    UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, collisionSound, AssetType.Sound);
+                    if(soundID.IsNotZero())
+                    {
+                        groot.CollisionSoundType = 1;
+                        groot.CollisionSoundVolume = CollisionSoundVol;
+                        groot.CollisionSound = soundID;
+                    }
+                    else
+                        groot.CollisionSoundType = -1;
+                }
+
+                World.AddNewSceneObject(sog, true, pos, rot, vel);
+
+                sog.CreateScriptInstances(param, true, m_ScriptEngine.ScriptEngineName, 3);
+                sog.ResumeScripts();
+
+                sog.ScheduleGroupForUpdate(PrimUpdateFlags.FullUpdatewithAnimMatOvr);
+
+                m_ScriptEngine.PostObjectEvent(m_host.LocalId, new EventParams(
+                        "object_rez",
+                        [
+                            new LSL_String(groot.UUID.ToString())
+                        ],
+                        Array.Empty<DetectParams>()));
+
+                if(soundVol > 0 && !string.IsNullOrEmpty(sound) && m_SoundModule is not null)
+                {
+                    UUID soundID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound);
+                    if(soundID.IsNotZero())
+                    {
+                        if(soundLoop)
+                            m_SoundModule.LoopSound(groot, soundID, soundVol, false, false);
+                        else
+                            m_SoundModule.SendSound(groot, soundID, soundVol, false, 0, false, false);
+                    }
+                }
+
+            }, null, "LSL_Api.ObjectRezWithParam");
+
+            ScriptSleep(m_sleepMsOnRezAtRoot);
+            return new(newID.ToString());
+        }
+
         public void llLookAt(LSL_Vector target, double strength, double damping)
         {
+            SceneObjectGroup sog = m_host.ParentGroup;
+            if (sog is null || sog.IsDeleted)
+                return;
 
             // Get the normalized vector to the target
             LSL_Vector from = llGetPos();
@@ -3632,12 +3905,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
              // normalized direction to target
             LSL_Vector dir = llVecNorm(target - from);
 
-            // use vertical to help compute left axis
-//            LSL_Vector up = new LSL_Vector(0.0, 0.0, 1.0);
-            // find normalized left axis parallel to horizon
-//            LSL_Vector left = llVecNorm(LSL_Vector.Cross(up, dir));
-
-            LSL_Vector left = new LSL_Vector(-dir.y, dir.x, 0.0f);
+            LSL_Vector left = new(-dir.y, dir.x, 0.0f);
             left = llVecNorm(left);
             // make up orthogonal to left and dir
             LSL_Vector up  = LSL_Vector.Cross(dir, left);
@@ -3645,10 +3913,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             // compute rotation based on orthogonal axes
             // and rotate so Z points to target with X below horizont
             LSL_Rotation rot = new LSL_Rotation(0.0, 0.707107, 0.0, 0.707107) * llAxes2Rot(dir, left, up);
-
-            SceneObjectGroup sog = m_host.ParentGroup;
-            if(sog == null || sog.IsDeleted)
-                return;
 
             if (!sog.UsesPhysics || sog.IsAttachment)
             {
@@ -3692,32 +3956,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Float llGetMass()
         {
-
             if (m_host.ParentGroup.IsAttachment)
             {
                 ScenePresence attachedAvatar = World.GetScenePresence(m_host.ParentGroup.AttachedAvatar);
-
-                if (attachedAvatar != null)
-                {
-                    return attachedAvatar.GetMass();
-                }
-                else
-                {
-                    return 0;
-                }
+                return attachedAvatar is null ? 0 : attachedAvatar.GetMass();
             }
             else
-            {
-                // new SL always returns object mass
-//                if (m_host.IsRoot)
-//                {
-                    return m_host.ParentGroup.GetMass();
-//                }
-//                else
-//                {
-//                    return m_host.GetMass();
-//                }
-            }
+                return m_host.ParentGroup.GetMass();
         }
 
         public LSL_Float llGetMassMKS()
@@ -3727,11 +3972,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llCollisionFilter(LSL_String name, LSL_Key id, LSL_Integer accept)
         {
-            UUID.TryParse(id, out UUID objectID);
+            _ = UUID.TryParse(id, out UUID objectID);
             if(objectID.IsZero())
-                m_host.SetCollisionFilter(accept != 0, name.m_string.ToLower(System.Globalization.CultureInfo.InvariantCulture), string.Empty);
+                m_host.SetCollisionFilter(accept != 0, name.m_string.ToLower(CultureInfo.InvariantCulture), string.Empty);
             else
-                m_host.SetCollisionFilter(accept != 0, name.m_string.ToLower(System.Globalization.CultureInfo.InvariantCulture), objectID.ToString());
+                m_host.SetCollisionFilter(accept != 0, name.m_string.ToLower(CultureInfo.InvariantCulture), objectID.ToString());
         }
 
         public void llTakeControls(int controls, int accept, int pass_on)
@@ -3773,8 +4018,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llReleaseURL(string url)
         {
-            if (m_UrlModule != null)
-                m_UrlModule.ReleaseURL(url);
+            m_UrlModule?.ReleaseURL(url);
         }
 
         /// <summary>
@@ -3848,13 +4092,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (!World.TryGetScenePresence(m_item.PermsGranter, out ScenePresence target))
                 return;
 
-            if (target.UUID != grp.OwnerID)
+            if (target.UUID.NotEqual(grp.OwnerID))
             {
                 uint effectivePerms = grp.EffectiveOwnerPerms;
 
                 if ((effectivePerms & (uint)PermissionMask.Transfer) == 0)
                     return;
 
+                UUID permsgranter = m_item.PermsGranter;
+                int permsmask = m_item.PermsMask;
                 grp.SetOwner(target.UUID, target.ControllingClient.ActiveGroupId);
 
                 if (World.Permissions.PropagatePermissions())
@@ -3867,6 +4113,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     }
                     grp.InvalidateEffectivePerms();
                 }
+
+                m_item.PermsMask = permsmask;
+                m_item.PermsGranter = permsgranter;
 
                 grp.RootPart.ObjectSaleType = 0;
                 grp.RootPart.SalePrice = 10;
@@ -3908,62 +4157,37 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return m_host.OwnerID.ToString();
         }
 
-        public void llInstantMessage(string user, string message)
+        public void llInstantMessage(string userKey, string message)
         {
-            if (!UUID.TryParse(user, out UUID result) || result.IsZero())
+            if (m_TransferModule == null || String.IsNullOrEmpty(message))
+                return;
+
+           if (!UUID.TryParse(userKey, out UUID userID) || userID.IsZero())
             {
                 Error("llInstantMessage","An invalid key  was passed to llInstantMessage");
                 ScriptSleep(2000);
                 return;
             }
 
-            // We may be able to use ClientView.SendInstantMessage here, but we need a client instance.
-            // InstantMessageModule.OnInstantMessage searches through a list of scenes for a client matching the toAgent,
-            // but I don't think we have a list of scenes available from here.
-            // (We also don't want to duplicate the code in OnInstantMessage if we can avoid it.)
-
-            // user is a UUID
-
-            // TODO: figure out values for client, fromSession, and imSessionID
-            // client.SendInstantMessage(m_host.UUID, fromSession, message, user, imSessionID, m_host.Name, AgentManager.InstantMessageDialog.MessageFromAgent, (uint)Util.UnixTimeSinceEpoch());
-            UUID friendTransactionID = UUID.Random();
-
-            //m_pendingFriendRequests.Add(friendTransactionID, fromAgentID);
-
-            GridInstantMessage msg = new GridInstantMessage
+            Vector3 pos = m_host.AbsolutePosition;
+            GridInstantMessage msg = new()
             {
-                fromAgentID = new Guid(m_host.OwnerID.ToString()), // fromAgentID.Guid;
-                toAgentID = new Guid(user), // toAgentID.Guid;
-                imSessionID = new Guid(m_host.UUID.ToString()), // This is the item we're mucking with here
+                fromAgentID = m_host.OwnerID.Guid,
+                toAgentID = userID.Guid,
+                imSessionID = m_host.UUID.Guid, // This is the item we're mucking with here
                 timestamp = (uint)Util.UnixTimeSinceEpoch(),
-                fromAgentName = m_host.Name//client.FirstName + " " + client.LastName;// fromAgentName;
+                fromAgentName = m_host.Name, //client.FirstName + " " + client.LastName;// fromAgentName;
+                dialog = 19, // MessageFromObject
+                fromGroup = false,
+                offline = 0,
+                ParentEstateID = World.RegionInfo.EstateSettings.EstateID,
+                Position = pos,
+                RegionID = World.RegionInfo.RegionID.Guid,
+                message = (message.Length > 1024) ? message[..1024] : message,
+                binaryBucket = Util.StringToBytes256($"{m_regionName}/{(int)pos.X}/{(int)pos.Y}/{(int)pos.Z}")
             };
 
-            if (message != null && message.Length > 1024)
-                msg.message = message.Substring(0, 1024);
-            else
-                msg.message = message;
-            msg.dialog = (byte)19; // MessageFromObject
-            msg.fromGroup = false;// fromGroup;
-            msg.offline = (byte)0; //offline;
-            msg.ParentEstateID = World.RegionInfo.EstateSettings.EstateID;
-            msg.Position = new Vector3(m_host.AbsolutePosition);
-            msg.RegionID = World.RegionInfo.RegionID.Guid;//RegionID.Guid;
-
-            Vector3 pos = m_host.AbsolutePosition;
-            msg.binaryBucket
-                = Util.StringToBytes256(
-                    "{0}/{1}/{2}/{3}",
-                    World.RegionInfo.RegionName,
-                    (int)Math.Floor(pos.X),
-                    (int)Math.Floor(pos.Y),
-                    (int)Math.Floor(pos.Z));
-
-            if (m_TransferModule != null)
-            {
-                m_TransferModule.SendInstantMessage(msg, delegate(bool success) {});
-            }
-
+            m_TransferModule?.SendInstantMessage(msg, delegate(bool success) {});
             ScriptSleep(m_sleepMsOnInstantMessage);
       }
 
@@ -3976,7 +4200,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
 
             // this is a fire and forget no event is sent to script
-            Action<string> act = eventID =>
+            void act(string eventID)
             {
                 //Restrict email destination to the avatars registered email address?
                 //The restriction only applies if the destination address is not local.
@@ -3991,9 +4215,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     address = account.Email;
                 }
 
-                m_emailModule.SendEmail(m_host.UUID, address, subject, message);
+                m_emailModule.SendEmail(m_host.UUID, m_host.ParentGroup.OwnerID, address, subject, message);
                 // no dataserver event
-            };
+            }
 
             m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId,
                                                      m_item.ItemID, act);
@@ -4022,7 +4246,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         new LSL_String(email.subject),
                         new LSL_String(email.message),
                         new LSL_Integer(email.numLeft)},
-                    new DetectParams[0]));
+                    Array.Empty<DetectParams>()));
 
         }
 
@@ -4046,22 +4270,20 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
 
             // this is a fire and forget no event is sent to script
-            Action<string> act = eventID =>
+            void act(string eventID)
             {
                 UserAccount account = null;
                 if (target == ScriptBaseClass.TARGETED_EMAIL_OBJECT_OWNER)
                 {
-                    if(parent.OwnerID == parent.GroupID)
+                    if (parent.OwnerID.Equals(parent.GroupID))
                         return;
                     account = m_userAccountService.GetUserAccount(RegionScopeID, parent.OwnerID);
                 }
                 else if (target == ScriptBaseClass.TARGETED_EMAIL_ROOT_CREATOR)
                 {
                     // non standard avoid creator spam
-                    if(m_item.CreatorID == parent.RootPart.CreatorID)
-                    {
+                    if (m_item.CreatorID.Equals(parent.RootPart.CreatorID))
                         account = m_userAccountService.GetUserAccount(RegionScopeID, parent.RootPart.CreatorID);
-                    }
                     else
                         return;
                 }
@@ -4069,18 +4291,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     return;
 
                 if (account == null)
-                {
                     return;
-                }
 
-                string address = account.Email;
-                if (String.IsNullOrEmpty(address))
-                {
+                if (String.IsNullOrEmpty(account.Email))
                     return;
-                }
 
-                m_emailModule.SendEmail(m_host.UUID, address, subject, message);
-            };
+                m_emailModule.SendEmail(m_host.UUID, m_host.ParentGroup.OwnerID, account.Email, subject, message);
+            }
 
             m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId,
                                                      m_item.ItemID, act);
@@ -4099,10 +4316,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llSetBuoyancy(double buoyancy)
         {
-
             if (!m_host.ParentGroup.IsDeleted)
             {
-                m_host.ParentGroup.RootPart.SetBuoyancy((float)buoyancy);
+                m_host.ParentGroup.SetBuoyancy((float)buoyancy);
             }
         }
 
@@ -4182,7 +4398,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
 
-                if (presence != null)
+                if (presence is not null)
                 {
                     // Do NOT try to parse UUID, animations cannot be triggered by ID
                     UUID animID = ScriptUtils.GetAssetIdFromItemName(m_host, anim, (int)AssetType.Animation);
@@ -4193,7 +4409,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 }
             }
         }
-
         public void llStopAnimation(string anim)
         {
 
@@ -4204,14 +4419,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
 
-                if (presence != null)
+                if (presence is not null)
                 {
                     UUID animID = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, anim);
-
-                    if (animID.IsZero())
-                        presence.Animator.RemoveAnimation(anim);
-                    else
+                    if (animID.IsNotZero())
                         presence.Animator.RemoveAnimation(animID, true);
+                    else if (presence.TryGetAnimationOverride(anim.ToUpper(), out UUID sitanimID))
+                        presence.Animator.RemoveAnimation(sitanimID, true);
+                    else
+                        presence.Animator.RemoveAnimation(anim);
                 }
             }
         }
@@ -4222,7 +4438,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             UUID animID = ScriptUtils.GetAssetIdFromItemName(m_host, anim, (int)AssetType.Animation);
             if (animID.IsZero())
                 animID = DefaultAvatarAnimations.GetDefaultAnimation(anim);
-            if (!animID.IsZero())
+            if (animID.IsNotZero())
                 m_host.AddAnimation(animID, anim);
         }
 
@@ -4233,9 +4449,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List llGetObjectAnimationNames()
         {
-            LSL_List ret = new LSL_List();
+            LSL_List ret = new();
 
-            if(m_host.AnimationsNames == null || m_host.AnimationsNames.Count == 0)
+            if(m_host.AnimationsNames is null || m_host.AnimationsNames.Count == 0)
                 return ret;
 
             foreach (string name in m_host.AnimationsNames.Values)
@@ -4253,18 +4469,18 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llTargetOmega(LSL_Vector axis, double spinrate, double gain)
         {
-            TargetOmega(m_host, axis, spinrate, gain);
+            TargetOmega(m_host, axis, (float)spinrate, (float)gain);
         }
 
-        protected void TargetOmega(SceneObjectPart part, LSL_Vector axis, double spinrate, double gain)
+        protected static void TargetOmega(SceneObjectPart part, LSL_Vector axis, float spinrate, float gain)
         {
-            if(gain == 0)
+            if(MathF.Abs(gain) < 1e-6f)
             {
                 part.UpdateAngularVelocity(Vector3.Zero);
                 part.ScheduleFullAnimUpdate();
             }
             else
-                part.UpdateAngularVelocity(axis * spinrate);
+                part.UpdateAngularVelocity((Vector3)axis * spinrate);
         }
 
         public LSL_Integer llGetStartParameter()
@@ -4272,12 +4488,19 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return m_ScriptEngine.GetStartParameter(m_item.ItemID);
         }
 
+        public LSL_String  llGetStartString()
+        {
+            if(string.IsNullOrEmpty(m_host.ParentGroup.RezStringParameter))
+                return LSL_String.Empty;
+            return new(m_host.ParentGroup.RezStringParameter);
+        }
+
         public void llRequestPermissions(string agent, int perm)
         {
-            if (!UUID.TryParse(agent, out UUID agentID))
+            if (!UUID.TryParse(agent, out UUID agentID) || agentID.IsZero())
                 return;
 
-            if (agentID == UUID.Zero || perm == 0) // Releasing permissions
+            if (agentID.IsZero() || perm == 0) // Releasing permissions
             {
                 llReleaseControls();
 
@@ -4286,8 +4509,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                         "run_time_permissions", new Object[] {
-                        new LSL_Integer(0) },
-                        new DetectParams[0]));
+                        LSL_Integer.Zero },
+                        Array.Empty<DetectParams>()));
 
                 return;
             }
@@ -4339,7 +4562,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                         "run_time_permissions", new Object[] {
                         new LSL_Integer(perm) },
-                        new DetectParams[0]));
+                        Array.Empty<DetectParams>()));
 
                 return;
             }
@@ -4364,7 +4587,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         m_ScriptEngine.PostScriptEvent(
                             m_item.ItemID,
                             new EventParams(
-                                "run_time_permissions", new Object[] { new LSL_Integer(perm) }, new DetectParams[0]));
+                                "run_time_permissions", new Object[] { new LSL_Integer(perm) }, Array.Empty<DetectParams>()));
                     }
 
                     // it is an NPC, exit even if the permissions werent granted above, they are not going to answer
@@ -4396,7 +4619,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             // Requested agent is not in range, refuse perms
             m_ScriptEngine.PostScriptEvent(
                 m_item.ItemID,
-                new EventParams("run_time_permissions", new Object[] { new LSL_Integer(0) }, new DetectParams[0]));
+                new EventParams("run_time_permissions", new Object[] { LSL_Integer.Zero }, Array.Empty<DetectParams>()));
         }
 
         void handleScriptAnswer(IClientAPI client, UUID taskID, UUID itemID, int answer)
@@ -4417,7 +4640,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                     "run_time_permissions", new Object[] {
                     new LSL_Integer(answer) },
-                    new DetectParams[0]));
+                    Array.Empty<DetectParams>()));
         }
 
         public LSL_Key llGetPermissionsKey()
@@ -4466,15 +4689,18 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llCreateLink(LSL_Key target, LSL_Integer parent)
         {
-
-            if (!UUID.TryParse(target, out UUID targetID))
-                return;
-
-            if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_CHANGE_LINKS) == 0
-                && !m_automaticLinkPermission)
+            if (!m_automaticLinkPermission)
             {
-                Error("llCreateLink", "PERMISSION_CHANGE_LINKS permission not set");
-                return;
+                if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_CHANGE_LINKS) == 0)
+                {
+                    Error("llCreateLink", "PERMISSION_CHANGE_LINKS required");
+                    return;
+                }
+                if (m_item.PermsGranter.NotEqual(m_host.ParentGroup.OwnerID))
+                {
+                    Error("llCreateLink", "PERMISSION_CHANGE_LINKS not set by script owner");
+                    return;
+                }
             }
 
             CreateLink(target, parent);
@@ -4482,36 +4708,45 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void CreateLink(string target, int parent)
         {
-            if (!UUID.TryParse(target, out UUID targetID))
+            if (!UUID.TryParse(target, out UUID targetID) || targetID.IsZero())
+                return;
+
+            SceneObjectGroup hostgroup = m_host.ParentGroup;
+            if (hostgroup.AttachmentPoint != 0)
+                return; // Fail silently if attached
+            if ((hostgroup.RootPart.OwnerMask & (uint)PermissionMask.Modify) == 0)
                 return;
 
             SceneObjectPart targetPart = World.GetSceneObjectPart(targetID);
             if (targetPart == null)
                 return;
 
-            if (targetPart.ParentGroup.AttachmentPoint != 0)
-                return; // Fail silently if attached
+            SceneObjectGroup targetgrp = targetPart.ParentGroup;
 
-            if (targetPart.ParentGroup.RootPart.OwnerID != m_host.ParentGroup.RootPart.OwnerID)
+            if (targetgrp == null || targetgrp.OwnerID.NotEqual(hostgroup.OwnerID))
                 return;
 
-            SceneObjectGroup parentPrim = null, childPrim = null;
+            if (targetgrp.AttachmentPoint != 0)
+                return; // Fail silently if attached
+            if ((targetgrp.RootPart.OwnerMask & (uint)PermissionMask.Modify) == 0)
+                return;
+
+            SceneObjectGroup parentPrim, childPrim;
 
             if (parent != 0)
             {
-                parentPrim = m_host.ParentGroup;
-                childPrim = targetPart.ParentGroup;
+                parentPrim = hostgroup;
+                childPrim = targetgrp;
             }
             else
             {
-                parentPrim = targetPart.ParentGroup;
-                childPrim = m_host.ParentGroup;
+                parentPrim = targetgrp;
+                childPrim = hostgroup;
             }
 
             // Required for linking
             childPrim.RootPart.ClearUpdateSchedule();
             parentPrim.LinkToGroup(childPrim, true);
-
 
             parentPrim.TriggerScriptChangedEvent(Changed.LINK);
             parentPrim.RootPart.CreateSelected = false;
@@ -4531,7 +4766,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llBreakLink(int linknum)
         {
-
             if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_CHANGE_LINKS) == 0
                 && !m_automaticLinkPermission)
             {
@@ -4551,6 +4785,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             if (parentSOG.AttachmentPoint != 0)
                 return; // Fail silently if attached
+
+            if ((parentSOG.RootPart.OwnerMask & (uint)PermissionMask.Modify) == 0)
+                return;
+
             SceneObjectPart childPrim = null;
 
             switch (linknum)
@@ -4574,7 +4812,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 foreach (ScenePresence av in avs)
                     av.StandUp();
 
-                List<SceneObjectPart> parts = new List<SceneObjectPart>(parentSOG.Parts);
+                List<SceneObjectPart> parts = new(parentSOG.Parts);
                 parts.Remove(parentSOG.RootPart);
                 if (parts.Count > 0)
                 {
@@ -4644,7 +4882,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (parentPrim.AttachmentPoint != 0)
                 return; // Fail silently if attached
 
-            List<SceneObjectPart> parts = new List<SceneObjectPart>(parentPrim.Parts);
+            List<SceneObjectPart> parts = new(parentPrim.Parts);
             parts.Remove(parentPrim.RootPart);
 
             foreach (SceneObjectPart part in parts)
@@ -4658,28 +4896,70 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Key llGetLinkKey(int linknum)
         {
-            if(linknum < 0)
+            if (linknum < 0)
             {
                 if (linknum == ScriptBaseClass.LINK_THIS)
                     return m_host.UUID.ToString();
                 return ScriptBaseClass.NULL_KEY;
             }
 
+            SceneObjectGroup sog = m_host.ParentGroup;
             if (linknum < 2)
-                return m_host.ParentGroup.RootPart.UUID.ToString();
+                return sog.RootPart.UUID.ToString();
 
-            SceneObjectPart part = m_host.ParentGroup.GetLinkNumPart(linknum);
-            if (part != null)
+            SceneObjectPart part = sog.GetLinkNumPart(linknum);
+            if (part is not null)
             {
                 return part.UUID.ToString();
             }
             else
             {
-                if (linknum > m_host.ParentGroup.PrimCount)
+                if (linknum > sog.PrimCount)
                 {
-                    linknum -= m_host.ParentGroup.PrimCount + 1;
+                    linknum -= sog.PrimCount + 1;
 
-                    List<ScenePresence> avatars = GetLinkAvatars(ScriptBaseClass.LINK_SET);
+                    List<ScenePresence> avatars = GetLinkAvatars(ScriptBaseClass.LINK_SET, sog);
+                    if (avatars.Count > linknum)
+                    {
+                        return avatars[linknum].UUID.ToString();
+                    }
+                }
+                return ScriptBaseClass.NULL_KEY;
+            }
+        }
+
+        public LSL_Key llGetObjectLinkKey(LSL_Key objectid, int linknum)
+        {
+            if (!UUID.TryParse(objectid, out UUID oID) || oID.IsZero())
+                return ScriptBaseClass.NULL_KEY;
+
+            if (!World.TryGetSceneObjectPart(oID, out SceneObjectPart sop))
+                return ScriptBaseClass.NULL_KEY;
+
+            if (linknum < 0)
+            {
+                if (linknum == ScriptBaseClass.LINK_THIS)
+                    return sop.UUID.ToString();
+                return ScriptBaseClass.NULL_KEY;
+            }
+
+            SceneObjectGroup sog = sop.ParentGroup;
+
+            if (linknum < 2)
+                return sog.RootPart.UUID.ToString();
+
+            SceneObjectPart part = sog.GetLinkNumPart(linknum);
+            if (part is not null)
+            {
+                return part.UUID.ToString();
+            }
+            else
+            {
+                if (linknum > sog.PrimCount)
+                {
+                    linknum -= sog.PrimCount + 1;
+
+                    List<ScenePresence> avatars = GetLinkAvatars(ScriptBaseClass.LINK_SET, sog);
                     if (avatars.Count > linknum)
                     {
                         return avatars[linknum].UUID.ToString();
@@ -4697,46 +4977,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// The number of a link in the linkset or a link-related constant.
         /// </param>
         /// <returns>
-        /// The name determined to match the specified link number.
+        /// The name determined to match the specified link number, NULL_KEY
         /// </returns>
-        /// <remarks>
-        /// The rules governing the returned name are not simple. The only
-        /// time a blank name is returned is if the target prim has a blank
-        /// name. If no prim with the given link number can be found then
-        /// usually NULL_KEY is returned but there are exceptions.
-        ///
-        /// In a single unlinked prim, A call with 0 returns the name, all
-        /// other values for link number return NULL_KEY
-        ///
-        /// In link sets it is more complicated.
-        ///
-        /// If the script is in the root prim:-
-        ///     A zero link number returns NULL_KEY.
-        ///     Positive link numbers return the name of the prim, or NULL_KEY
-        ///     if a prim does not exist at that position.
-        ///     Negative link numbers return the name of the first child prim.
-        ///
-        /// If the script is in a child prim:-
-        ///     Link numbers 0 or 1 return the name of the root prim.
-        ///     Positive link numbers return the name of the prim or NULL_KEY
-        ///     if a prim does not exist at that position.
-        ///     Negative numbers return the name of the root prim.
-        ///
-        /// References
-        /// http://lslwiki.net/lslwiki/wakka.php?wakka=llGetLinkName
-        /// Mentions NULL_KEY being returned
-        /// http://wiki.secondlife.com/wiki/LlGetLinkName
-        /// Mentions using the LINK_* constants, some of which are negative
-        /// </remarks>
+     
         public LSL_String llGetLinkName(int linknum)
         {
-
             ISceneEntity entity = GetLinkEntity(m_host, linknum);
-
-            if (entity != null)
-                return entity.Name;
-            else
-                return ScriptBaseClass.NULL_KEY;
+            return (entity is null) ? ScriptBaseClass.NULL_KEY : entity.Name;
         }
 
         public LSL_Integer llGetInventoryNumber(int type)
@@ -4747,9 +4994,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             foreach (KeyValuePair<UUID, TaskInventoryItem> inv in m_host.TaskInventory)
             {
                 if (inv.Value.Type == type || type == -1)
-                {
-                    count = count + 1;
-                }
+                    count++;
             }
 
             m_host.TaskInventory.LockItemsForRead(false);
@@ -4758,7 +5003,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_String llGetInventoryName(int type, int number)
         {
-            ArrayList keys = new ArrayList();
+            ArrayList keys = new();
 
             m_host.TaskInventory.LockItemsForRead(true);
             foreach (KeyValuePair<UUID, TaskInventoryItem> inv in m_host.TaskInventory)
@@ -4790,83 +5035,67 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llGiveInventory(LSL_Key destination, LSL_String inventory)
         {
-
-            UUID destId = UUID.Zero;
-
-            if (!UUID.TryParse(destination, out destId))
+            if (!UUID.TryParse(destination, out UUID destId) || destId.IsZero())
             {
                 Error("llGiveInventory", "Can't parse destination key '" + destination + "'");
                 return;
             }
 
             TaskInventoryItem item = m_host.Inventory.GetInventoryItem(inventory);
-
-            if (item == null)
+            if (item is null)
             {
                 Error("llGiveInventory", "Can't find inventory object '" + inventory + "'");
                 return;
             }
 
-            UUID objId = item.ItemID;
-
             // check if destination is an object
-            if (World.GetSceneObjectPart(destId) != null)
+            if (World.TryGetSceneObjectPart(destId, out _))
             {
                 // destination is an object
-                World.MoveTaskInventoryItem(destId, m_host, objId);
+                World.MoveTaskInventoryItem(destId, m_host, item.ItemID);
+                return;
             }
-            else
+
+            ScenePresence presence = World.GetScenePresence(destId);
+            if (presence is null)
             {
-                ScenePresence presence = World.GetScenePresence(destId);
-
-                if (presence == null)
+                UserAccount account = m_userAccountService.GetUserAccount(RegionScopeID, destId);
+                if (account is null)
                 {
-                    UserAccount account = m_userAccountService.GetUserAccount(RegionScopeID, destId);
-
-                    if (account == null)
+                    GridUserInfo info = World.GridUserService.GetGridUserInfo(destId.ToString());
+                    if(info is null || info.Online == false)
                     {
-                        GridUserInfo info = World.GridUserService.GetGridUserInfo(destId.ToString());
-                        if(info == null || info.Online == false)
-                        {
-                            Error("llGiveInventory", "Can't find destination '" + destId.ToString() + "'");
-                            return;
-                        }
+                        Error("llGiveInventory", "Can't find destination '" + destId.ToString() + "'");
+                        return;
                     }
                 }
-
-                // destination is an avatar
-                InventoryItemBase agentItem = World.MoveTaskInventoryItem(destId, UUID.Zero, m_host, objId, out string message);
-
-                if (agentItem == null)
-                {
-                    llSay(0, message);
-                    return;
-                }
-
-                byte[] bucket = new byte[1];
-                bucket[0] = (byte)item.Type;
-
-                GridInstantMessage msg = new GridInstantMessage(World,
-                        m_host.OwnerID, m_host.Name, destId,
-                        (byte)InstantMessageDialog.TaskInventoryOffered,
-                        m_host.OwnerID == m_host.GroupID, "'"+item.Name+"'. ("+m_host.Name+" is located at "+
-                        World.RegionInfo.RegionName+" "+ m_host.AbsolutePosition.ToString() + ")",
-                        agentItem.ID, true, m_host.AbsolutePosition,
-                        bucket, true);
-
-                if (World.TryGetScenePresence(destId, out ScenePresence sp))
-                {
-                    sp.ControllingClient.SendInstantMessage(msg);
-                }
-                else
-                {
-                    if (m_TransferModule != null)
-                        m_TransferModule.SendInstantMessage(msg, delegate(bool success) {});
-                }
-
-                //This delay should only occur when giving inventory to avatars.
-                ScriptSleep(m_sleepMsOnGiveInventory);
             }
+
+            // destination is an avatar
+            InventoryItemBase agentItem = World.MoveTaskInventoryItem(destId, UUID.Zero, m_host, item.ItemID, out string message);
+            if (agentItem is null)
+            {
+                llSay(0, message);
+                return;
+            }
+
+            byte[] bucket = new byte[1];
+            bucket[0] = (byte)item.Type;
+
+            GridInstantMessage msg = new(World, m_host.OwnerID, m_host.Name, destId,
+                    (byte)InstantMessageDialog.TaskInventoryOffered,
+                    m_host.OwnerID.Equals(m_host.GroupID), "'"+item.Name+"'. ("+m_host.Name+" is located at "+
+                    m_regionName + " "+ m_host.AbsolutePosition.ToString() + ")",
+                    agentItem.ID, true, m_host.AbsolutePosition,
+                    bucket, true);
+
+            if (World.TryGetScenePresence(destId, out ScenePresence sp))
+                sp.ControllingClient.SendInstantMessage(msg);
+            else
+                m_TransferModule?.SendInstantMessage(msg, delegate(bool success) {});
+
+            //This delay should only occur when giving inventory to avatars.
+            ScriptSleep(m_sleepMsOnGiveInventory);
         }
 
         [DebuggerNonUserCode]
@@ -4886,8 +5115,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llSetText(string text, LSL_Vector color, double alpha)
         {
-            Vector3 av3 = Util.Clip(color, 0.0f, 1.0f);
-            m_host.SetText(text, av3, Util.Clip((float)alpha, 0.0f, 1.0f));
+            Vector3 av3 = Vector3.Clamp(color, 0.0f, 1.0f);
+            m_host.SetText(text, av3, Utils.Clamp((float)alpha, 0.0f, 1.0f));
         }
 
         public LSL_Float llWater(LSL_Vector offset)
@@ -4897,32 +5126,83 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llPassTouches(int pass)
         {
-            if (pass != 0)
-                m_host.PassTouches = true;
-            else
-                m_host.PassTouches = false;
+            m_host.PassTouches = pass != 0;
+        }
+
+        public LSL_List llGetVisualParams(string id, LSL_List visualparams)
+        {
+            if (visualparams.Length < 1)
+                return new LSL_List();
+            if (UUID.TryParse(id, out UUID agentid))
+            {
+                ScenePresence agent = World.GetScenePresence(agentid);
+                if (agent is null)
+                    return new LSL_List();
+
+                LSL_List returns = new LSL_List();
+                for (int i = 0; i < visualparams.Length; i++)
+                {
+                    int val = visualparams[i].ToString() switch
+                    {
+                        "33" or "height" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_HEIGHT],
+                        "38" or "torso_length" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_TORSO_LENGTH],
+                        "80" or "male" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_MALE],
+                        "198" or "heel_height" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHOES_HEEL_HEIGHT],
+                        "503" or "platform_height" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHOES_PLATFORM_HEIGHT],
+                        "616" or "shoe_height" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHOES_SHOE_HEIGHT],
+                        "675" or "hand_size" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_HAND_SIZE],
+                        "682" or "head_size" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_HEAD_SIZE],
+                        "692" or  "leg_length" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_LEG_LENGTH],
+                        "693" or "arm_length" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_ARM_LENGTH],
+                        "756" or "neck_length" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_NECK_LENGTH],
+                        "814" or "waist_height" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.PANTS_WAIST_HEIGHT],
+                        "842" or "hip_length" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_HIP_LENGTH],
+                        "11001" or "hover" => agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_HOVER],
+                        _ => 9999,
+                    };
+                    if (val == 9999)
+                        returns.Add(LSL_String.Empty);
+                    else
+                    {
+                        float fval = MathF.Round(val * 0.0039215686f, 6); //(1/255)
+                        returns.Add(fval.ToString());
+                    }
+                }
+                if (returns.Length > 0)
+                    return returns;
+            }
+            return new LSL_List();
         }
 
         public LSL_Key llRequestAgentData(string id, int data)
         {
-            if (UUID.TryParse(id, out UUID uuid) && !uuid.IsZero())
+            if(data < 1 || data > ScriptBaseClass.DATA_PAYINFO)
+                return string.Empty;
+
+            if (UUID.TryParse(id, out UUID uuid) && uuid.IsNotZero())
             {
                 //pre process fast local avatars
                 switch(data)
                 {
+                    case ScriptBaseClass.DATA_RATING:
+                    case ScriptBaseClass.DATA_NAME: // DATA_NAME (First Last)
                     case ScriptBaseClass.DATA_ONLINE:
                         World.TryGetScenePresence(uuid, out ScenePresence sp);
                         if (sp != null)
                         {
+                            string reply = data switch
+                            {
+                                ScriptBaseClass.DATA_RATING => "0,0,0,0,0,0",
+                                ScriptBaseClass.DATA_NAME => sp.Firstname + " " + sp.Lastname,
+                                _ => "1"
+                            };
                             string ftid = m_AsyncCommands.DataserverPlugin.RequestWithImediatePost(m_host.LocalId,
-                                                    m_item.ItemID, "1");
+                                                    m_item.ItemID, reply);
                             ScriptSleep(m_sleepMsOnRequestAgentData);
                             return ftid;
                         }
                         break;
-                    case ScriptBaseClass.DATA_NAME: // DATA_NAME (First Last)
                     case ScriptBaseClass.DATA_BORN: // DATA_BORN (YYYY-MM-DD)
-                    case ScriptBaseClass.DATA_RATING: // DATA_RATING (0,0,0,0,0,0)
                     case 7: // DATA_USERLEVEL (integer).  This is not available in LL and so has no constant.
                     case ScriptBaseClass.DATA_PAYINFO: // DATA_PAYINFO (0|1|2|3)
                         break;
@@ -4930,77 +5210,71 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         return string.Empty; // Raise no event
                 }
 
-                Action<string> act = eventID =>
+                void act(string eventID)
                 {
-                    UserAccount account = null;
-                    string reply;
+                    IUserManagement umm = World.RequestModuleInterface<IUserManagement>();
+                    if(umm == null)
+                        return;
 
-                    if (data == ScriptBaseClass.DATA_ONLINE)
+                    UserData udt = umm.GetUserData(uuid);
+                    if (udt == null || udt.IsUnknownUser)
+                        return;
+
+                    string reply = null;
+                    switch(data)
                     {
-                        World.TryGetScenePresence(uuid, out ScenePresence sp);
-                        if(sp != null)
-                            reply = "1";
-                        else
-                        {
-                            account = m_userAccountService.GetUserAccount(RegionScopeID, uuid);
-                            if (account == null)
-                                reply = "0";
-                            else
+                        case ScriptBaseClass.DATA_ONLINE:
+                            if (!m_PresenceInfoCache.TryGetValue(uuid, out PresenceInfo pinfo))
                             {
-                                PresenceInfo pinfo = null;
-                                if (!m_PresenceInfoCache.TryGetValue(uuid, out pinfo))
+                                PresenceInfo[] pinfos = World.PresenceService.GetAgents([uuid.ToString()]);
+                                if (pinfos != null && pinfos.Length > 0)
                                 {
-                                    PresenceInfo[] pinfos = World.PresenceService.GetAgents(new string[] { uuid.ToString() });
-                                    if (pinfos != null && pinfos.Length > 0)
+                                    foreach (PresenceInfo p in pinfos)
                                     {
-                                        foreach (PresenceInfo p in pinfos)
+                                        if (!p.RegionID.IsZero())
                                         {
-                                            if (!p.RegionID.IsZero())
-                                            {
-                                                pinfo = p;
-                                            }
+                                            pinfo = p;
                                         }
                                     }
-                                    m_PresenceInfoCache.AddOrUpdate(uuid, pinfo, m_llRequestAgentDataCacheTimeout);
                                 }
-                                reply = pinfo == null ? "0" : "1";
+                                m_PresenceInfoCache.AddOrUpdate(uuid, pinfo, m_llRequestAgentDataCacheTimeout);
                             }
-                        }
-                    }
-                    else
-                    {
-                        if (account == null)
-                            account = m_userAccountService.GetUserAccount(RegionScopeID, uuid);
-
-                        if (account == null)
-                            reply = "0";
-                        else
-                            switch (data)
+                            reply = pinfo == null ? "0" : "1";
+                            break;
+                        case ScriptBaseClass.DATA_NAME:
+                            reply = udt.FirstName + " " + udt.LastName;
+                            break;
+                        case ScriptBaseClass.DATA_RATING:
+                            reply = "0,0,0,0,0,0";
+                            break;
+                        case 7:
+                        case ScriptBaseClass.DATA_BORN:
+                        case ScriptBaseClass.DATA_PAYINFO:
+                            if (udt.IsLocal)
                             {
-                                case ScriptBaseClass.DATA_NAME: // DATA_NAME (First Last)
-                                    reply = account.FirstName + " " + account.LastName;
-                                    break;
-                                case ScriptBaseClass.DATA_BORN: // DATA_BORN (YYYY-MM-DD)
-                                    DateTime born = new DateTime(1970, 1, 1, 0, 0, 0, 0);
-                                    born = born.AddSeconds(account.Created);
-                                    reply = born.ToString("yyyy-MM-dd");
-                                    break;
-                                case ScriptBaseClass.DATA_RATING: // DATA_RATING (0,0,0,0,0,0)
-                                    reply = "0,0,0,0,0,0";
-                                    break;
-                                case 7: // DATA_USERLEVEL (integer).  This is not available in LL and so has no constant.
-                                    reply = account.UserLevel.ToString();
-                                    break;
-                                case ScriptBaseClass.DATA_PAYINFO: // DATA_PAYINFO (0|1|2|3)
-                                    reply = "0";
-                                    break;
-                                default:
-                                    reply = "0"; // Raise no event
-                                    break;
+                                UserAccount account = m_userAccountService.GetUserAccount(RegionScopeID, uuid);
+                                if (account is not null)
+                                {
+                                    reply = data switch
+                                    { 
+                                        7 => account.UserLevel.ToString(),
+                                        ScriptBaseClass.DATA_BORN => Util.ToDateTime(account.Created).ToString("yyyy-MM-dd"),
+                                        _ => ((account.UserFlags >> 2) & 0x03).ToString()
+                                    };
+                                }
                             }
-                        }
-                    m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, reply);
-                };
+                            else
+                            {
+                                if (data == 7)
+                                    reply = "0";
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    if(reply != null)
+                        m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, reply);
+                }
 
                 UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId,
                                                  m_item.ItemID, act);
@@ -5012,29 +5286,28 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 Error("llRequestAgentData","Invalid UUID passed to llRequestAgentData.");
             }
-            return String.Empty;
+            return string.Empty;
         }
 
         //bad if lm is HG
         public LSL_Key llRequestInventoryData(LSL_String name)
         {
-
-            Action<string> act = eventID =>
+            void act(string eventID)
             {
-                string reply = String.Empty;
+                string reply = string.Empty;
                 foreach (TaskInventoryItem item in m_host.Inventory.GetInventoryItems())
                 {
                     if (item.Type == 3 && item.Name == name)
                     {
                         AssetBase a = World.AssetService.Get(item.AssetID.ToString());
-                        if(a != null)
+                        if (a is not null)
                         {
-                            AssetLandmark lm = new AssetLandmark(a);
-                            if(lm != null)
+                            AssetLandmark lm = new(a);
+                            if (lm is not null)
                             {
-                                double rx = (lm.RegionHandle >> 32) - World.RegionInfo.WorldLocX + (double)lm.Position.X;
-                                double ry = lm.RegionHandle - World.RegionInfo.WorldLocY + (double)lm.Position.Y;
-                                LSL_Vector region = new LSL_Vector(rx, ry, lm.Position.Z);
+                                double rx = (lm.RegionHandle >> 32) - (double)World.RegionInfo.WorldLocX + (double)lm.Position.X;
+                                double ry = (lm.RegionHandle & 0xffffffff) - (double)World.RegionInfo.WorldLocY + (double)lm.Position.Y;
+                                LSL_Vector region = new(rx, ry, lm.Position.Z);
                                 reply = region.ToString();
                             }
                         }
@@ -5042,7 +5315,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     }
                 }
                 m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, reply);
-            };
+            }
 
             UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId,
                                                          m_item.ItemID, act);
@@ -5056,32 +5329,33 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             m_host.ParentGroup.Damage = (float)damage;
         }
 
+        public LSL_Float llGetHealth(LSL_String key)
+        {
+            if (UUID.TryParse(key, out UUID agent))
+            {
+                ScenePresence user = World.GetScenePresence(agent);
+                if (user is not null)
+                    return user.Health;
+            }
+            return new LSL_Float(-1.0);
+        }
+
         public void llTeleportAgentHome(string agent)
         {
-            UUID agentId = new UUID();
-            if (UUID.TryParse(agent, out agentId))
+            if (UUID.TryParse(agent, out UUID agentId) && agentId.IsNotZero())
             {
                 ScenePresence presence = World.GetScenePresence(agentId);
                 if (presence == null || presence.IsDeleted || presence.IsChildAgent || presence.IsNPC || presence.IsInTransit)
                     return;
 
                 // agent must not be a god
-                if (presence.GodController.UserLevel >= 200) return;
+                if (presence.GodController.UserLevel >= 200)
+                    return;
 
                 // agent must be over the owners land
-                if (m_host.OwnerID == World.LandChannel.GetLandObject(presence.AbsolutePosition).LandData.OwnerID)
+                if (m_host.OwnerID.Equals(World.LandChannel.GetLandObject(presence.AbsolutePosition).LandData.OwnerID))
                 {
-                    if (!World.TeleportClientHome(agentId, presence.ControllingClient))
-                    {
-                        // They can't be teleported home for some reason
-                        GridRegion regionInfo = World.GridService.GetRegionByUUID(UUID.Zero, new UUID("2b02daac-e298-42fa-9a75-f488d37896e6"));
-                        if (regionInfo != null)
-                        {
-                            World.RequestTeleportLocation(
-                                presence.ControllingClient, regionInfo.RegionHandle, new Vector3(128, 128, 23), Vector3.Zero,
-                                (uint)(Constants.TeleportFlags.SetLastToTarget | Constants.TeleportFlags.ViaHome));
-                        }
-                    }
+                    World.TeleportClientHome(agentId, presence.ControllingClient);
                 }
             }
 
@@ -5094,13 +5368,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (m_host.ParentGroup.AttachmentPoint != 0 && m_host.ParentGroup.FromItemID.IsZero())
                 return;
 
-            if (UUID.TryParse(agent, out UUID agentId))
+            if (UUID.TryParse(agent, out UUID agentId) && agentId.IsNotZero())
             {
                 ScenePresence presence = World.GetScenePresence(agentId);
                 if (presence == null || presence.IsDeleted || presence.IsChildAgent || presence.IsNPC || presence.IsSatOnObject || presence.IsInTransit)
                     return;
 
-                if (m_item.PermsGranter == agentId)
+                if (m_item.PermsGranter.Equals(agentId))
                 {
                     if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TELEPORT) != 0)
                     {
@@ -5111,7 +5385,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 // special opensim legacy extra permissions, possible to remove
                 // agent must be wearing the object
-                if (m_host.ParentGroup.AttachmentPoint != 0 && m_host.OwnerID == presence.UUID)
+                if (m_host.ParentGroup.AttachmentPoint != 0 && m_host.OwnerID.Equals(presence.UUID))
                 {
                     DoLLTeleport(presence, destination, targetPos, targetLookAt);
                     return;
@@ -5124,7 +5398,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 // agent must be over the owners land
                 ILandObject agentLand = World.LandChannel.GetLandObject(presence.AbsolutePosition);
                 ILandObject objectLand = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
-                if (m_host.OwnerID == objectLand.LandData.OwnerID && m_host.OwnerID == agentLand.LandData.OwnerID)
+                if (m_host.OwnerID.Equals(objectLand.LandData.OwnerID) && m_host.OwnerID.Equals(agentLand.LandData.OwnerID))
                 {
                     DoLLTeleport(presence, destination, targetPos, targetLookAt);
                 }
@@ -5137,17 +5411,17 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (m_host.ParentGroup.AttachmentPoint != 0 && m_host.ParentGroup.FromItemID.IsZero())
                 return;
 
-            if (UUID.TryParse(agent, out UUID agentId))
+            if (UUID.TryParse(agent, out UUID agentId) && agentId.IsNotZero())
             {
                 // This function is owner only!
-                if (m_host.OwnerID != agentId)
+                if (m_host.OwnerID.NotEqual(agentId))
                     return;
 
                 ScenePresence presence = World.GetScenePresence(agentId);
                 if (presence == null || presence.IsDeleted || presence.IsChildAgent || presence.IsNPC || presence.IsSatOnObject || presence.IsInTransit)
                     return;
 
-                if (m_item.PermsGranter == agentId)
+                if (m_item.PermsGranter.Equals(agentId))
                 {
                     if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TELEPORT) != 0)
                     {
@@ -5167,20 +5441,20 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (assetID.IsZero())
             {
                 if(string.IsNullOrEmpty(destination))
-                    World.RequestTeleportLocation(sp.ControllingClient, World.RegionInfo.RegionName, targetPos, targetLookAt, (uint)TeleportFlags.ViaLocation);
+                    World.RequestTeleportLocation(sp.ControllingClient, m_regionName, targetPos, targetLookAt, (uint)TeleportFlags.ViaLocation);
                 else
                     World.RequestTeleportLocation(sp.ControllingClient, destination, targetPos, targetLookAt, (uint)TeleportFlags.ViaLocation);
                 return;
             }
 
             AssetBase lma = World.AssetService.Get(assetID.ToString());
-            if (lma == null)
+            if (lma == null || lma.Data == null || lma.Data.Length == 0)
                 return;
 
             if (lma.Type != (sbyte)AssetType.Landmark)
                 return;
 
-            AssetLandmark lm = new AssetLandmark(lma);
+            AssetLandmark lm = new(lma);
 
             World.RequestTeleportLandmark(sp.ControllingClient, lm, targetLookAt);
         }
@@ -5192,10 +5466,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (dm == null)
                 return;
 
-            UUID av = new UUID();
-            if (!UUID.TryParse(agent,out av))
+            if (!UUID.TryParse(agent, out UUID av) || av.IsZero())
             {
-                Error("llTextBox", "First parameter must be a key");
+                Error("llTextBox", "First parameter must be a valid agent key");
                 return;
             }
 
@@ -5207,9 +5480,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 Error("llTextBox", "Message longer than 512 bytes");
             }
-            else
+            else if(m_host.GetOwnerName(out string fname, out string lname))
             {
-                dm.SendTextBoxToUser(av, message, chatChannel, m_host.Name, m_host.UUID, m_host.OwnerID);
+                dm.SendTextBoxToUser(av, message, chatChannel, m_host.Name, m_host.UUID, fname, lname, m_host.OwnerID);
                 ScriptSleep(m_sleepMsOnTextBox);
             }
         }
@@ -5217,10 +5490,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public void llModifyLand(int action, int brush)
         {
             ITerrainModule tm = m_ScriptEngine.World.RequestModuleInterface<ITerrainModule>();
-            if (tm != null)
-            {
-                tm.ModifyTerrain(m_host.OwnerID, m_host.AbsolutePosition, (byte) brush, (byte) action);
-            }
+            tm?.ModifyTerrain(m_host.OwnerID, m_host.AbsolutePosition, (byte) brush, (byte) action);
         }
 
         public void llCollisionSound(LSL_String impact_sound, LSL_Float impact_volume)
@@ -5294,7 +5564,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                         m_ScriptEngine.PostScriptEvent(partItemID,
                                 new EventParams("link_message",
-                                resobj, new DetectParams[0]));
+                                resobj, Array.Empty<DetectParams>()));
                     }
                 }
             }
@@ -5306,9 +5576,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             bool pushAllowed = false;
 
             bool pusheeIsAvatar = false;
-            UUID targetID = UUID.Zero;
 
-            if (!UUID.TryParse(target,out targetID))
+            if (!UUID.TryParse(target, out UUID targetID) || targetID.IsZero())
                 return;
 
             ScenePresence pusheeav = null;
@@ -5366,8 +5635,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         return;
 
                     // Need provisions for Group Owned here
-                    if (m_host.OwnerID == targetlandObj.LandData.OwnerID ||
-                        targetlandObj.LandData.IsGroupOwned || m_host.OwnerID == targetID)
+                    if (m_host.OwnerID.Equals(targetlandObj.LandData.OwnerID) ||
+                        targetlandObj.LandData.IsGroupOwned || m_host.OwnerID.Equals(targetID))
                     {
                         pushAllowed = true;
                     }
@@ -5386,9 +5655,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         if ((targetlandObj.LandData.Flags & (uint)ParcelFlags.RestrictPushObject) == (uint)ParcelFlags.RestrictPushObject)
                         {
                             // Need provisions for Group Owned here
-                            if (m_host.OwnerID == targetlandObj.LandData.OwnerID ||
+                            if (m_host.OwnerID.Equals(targetlandObj.LandData.OwnerID) ||
                                 targetlandObj.LandData.IsGroupOwned ||
-                                m_host.OwnerID == targetID)
+                                m_host.OwnerID.Equals(targetID))
                             {
                                 pushAllowed = true;
                             }
@@ -5408,9 +5677,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (pushAllowed)
             {
                 float distance = (PusheePos - m_host.AbsolutePosition).Length();
-                float distance_term = distance * distance * distance; // Script Energy
+                //float distance_term = distance * distance * distance; // Script Energy
                 // use total object mass and not part
-                float pusher_mass = m_host.ParentGroup.GetMass();
+                //float pusher_mass = m_host.ParentGroup.GetMass();
 
                 float PUSH_ATTENUATION_DISTANCE = 17f;
                 float PUSH_ATTENUATION_SCALE = 5f;
@@ -5423,31 +5692,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 Vector3 applied_linear_impulse = impulse;
                 {
-                    float impulse_length = applied_linear_impulse.Length();
-
-                    float desired_energy = impulse_length * pusher_mass;
-                    if (desired_energy > 0f)
-                        desired_energy += distance_term;
+                    //float impulse_length = applied_linear_impulse.Length();
+                    //float desired_energy = impulse_length * pusher_mass;
 
                     float scaling_factor = 1f;
                     scaling_factor *= distance_attenuation;
                     applied_linear_impulse *= scaling_factor;
-
                 }
 
                 if (pusheeIsAvatar)
                 {
-                    if (pusheeav != null)
+                    if (pusheeav is not null)
                     {
                         PhysicsActor pa = pusheeav.PhysicsActor;
-
-                        if (pa != null)
+                        if (pa is not null)
                         {
                             if (local != 0)
-                            {
-//                                applied_linear_impulse *= m_host.GetWorldRotation();
                                 applied_linear_impulse *= pusheeav.GetWorldRotation();
-                            }
 
                             pa.AddForce(applied_linear_impulse, true);
                         }
@@ -5455,12 +5716,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 }
                 else
                 {
-                    if (pusheeob != null)
+                    if (pusheeob is not null)
                     {
-                        if (pusheeob.PhysActor != null)
-                        {
+                        if (pusheeob.PhysActor is not null)
                             pusheeob.ApplyImpulse(applied_linear_impulse, local != 0);
-                        }
                     }
                 }
             }
@@ -5468,20 +5727,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llPassCollisions(int pass)
         {
-            if (pass == 1)
-            {
-                m_host.PassCollisions = true;
-            }
-            else
-            {
-                m_host.PassCollisions = false;
-            }
+            m_host.PassCollisions = pass == 1;
         }
 
         public LSL_String llGetScriptName()
         {
-
-            return m_item.Name ?? String.Empty;
+            return m_item.Name ?? string.Empty;
         }
 
         public LSL_Integer llGetLinkNumberOfSides(int link)
@@ -5501,45 +5752,19 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Integer llGetNumberOfSides()
         {
-
             return m_host.GetNumberOfSides();
         }
 
-        protected int GetNumberOfSides(SceneObjectPart part)
+        protected static int GetNumberOfSides(SceneObjectPart part)
         {
             return part.GetNumberOfSides();
         }
-
-
-        /* The new / changed functions were tested with the following LSL script:
-
-        default
-        {
-            state_entry()
-            {
-                rotation rot = llEuler2Rot(<0,70,0> * DEG_TO_RAD);
-
-                llOwnerSay("to get here, we rotate over: "+ (string) llRot2Axis(rot));
-                llOwnerSay("and we rotate for: "+ (llRot2Angle(rot) * RAD_TO_DEG));
-
-                // convert back and forth between quaternion <-> vector and angle
-
-                rotation newrot = llAxisAngle2Rot(llRot2Axis(rot),llRot2Angle(rot));
-
-                llOwnerSay("Old rotation was: "+(string) rot);
-                llOwnerSay("re-converted rotation is: "+(string) newrot);
-
-                llSetRot(rot);  // to check the parameters in the prim
-            }
-        }
-        */
 
         // Xantor 29/apr/2008
         // Returns rotation described by rotating angle radians about axis.
         // q = cos(a/2) + i (x * sin(a/2)) + j (y * sin(a/2)) + k (z * sin(a/2))
         public LSL_Rotation llAxisAngle2Rot(LSL_Vector axis, double angle)
         {
-
             double x, y, z, s, t;
 
             s = Math.Cos(angle * 0.5);
@@ -5559,7 +5784,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// <param name='rot'></param>
         public LSL_Vector llRot2Axis(LSL_Rotation rot)
         {
-
             rot.Normalize();
 
             double s = Math.Sqrt(1 - rot.s * rot.s);
@@ -5576,7 +5800,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         // Returns the angle of a quaternion (see llRot2Axis for the axis)
         public LSL_Float llRot2Angle(LSL_Rotation rot)
         {
-
             rot.Normalize();
 
             double angle = 2 * Math.Acos(rot.s);
@@ -5588,18 +5811,17 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Float llAcos(LSL_Float val)
         {
-            return (double)Math.Acos(val);
+            return Math.Acos(val);
         }
 
         public LSL_Float llAsin(LSL_Float val)
         {
-            return (double)Math.Asin(val);
+            return Math.Asin(val);
         }
 
         // jcochran 5/jan/2012
         public LSL_Float llAngleBetween(LSL_Rotation a, LSL_Rotation b)
         {
-
             double aa = (a.x * a.x + a.y * a.y + a.z * a.z + a.s * a.s);
             double bb = (b.x * b.x + b.y * b.y + b.z * b.z + b.s * b.s);
             double aa_bb = aa * bb;
@@ -5612,10 +5834,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Key llGetInventoryKey(string name)
         {
-
             TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name);
-
-            if (item == null)
+            if (item is null)
                 return ScriptBaseClass.NULL_KEY;
 
             if ((item.CurrentPermissions
@@ -5630,13 +5850,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llAllowInventoryDrop(LSL_Integer add)
         {
-
-            if (add != 0)
-                m_host.ParentGroup.RootPart.AllowedDrop = true;
-            else
-                m_host.ParentGroup.RootPart.AllowedDrop = false;
-
-            // Update the object flags
+            m_host.ParentGroup.RootPart.AllowedDrop = add != 0;
             m_host.ParentGroup.RootPart.aggregateScriptEvents();
         }
 
@@ -5645,39 +5859,27 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return GetTextureOffset(m_host, face);
         }
 
-        protected LSL_Vector GetTextureOffset(SceneObjectPart part, int face)
+        protected static LSL_Vector GetTextureOffset(SceneObjectPart part, int face)
         {
-            Primitive.TextureEntry tex = part.Shape.Textures;
-            LSL_Vector offset = new LSL_Vector();
             if (face == ScriptBaseClass.ALL_SIDES)
-            {
                 face = 0;
-            }
+
             if (face >= 0 && face < GetNumberOfSides(part))
             {
-                offset.x = tex.GetFace((uint)face).OffsetU;
-                offset.y = tex.GetFace((uint)face).OffsetV;
-                offset.z = 0.0;
-                return offset;
+                Primitive.TextureEntryFace teface = part.Shape.Textures.GetFace((uint)face);
+                return new LSL_Vector (teface.OffsetU, teface.OffsetV, 0.0);
             }
-            else
-            {
-                return offset;
-            }
+            return LSL_Vector.Zero;
         }
 
         public LSL_Vector llGetTextureScale(int side)
         {
-            Primitive.TextureEntry tex = m_host.Shape.Textures;
-            LSL_Vector scale;
-            if (side == -1)
-            {
-                side = 0;
-            }
-            scale.x = tex.GetFace((uint)side).RepeatU;
-            scale.y = tex.GetFace((uint)side).RepeatV;
-            scale.z = 0.0;
-            return scale;
+            Primitive.TextureEntryFace teface;
+            if (side == ScriptBaseClass.ALL_SIDES)
+                teface = m_host.Shape.Textures.GetFace(0);
+            else
+                teface = m_host.Shape.Textures.GetFace((uint)side);
+            return new LSL_Vector(teface.RepeatU, teface.RepeatV, 0.0);
         }
 
         public LSL_Float llGetTextureRot(int face)
@@ -5685,21 +5887,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return GetTextureRot(m_host, face);
         }
 
-        protected LSL_Float GetTextureRot(SceneObjectPart part, int face)
+        protected static LSL_Float GetTextureRot(SceneObjectPart part, int face)
         {
             Primitive.TextureEntry tex = part.Shape.Textures;
-            if (face == -1)
-            {
+            if (face == ScriptBaseClass.ALL_SIDES)
                 face = 0;
-            }
+
             if (face >= 0 && face < GetNumberOfSides(part))
-            {
                 return tex.GetFace((uint)face).Rotation;
-            }
-            else
-            {
-                return 0.0;
-            }
+
+            return 0.0;
         }
 
         public LSL_Integer llSubStringIndex(string source, string pattern)
@@ -5713,21 +5910,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Key llGetOwnerKey(string id)
         {
-            UUID key = new UUID();
-            if (UUID.TryParse(id, out key))
+            if (UUID.TryParse(id, out UUID key))
             {
-                try
-                {
-                    SceneObjectPart obj = World.GetSceneObjectPart(key);
-                    if (obj == null)
-                        return id; // the key is for an agent so just return the key
-                    else
-                        return obj.OwnerID.ToString();
-                }
-                catch (KeyNotFoundException)
-                {
-                    return id; // The Object/Agent not in the region so just return the key
-                }
+                if(key.IsZero())
+                    return id;
+
+                SceneObjectPart obj = World.GetSceneObjectPart(key);
+                return (obj == null) ? id : obj.OwnerID.ToString();
             }
             else
             {
@@ -5743,6 +5932,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_List llListSort(LSL_List src, int stride, int ascending)
         {
             return src.Sort(stride, ascending == 1);
+        }
+
+        public LSL_List llListSortStrided(LSL_List src, int stride, int stride_index, int ascending)
+        {
+            return src.Sort(stride, stride_index, ascending == 1);
         }
 
         public LSL_Integer llGetListLength(LSL_List src)
@@ -5767,10 +5961,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             try
             {
-                if (item is LSL_Integer)
-                    return (LSL_Integer)item;
-                else if (item is LSL_Float)
-                    return Convert.ToInt32(((LSL_Float)item).value);;
+                if (item is LSL_Integer LSL_Integeritem)
+                    return LSL_Integeritem;
+                if (item is int LSL_Intitem)
+                    return new LSL_Integer(LSL_Intitem);
+                if (item is LSL_Float LSL_Floatitem)
+                    return new LSL_Integer(LSL_Floatitem.value);
                 return new LSL_Integer(item.ToString());
             }
             catch (FormatException)
@@ -5794,32 +5990,30 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return 0;
 
             // valid keys seem to get parsed as integers then converted to floats
-            if (item is LSL_Key)
+            if (item is LSL_Key lslk)
             {
-                string s = item.ToString();
-                if(UUID.TryParse(s, out UUID uuidt))
-                    return Convert.ToDouble(new LSL_Integer(s).value);
-// we can't do this because a string is also a LSL_Key for now :(
-//                else
-//                    return 0;
+                if(UUID.TryParse(lslk.m_string, out UUID _))
+                    return Convert.ToDouble(new LSL_Integer(lslk.m_string).value);
+                // we can't do this because a string is also a LSL_Key for now :(
+                //else
+                //   return 0;
             }
 
             try
             {
-               if (item is LSL_Integer)
-                    return Convert.ToDouble(((LSL_Integer)item).value);
-                else if (item is LSL_Float)
-                    return Convert.ToDouble(((LSL_Float)item).value);
-                else if (item is LSL_String)
+                if (item is LSL_Float floatitem)
+                    return floatitem;
+                if (item is LSL_Integer intitem)
+                    return new LSL_Float(intitem.value);
+                if (item is int LSL_Intitem)
+                    return new LSL_Float(LSL_Intitem);
+                if (item is LSL_String lstringitem)
                 {
-                    string str = ((LSL_String)item).m_string;
-                    Match m = Regex.Match(str, "^\\s*(-?\\+?[,0-9]+\\.?[0-9]*)");
+                    Match m = Regex.Match(lstringitem.m_string, "^\\s*(-?\\+?[,0-9]+\\.?[0-9]*)");
                     if (m != Match.Empty)
                     {
-                        str = m.Value;
-                        if (!Double.TryParse(str, out double d))
-                            return 0.0;
-                        return d;
+                         if (Double.TryParse(m.Value, out double d))
+                            return d;
                     }
                     return 0.0;
                 }
@@ -5861,7 +6055,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             // type 'obj' and wrongly returns ""
             if (!(item is LSL_String ||
                        item is LSL_Key ||
-                       item.ToString() == "00000000-0000-0000-0000-000000000000"))
+                       item.ToString().Equals("00000000-0000-0000-0000-000000000000")))
             {
                 return String.Empty;
             }
@@ -5875,26 +6069,18 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 index = src.Length + index;
 
             if (index >= src.Length || index < 0)
-                return new LSL_Vector(0, 0, 0);
+                return LSL_Vector.Zero;
 
             object item = src.Data[index];
 
-            if (item.GetType() == typeof(LSL_Vector))
-                return (LSL_Vector)item;
+            if(item is LSL_Vector vec)
+                return vec;
+            if (item is LSL_String lsv)
+                return new LSL_Vector(lsv);
+            if (item is string sv) // xengine sees string
+                return new LSL_Vector(sv);
 
-            // SL spits always out ZERO_VECTOR for anything other than
-            // strings or vectors. Although keys always return ZERO_VECTOR,
-            // it is currently difficult to make the distinction between
-            // a string, a key as string and a string that by coincidence
-            // is a string, so we're going to leave that up to the
-            // LSL_Vector constructor.
-            if(item is LSL_Vector)      
-                return (LSL_Vector) item;
-
-            if (item is LSL_String || item is string) // xengine sees string
-                return new LSL_Vector(item.ToString());
-
-            return new LSL_Vector(0, 0, 0);
+            return LSL_Vector.Zero;
         }
 
         public LSL_Rotation llList2Rot(LSL_List src, int index)
@@ -5903,24 +6089,18 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 index = src.Length + index;
 
             if (index >= src.Length || index < 0)
-                return new LSL_Rotation(0, 0, 0, 1);
+                return LSL_Rotation.Identity;
 
             object item = src.Data[index];
 
-            // SL spits always out ZERO_ROTATION for anything other than
-            // strings or vectors. Although keys always return ZERO_ROTATION,
-            // it is currently difficult to make the distinction between
-            // a string, a key as string and a string that by coincidence
-            // is a string, so we're going to leave that up to the
-            // LSL_Rotation constructor.
-            
-            if (item.GetType() == typeof(LSL_Rotation))
-                return (LSL_Rotation)item;
+            if (item is LSL_Rotation rot)
+                return rot;
+            if (item is LSL_String lls)
+                return new LSL_Rotation(lls);
+            if (item is string ls) // xengine sees string)
+                return new LSL_Rotation(ls);
 
-            if (item is LSL_String || item is string) // xengine sees string)
-                return new LSL_Rotation(src.Data[index].ToString());
-
-            return new LSL_Rotation(0, 0, 0, 1);
+            return LSL_Rotation.Identity;
         }
 
         public LSL_List llList2List(LSL_List src, int start, int end)
@@ -5936,26 +6116,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_Integer llGetListEntryType(LSL_List src, int index)
         {
             if (index < 0)
+            {
                 index = src.Length + index;
-            if (index >= src.Length || index < 0)
+                if (index < 0)
+                    return 0;
+            }
+            else if (index >= src.Length)
                 return 0;
 
             object o = src.Data[index];
+            if (o is null)
+                return 0;
             if (o is LSL_Integer || o is Int32)
                 return 1;
             if (o is LSL_Float || o is Single || o is Double)
                 return 2;
             if (o is LSL_String || o is String)
-            {
-                if (UUID.TryParse(o.ToString(), out UUID tuuid))
-                {
-                    return 4;
-                }
-                else
-                {
-                    return 3;
-                }
-            }
+                return UUID.TryParse(o.ToString(), out UUID _) ? 4 : 3;
             if (o is LSL_Key)
                 return 4;
             if (o is LSL_Vector)
@@ -5965,7 +6142,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (o is LSL_List)
                 return 7;
             return 0;
-
         }
 
         /// <summary>
@@ -5993,14 +6169,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List llCSV2List(string src)
         {
-            LSL_List result = new LSL_List();
+            LSL_List result = new();
             int parens = 0;
             int start  = 0;
             int length = 0;
-
-            for (int i = 0; i < src.Length; i++)
+            
+            ReadOnlySpan<char> s = src.AsSpan();
+            for (int i = 0; i < s.Length; i++)
             {
-                switch (src[i])
+                switch (s[i])
                 {
                     case '<':
                         parens++;
@@ -6048,11 +6225,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_List llListRandomize(LSL_List src, int stride)
         {
             LSL_List result;
-            BetterRandom rand = new BetterRandom();
 
             int   chunkk;
             int[] chunks;
-
 
             if (stride <= 0)
             {
@@ -6078,7 +6253,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 for (int i = chunkk - 1; i > 0; i--)
                 {
                     // Elect an unrandomized chunk to swap
-                    int index = rand.Next(i + 1);
+                    int index = Random.Shared.Next(i + 1);
 
                     // and swap position with first unrandomized chunk
                     int tmp = chunks[i];
@@ -6108,98 +6283,137 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return result;
         }
 
-        /// <summary>
-        /// Elements in the source list starting with 0 and then
-        /// every i+stride. If the stride is negative then the scan
-        /// is backwards producing an inverted result.
-        /// Only those elements that are also in the specified
-        /// range are included in the result.
-        /// </summary>
-
         public LSL_List llList2ListStrided(LSL_List src, int start, int end, int stride)
         {
-
-            LSL_List result = new LSL_List();
-            int[] si = new int[2];
-            int[] ei = new int[2];
-            bool twopass = false;
-
-
-            //  First step is always to deal with negative indices
-
             if (start < 0)
-                start = src.Length+start;
-            if (end   < 0)
-                end   = src.Length+end;
-
-            //  Out of bounds indices are OK, just trim them
-            //  accordingly
-
-            if (start > src.Length)
-                start = src.Length;
-
-            if (end > src.Length)
-                end = src.Length;
-
-            if (stride == 0)
-                stride = 1;
-
-            //  There may be one or two ranges to be considered
-
-            if (start != end)
             {
+                start += src.Length;
+                if (start < 0)
+                    start = 0;
+            }
+            if (end < 0)
+            {
+                end += src.Length;
+                if (end < 0)
+                    end = 0;
+            }
 
-                if (start <= end)
-                {
-                   si[0] = start;
-                   ei[0] = end;
-                }
-                else
-                {
-                   si[1] = start;
-                   ei[1] = src.Length;
-                   si[0] = 0;
-                   ei[0] = end;
-                   twopass = true;
-                }
-
-                //  The scan always starts from the beginning of the
-                //  source list, but members are only selected if they
-                //  fall within the specified sub-range. The specified
-                //  range values are inclusive.
-                //  A negative stride reverses the direction of the
-                //  scan producing an inverted list as a result.
-
-                if (stride > 0)
-                {
-                    for (int i = 0; i < src.Length; i += stride)
-                    {
-                        if (i<=ei[0] && i>=si[0])
-                            result.Add(src.Data[i]);
-                        if (twopass && i>=si[1] && i<=ei[1])
-                            result.Add(src.Data[i]);
-                    }
-                }
-                else if (stride < 0)
-                {
-                    for (int i = src.Length - 1; i >= 0; i += stride)
-                    {
-                        if (i <= ei[0] && i >= si[0])
-                            result.Add(src.Data[i]);
-                        if (twopass && i >= si[1] && i <= ei[1])
-                            result.Add(src.Data[i]);
-                    }
-                }
+            if (start > end)
+            {
+                start = 0;
+                end = src.Length - 1;
             }
             else
             {
-                if (start%stride == 0)
-                {
-                    result.Add(src.Data[start]);
-                }
+                if (start >= src.Length)
+                    return new LSL_List();
+                if (end >= src.Length)
+                    end = src.Length - 1;
             }
 
-            return result;
+            if (stride < 1)
+                stride = 1;
+
+            int size;
+            if (stride > 1)
+            {
+                if (start > 0)
+                {
+                    int sst = start / stride;
+                    sst *= stride;
+                    if (sst != start)
+                        start = sst + stride;
+
+                    if (start > end)
+                        return new LSL_List();
+                }
+                size = end - start + 1;
+                int sz = size / stride;
+                if (sz * stride < size)
+                    sz++;
+                size = sz;
+            }
+            else
+                size = end - start + 1;
+
+            object[] res = new object[size];
+            int j = 0;
+            for (int i = start; i <= end; i += stride, j++)
+                res[j] = src.Data[i];
+
+            return new LSL_List(res);
+        }
+
+        public LSL_List llList2ListSlice(LSL_List src, int start, int end, int stride, int stride_index)
+        {
+            if (start < 0)
+            {
+                start += src.Length;
+                if (start < 0)
+                    start = 0;
+            }
+            if (end < 0)
+            {
+                end += src.Length;
+                if (end < 0)
+                    end = 0;
+            }
+
+            if (start > end)
+            {
+                start = 0;
+                end = src.Length - 1;
+            }
+            else
+            {
+                if (start >= src.Length)
+                    return new LSL_List();
+                if (end >= src.Length)
+                    end = src.Length - 1;
+            }
+
+            if (stride < 1)
+                stride = 1;
+
+            if (stride_index < 0)
+            {
+                stride_index += stride;
+                if (stride_index < 0)
+                    return new LSL_List();
+            }
+            else if (stride_index >= stride)
+                return new LSL_List();
+
+            int size;
+            if (stride > 1)
+            {
+                if (start > 0)
+                {
+                    int sst = start / stride;
+                    sst *= stride;
+                    if (sst != start)
+                        start = sst + stride;
+
+                    if (start > end)
+                        return new LSL_List();
+                }
+                start += stride_index;
+                size = end - start + 1;
+                int sz = size / stride;
+                if (sz * stride < size)
+                    sz++;
+                size = sz;
+            }
+            else
+                size = end - start + 1;
+
+            object[] res = new object[size];
+            int j = 0;
+            for (int i = start; i <= end; i += stride, j++)
+                res[j] = src.Data[i];
+
+            //m_log.Debug($" test {size} {j}");
+            return new LSL_List(res);
         }
 
         public LSL_Integer llGetRegionAgentCount()
@@ -6306,7 +6520,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             if (index < 0)
             {
-                index = index+dest.Length;
+                index += dest.Length;
                 if (index < 0)
                 {
                     index = 0;
@@ -6341,6 +6555,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         }
 
+
+
         /// <summary>
         /// Returns the index of the first occurrence of test
         /// in src.
@@ -6351,47 +6567,185 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// The index number of the point in src where test was found if it was found.
         /// Otherwise returns -1
         /// </returns>
-        public LSL_Integer llListFindList(LSL_List src, LSL_List test)
+        public LSL_Integer llListFindList(LSL_List lsrc, LSL_List ltest)
         {
-            int index  = -1;
-            int length = src.Length - test.Length + 1;
+            int srclen = lsrc.Length;
+            int testlen = ltest.Length;
+            if (srclen == 0)
+                return -1;
+            if (testlen == 0)
+                return 0;
+            if (testlen > srclen)
+                return -1;
 
+            object[] src = lsrc.Data;
+            object[] test = ltest.Data;
 
-            // If either list is empty, do not match
-            if (src.Length != 0 && test.Length != 0)
+            object test0 = test[0];
+            for (int i = 0; i <= srclen - testlen; i++)
             {
-                for (int i = 0; i < length; i++)
+                if (LSL_List.ListFind_areEqual(test0, src[i]))
                 {
-                    int needle = llGetListEntryType(test, 0).value;
-                    int haystack = llGetListEntryType(src, i).value;
-
-                    // Why this piece of insanity?  This is because most script constants are C# value types (e.g. int)
-                    // rather than wrapped LSL types.  Such a script constant does not have int.Equal(LSL_Integer) code
-                    // and so the comparison fails even if the LSL_Integer conceptually has the same value.
-                    // Therefore, here we test Equals on both the source and destination objects.
-                    // However, a future better approach may be use LSL struct script constants (e.g. LSL_Integer(1)).
-                    if ((needle == haystack) && (src.Data[i].Equals(test.Data[0]) || test.Data[0].Equals(src.Data[i])))
+                    int k = i + 1;
+                    int j = 1;
+                    while(j < testlen)
                     {
-                        int j;
-                        for (j = 1; j < test.Length; j++)
-                        {
-                            needle = llGetListEntryType(test, j).value;
-                            haystack = llGetListEntryType(src, i+j).value;
-
-                            if ((needle != haystack) || (!(src.Data[i+j].Equals(test.Data[j]) || test.Data[j].Equals(src.Data[i+j]))))
-                                break;
-                        }
-
-                        if (j == test.Length)
-                        {
-                            index = i;
+                        if (!LSL_List.ListFind_areEqual(test[j], src[k]))
                             break;
-                        }
+                        ++j;
+                        ++k;
                     }
-                }
+
+                    if (j == testlen)
+                        return i;
+                 }
+            }
+            return -1;
+        }
+
+        public LSL_Integer llListFindListNext(LSL_List lsrc, LSL_List ltest, LSL_Integer linstance)
+        {
+            int srclen = lsrc.Length;
+            int testlen = ltest.Length;
+            if (srclen == 0)
+                return testlen == 0 ? 0 : -1;
+
+            int instance = linstance.value;
+            if (testlen == 0)
+            {
+                if(instance >= 0)
+                    return instance < srclen ? instance : -1;
+
+                instance += srclen;
+                return instance >= 0 ? instance : -1;
             }
 
-            return index;
+            if (testlen > srclen)
+                return -1;
+
+            object[] src = lsrc.Data;
+            object[] test = ltest.Data;
+
+            object test0 = test[0];
+            int nmatchs = 0;
+
+            if(instance >= 0)
+            {
+                for (int i = 0; i <= srclen - testlen; i++)
+                {
+                    if (LSL_List.ListFind_areEqual(test0, src[i]))
+                    {
+                        int k = i + 1;
+                        int j = 1;
+                        while(j < testlen)
+                        {
+                            if (!LSL_List.ListFind_areEqual(test[j], src[k]))
+                                break;
+                            ++j;
+                            ++k;
+                        }
+
+                        if (j == testlen)
+                        {
+                            if(nmatchs == instance)
+                                return i;
+
+                            nmatchs++;
+                        }
+                     }
+                }
+            }
+            else
+            {
+                instance++;
+                instance = -instance;
+
+                for (int i = srclen - testlen; i >= 0 ; i--)
+                {
+                    if (LSL_List.ListFind_areEqual(test0, src[i]))
+                    {
+                        int k = i + 1;
+                        int j = 1;
+                        while(j < testlen)
+                        {
+                            if (!LSL_List.ListFind_areEqual(test[j], src[k]))
+                                break;
+                            ++j;
+                            ++k;
+                        }
+
+                        if (j == testlen)
+                        {
+                            if(nmatchs == instance)
+                                return i;
+
+                            nmatchs++;
+                        }
+                     }
+                }
+            }
+            return -1;
+        }
+
+        public LSL_Integer llListFindStrided(LSL_List lsrc, LSL_List ltest, LSL_Integer lstart, LSL_Integer lend, LSL_Integer lstride)
+        {
+            int srclen = lsrc.Length;
+            int testlen = ltest.Length;
+            if (srclen == 0)
+                return -1;
+            if (testlen == 0)
+                return 0;
+            if (testlen > srclen)
+                return -1;
+
+            int start = lstart.value;
+            if (start < 0)
+            {
+                start += srclen;
+                if (start < 0)
+                    return -1;
+            }
+            else if (start >= srclen)
+                return -1;
+
+            int end = lend.value;
+            if (end < 0)
+            {
+                end += srclen;
+                if (end < 0)
+                    return -1;
+                end -= testlen - 1;
+            }
+            else if (end >= srclen)
+                end = srclen - testlen;
+
+            int stride = lstride.value;
+            if (stride < 1)
+                stride = 1;
+
+            object[] src = lsrc.Data;
+            object[] test = ltest.Data;
+
+            object test0 = test[0];
+            for (int i = start; i <= end; i += stride)
+            {
+                if (LSL_List.ListFind_areEqual(test0, src[i]))
+                {
+                    int k = i + 1;
+                    int j = 1;
+                    while (j < test.Length)
+                    {
+                        if (!LSL_List.ListFind_areEqual(test[j], src[k]))
+                            break;
+                        ++j;
+                        ++k;
+                    }
+
+                    if (j == testlen)
+                        return i;
+                }
+            }
+            return -1;
         }
 
         public LSL_String llGetObjectName()
@@ -6401,14 +6755,19 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llSetObjectName(string name)
         {
-            m_host.Name = name ?? String.Empty;
+            name ??= string.Empty;
+            if(name != m_host.Name)
+            {
+                m_host.Name = name;
+                m_host.ScheduleFullUpdate();
+                if(m_host.ParentGroup != null)
+                    m_host.ParentGroup.HasGroupChanged = true;
+            }
         }
 
         public LSL_String llGetDate()
         {
-            DateTime date = DateTime.Now.ToUniversalTime();
-            string result = date.ToString("yyyy-MM-dd");
-            return result;
+            return DateTime.UtcNow.ToString("yyyy-MM-dd");
         }
 
         public LSL_Integer llEdgeOfWorld(LSL_Vector pos, LSL_Vector dir)
@@ -6421,8 +6780,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             float rsy = World.RegionInfo.RegionSizeY;
 
             // can understand what sl does if position is not in region, so do something :)
-            float px = (float)Util.Clamp(pos.x, 0.5, rsx - 0.5);
-            float py = (float)Util.Clamp(pos.y, 0.5, rsy - 0.5);
+            float px = Math.Clamp((float)pos.x, 0.5f, rsx - 0.5f);
+            float py = Math.Clamp((float)pos.y, 0.5f, rsy - 0.5f);
 
             float ex, ey;
 
@@ -6477,16 +6836,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// AGENT_BUSY
         /// Remove as they are done
         /// </summary>
+        static readonly UUID busyAnimation = new("efcf670c-2d18-8128-973a-034ebc806b67");
+
         public LSL_Integer llGetAgentInfo(LSL_Key id)
         {
 
-            UUID key = new UUID();
-            if (!UUID.TryParse(id, out key))
+            if (!UUID.TryParse(id, out UUID key) || key.IsZero())
             {
                 return 0;
             }
-
-            int flags = 0;
 
             ScenePresence agent = World.GetScenePresence(key);
             if (agent == null)
@@ -6497,6 +6855,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (agent.IsChildAgent || agent.IsDeleted)
                 return 0; // Fail if they are not in the same region
 
+            int flags = 0;
             try
             {
                 // note: in OpenSim, sitting seems to cancel AGENT_ALWAYS_RUN, unlike SL
@@ -6523,9 +6882,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     flags |= ScriptBaseClass.AGENT_AWAY;
                 }
 
-                UUID busy = new UUID("efcf670c-2d18-8128-973a-034ebc806b67");
-                UUID[] anims = agent.Animator.GetAnimationArray();
-                if (Array.Exists<UUID>(anims, a => { return a == busy; }))
+                if(agent.Animator.HasAnimation(busyAnimation))
                 {
                     flags |= ScriptBaseClass.AGENT_BUSY;
                 }
@@ -6536,7 +6893,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     flags |= ScriptBaseClass.AGENT_MOUSELOOK;
                 }
 
-                if ((agent.State & (byte)AgentState.Typing) != (byte)0)
+                if ((agent.State & (byte)AgentState.Typing) != 0)
                 {
                     flags |= ScriptBaseClass.AGENT_TYPING;
                 }
@@ -6547,8 +6904,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 {
                     flags |= ScriptBaseClass.AGENT_CROUCHING;
                 }
-
-                if (agentMovementAnimation == "WALK" || agentMovementAnimation == "CROUCHWALK")
+                else if (agentMovementAnimation == "WALK" || agentMovementAnimation == "CROUCHWALK")
                 {
                     flags |= ScriptBaseClass.AGENT_WALKING;
                 }
@@ -6562,7 +6918,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 // there be some minimum non-collision threshold time before claiming the avatar is in-air?
                 if ((flags & ScriptBaseClass.AGENT_WALKING) == 0 && !agent.IsColliding )
                 {
-                        flags |= ScriptBaseClass.AGENT_IN_AIR;
+                    flags |= ScriptBaseClass.AGENT_IN_AIR;
                 }
 
                  if (agent.ParentPart != null)
@@ -6571,8 +6927,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                      flags |= ScriptBaseClass.AGENT_SITTING;
                  }
 
-                 if (agent.Animator.Animations.ImplicitDefaultAnimation.AnimID
-                    == DefaultAvatarAnimations.AnimsUUIDbyName["SIT_GROUND_CONSTRAINED"])
+                 if (agent.Animator.Animations.ImplicitDefaultAnimation.AnimID.Equals(DefaultAvatarAnimations.AnimsUUIDbyName["SIT_GROUND_CONSTRAINED"]))
                  {
                      flags |= ScriptBaseClass.AGENT_SITTING;
                  }
@@ -6580,6 +6935,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                  if (agent.Appearance.VisualParams[(int)AvatarAppearance.VPElement.SHAPE_MALE] > 0)
                  {
                      flags |= ScriptBaseClass.AGENT_MALE;
+                 }
+
+                 if (((agent.UserFlags & Constants.UserFlagAutomated) != 0) || agent.IsNPC)
+                 {
+                     flags |= ScriptBaseClass.AGENT_AUTOMATED;
                  }
              }
              catch
@@ -6599,8 +6959,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
             else
             {
-                UUID key = new UUID();
-                if (UUID.TryParse(id, out key))
+                if (UUID.TryParse(id, out UUID key) && key.IsNotZero())
                 {
                     return new LSL_String(World.AgentPreferencesService.GetLang(key));
                 }
@@ -6632,7 +6991,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             bool parcelOwned = scope == ScriptBaseClass.AGENT_LIST_PARCEL_OWNER;
             bool parcel = scope == ScriptBaseClass.AGENT_LIST_PARCEL;
 
-            LSL_List result = new LSL_List();
+            LSL_List result = new();
 
             if (!regionWide && !parcelOwned && !parcel)
             {
@@ -6677,8 +7036,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             land = World.LandChannel.GetLandObject(ssp.AbsolutePosition);
                             if (land != null)
                             {
-                                if (parcelOwned && land.LandData.OwnerID == id ||
-                                    parcel && land.LandData.GlobalID == id)
+                                if (parcelOwned && land.LandData.OwnerID.Equals(id) ||
+                                    parcel && land.LandData.GlobalID.Equals(id))
                                 {
                                     result.Add(new LSL_Key(ssp.UUID.ToString()));
                                 }
@@ -6705,35 +7064,42 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             ScriptSleep(m_sleepMsOnAdjustSoundVolume);
         }
 
+        public void llLinkAdjustSoundVolume(LSL_Integer linknumber, LSL_Float volume)
+        {
+            foreach (SceneObjectPart part in GetLinkParts(linknumber))
+                part.AdjustSoundGain(volume);
+
+            ScriptSleep(m_sleepMsOnAdjustSoundVolume);
+        }
+
         public void llSetSoundRadius(double radius)
         {
             m_host.SoundRadius = radius;
         }
 
+        public void llLinkSetSoundRadius(int linknumber, double radius)
+        {
+            foreach (SceneObjectPart sop in GetLinkParts(linknumber))
+                sop.SoundRadius = radius;
+        }
+
         public LSL_String llKey2Name(LSL_Key id)
         {
-            UUID key = new UUID();
-            if (UUID.TryParse(id,out key))
+            if (UUID.TryParse(id, out UUID key) && key.IsNotZero())
             {
                 ScenePresence presence = World.GetScenePresence(key);
-
-                if (presence != null)
-                {
+                if (presence is not null)
                     return presence.Name;
-                    //return presence.Name;
-                }
 
-                if (World.GetSceneObjectPart(key) != null)
-                {
-                    return World.GetSceneObjectPart(key).Name;
-                }
+                SceneObjectPart sop = World.GetSceneObjectPart(key);
+                if (sop is not null)
+                    return sop.Name;
             }
-            return String.Empty;
+            return LSL_String.Empty;
         }
 
         public LSL_Key llName2Key(LSL_String name)
         {
-
             if(string.IsNullOrWhiteSpace(name))
                 return ScriptBaseClass.NULL_KEY;
 
@@ -6760,7 +7126,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Key llRequestUserKey(LSL_String username)
         {
-
             if (string.IsNullOrWhiteSpace(username))
                 return ScriptBaseClass.NULL_KEY;
 
@@ -6786,14 +7151,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 }
             }
 
-            Action<string> act = eventID =>
+            void act(string eventID)
             {
                 string reply = ScriptBaseClass.NULL_KEY;
                 UUID userID = UUID.Zero;
                 IUserManagement userManager = World.RequestModuleInterface<IUserManagement>();
                 if (nc == 2)
                 {
-                    if (userManager != null)
+                    if (userManager is not null)
                     {
                         userID = userManager.GetUserIdByName(firstName, lastName);
                         if (!userID.IsZero())
@@ -6806,7 +7171,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     if (Uri.TryCreate(url, UriKind.Absolute, out Uri dummy))
                     {
                         bool notfound = true;
-                        if (userManager != null)
+                        if (userManager is not null)
                         {
                             string hgfirst = firstName + "." + lastName;
                             string hglast = "@" + server;
@@ -6818,18 +7183,17 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                         }
 
-                        if(notfound)
+                        if (notfound)
                         {
                             try
                             {
-                                UserAgentServiceConnector userConnection = new UserAgentServiceConnector(url);
-                                if (userConnection != null)
+                                UserAgentServiceConnector userConnection = new(url);
+                                if (userConnection is not null)
                                 {
                                     userID = userConnection.GetUUID(firstName, lastName);
                                     if (!userID.IsZero())
                                     {
-                                        if (userManager != null)
-                                            userManager.AddUser(userID, firstName, lastName, url);
+                                        userManager?.AddUser(userID, firstName, lastName, url);
                                         reply = userID.ToString();
                                     }
                                 }
@@ -6842,7 +7206,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     }
                 }
                 m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, reply);
-            };
+            }
 
             UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
             ScriptSleep(m_sleepMsOnRequestAgentData);
@@ -6872,14 +7236,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
         }
 
-        private void SetTextureAnim(SceneObjectPart part, int mode, int face, int sizex, int sizey, double start, double length, double rate)
+        private static void SetTextureAnim(SceneObjectPart part, int mode, int face, int sizex, int sizey, double start, double length, double rate)
         {
-
             //ALL_SIDES
             if (face == ScriptBaseClass.ALL_SIDES)
                 face = 255;
 
-            Primitive.TextureAnimation pTexAnim = new Primitive.TextureAnimation
+            Primitive.TextureAnimation pTexAnim = new()
             {
                 Flags = (Primitive.TextureAnimMode)mode,
                 Face = (uint)face,
@@ -6898,18 +7261,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public void llTriggerSoundLimited(string sound, double volume, LSL_Vector top_north_east,
                                           LSL_Vector bottom_south_west)
         {
-            if (m_SoundModule != null)
-            {
-                m_SoundModule.TriggerSoundLimited(m_host.UUID,
+            m_SoundModule?.TriggerSoundLimited(m_host.UUID,
                         ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, sound, AssetType.Sound), volume,
                         bottom_south_west, top_north_east);
-            }
         }
 
         public void llEjectFromLand(LSL_Key pest)
         {
-            UUID agentID = new UUID();
-            if (UUID.TryParse(pest, out agentID))
+            if (UUID.TryParse(pest, out UUID agentID) && agentID.IsNotZero())
             {
                 ScenePresence presence = World.GetScenePresence(agentID);
                 if (presence != null)
@@ -6919,7 +7278,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     if (land == null)
                         return;
 
-                    if (m_host.OwnerID == land.LandData.OwnerID)
+                    if (m_host.OwnerID.Equals(land.LandData.OwnerID))
                     {
                         Vector3 p = World.GetNearestAllowedPosition(presence, land);
                         presence.TeleportOnEject(p);
@@ -6937,15 +7296,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Integer llOverMyLand(string id)
         {
-            UUID key = new UUID();
-            if (UUID.TryParse(id, out key))
+            if (UUID.TryParse(id, out UUID key) && key.IsNotZero())
             {
                 try
                 {
                     ScenePresence presence = World.GetScenePresence(key);
                     if (presence != null) // object is an avatar
                     {
-                        if (m_host.OwnerID == World.LandChannel.GetLandObject(presence.AbsolutePosition).LandData.OwnerID)
+                        if (m_host.OwnerID.Equals(World.LandChannel.GetLandObject(presence.AbsolutePosition).LandData.OwnerID))
                             return 1;
                     }
                     else // object is not an avatar
@@ -6953,7 +7311,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         SceneObjectPart obj = World.GetSceneObjectPart(key);
 
                         if (obj != null &&
-                            m_host.OwnerID == World.LandChannel.GetLandObject(obj.AbsolutePosition).LandData.OwnerID)
+                            m_host.OwnerID.Equals(World.LandChannel.GetLandObject(obj.AbsolutePosition).LandData.OwnerID))
                         return 1;
                     }
                 }
@@ -6979,26 +7337,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_Vector llGetAgentSize(LSL_Key id)
         {
 
-            if(!UUID.TryParse(id, out UUID avID))
+            if(!UUID.TryParse(id, out UUID avID) || avID.IsZero())
                 return ScriptBaseClass.ZERO_VECTOR;
 
             ScenePresence avatar = World.GetScenePresence(avID);
             if (avatar == null || avatar.IsChildAgent) // Fail if not in the same region
                 return ScriptBaseClass.ZERO_VECTOR;
 
-//                agentSize = new LSL_Vector(0.45f, 0.6f, avatar.Appearance.AvatarHeight);
-            Vector3 s = avatar.Appearance.AvatarSize;
-            return new LSL_Vector(s.X, s.Y, s.Z);
+            return new LSL_Vector(avatar.Appearance.AvatarSize);
         }
 
         public LSL_Integer llSameGroup(string id)
         {
-            UUID uuid;
-            if (!UUID.TryParse(id, out uuid))
+            if (!UUID.TryParse(id, out UUID uuid) || uuid.IsZero())
                 return 0;
 
             // Check if it's a group key
-            if (uuid == m_host.ParentGroup.RootPart.GroupID)
+            if (uuid.Equals(m_host.ParentGroup.RootPart.GroupID))
                 return 1;
 
             // Handle object case
@@ -7013,7 +7368,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 {
                     // This will handle both deed and non-deed and also the no
                     // group case
-                    if (part.ParentGroup.RootPart.GroupID == m_host.ParentGroup.RootPart.GroupID)
+                    if (part.ParentGroup.RootPart.GroupID.Equals(m_host.ParentGroup.RootPart.GroupID))
                         return 1;
                     return 0;
                 }
@@ -7027,7 +7382,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     return 0;
 
                 IClientAPI client = presence.ControllingClient;
-                if (m_host.ParentGroup.RootPart.GroupID == client.ActiveGroupId)
+                if (m_host.ParentGroup.RootPart.GroupID.Equals(client.ActiveGroupId))
                     return 1;
 
                 return 0;
@@ -7038,39 +7393,34 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llUnSit(string id)
         {
+            if (!UUID.TryParse(id, out UUID key) || key.IsZero())
+                return;
 
-            UUID key = new UUID();
-            if (UUID.TryParse(id, out key))
+            ScenePresence av = World.GetScenePresence(key);
+            if(av == null)
+                return;
+
+            List<ScenePresence> sittingAvatars = m_host.ParentGroup.GetSittingAvatars();
+
+            if (sittingAvatars.Contains(av))
             {
-                ScenePresence av = World.GetScenePresence(key);
-                List<ScenePresence> sittingAvatars = m_host.ParentGroup.GetSittingAvatars();
-
-                if (av != null)
+                av.StandUp();
+            }
+            else
+            {
+                // If the object owner also owns the parcel
+                // or
+                // if the land is group owned and the object is group owned by the same group
+                // or
+                // if the object is owned by a person with estate access.
+                ILandObject parcel = World.LandChannel.GetLandObject(av.AbsolutePosition);
+                if (parcel != null)
                 {
-                    if (sittingAvatars.Contains(av))
+                    if (m_host.OwnerID.Equals(parcel.LandData.OwnerID) ||
+                        (m_host.OwnerID.Equals(m_host.GroupID) && m_host.GroupID.Equals(parcel.LandData.GroupID)
+                        && parcel.LandData.IsGroupOwned) || World.Permissions.IsGod(m_host.OwnerID))
                     {
-                        // if the avatar is sitting on this object, then
-                        // we can unsit them.  We don't want random scripts unsitting random people
-                        // Lets avoid the popcorn avatar scenario.
                         av.StandUp();
-                    }
-                    else
-                    {
-                        // If the object owner also owns the parcel
-                        // or
-                        // if the land is group owned and the object is group owned by the same group
-                        // or
-                        // if the object is owned by a person with estate access.
-                        ILandObject parcel = World.LandChannel.GetLandObject(av.AbsolutePosition);
-                        if (parcel != null)
-                        {
-                            if (m_host.OwnerID == parcel.LandData.OwnerID ||
-                                (m_host.OwnerID == m_host.GroupID && m_host.GroupID == parcel.LandData.GroupID
-                                && parcel.LandData.IsGroupOwned) || World.Permissions.IsGod(m_host.OwnerID))
-                            {
-                                av.StandUp();
-                            }
-                        }
                     }
                 }
             }
@@ -7098,51 +7448,39 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Vector llGroundNormal(LSL_Vector offset)
         {
-            Vector3 pos = m_host.GetWorldPosition() + (Vector3)offset;
+            Vector3 pos = m_host.GetWorldPosition();
+            int posX = (int)(pos.X + (float)offset.x);
+            int posY = (int)(pos.Y + (float)offset.y);
+
             // Clamp to valid position
-            if (pos.X < 0)
-                pos.X = 0;
-            else if (pos.X >= World.Heightmap.Width)
-                pos.X = World.Heightmap.Width - 1;
-            if (pos.Y < 0)
-                pos.Y = 0;
-            else if (pos.Y >= World.Heightmap.Height)
-                pos.Y = World.Heightmap.Height - 1;
+            if (posX < 0)
+                posX = 0;
+            else if (posX >= World.Heightmap.Width)
+                posX = World.Heightmap.Width - 1;
+
+            if (posY < 0)
+                posY = 0;
+            else if (posY >= World.Heightmap.Height)
+                posY = World.Heightmap.Height - 1;
 
             //Find two points in addition to the position to define a plane
-            Vector3 p0 = new Vector3(pos.X, pos.Y,
-                                     (float)World.Heightmap[(int)pos.X, (int)pos.Y]);
-            Vector3 p1 = new Vector3();
-            Vector3 p2 = new Vector3();
-            if ((pos.X + 1.0f) >= World.Heightmap.Width)
-                p1 = new Vector3(pos.X + 1.0f, pos.Y,
-                            (float)World.Heightmap[(int)pos.X, (int)pos.Y]);
+            float h0 = (float)World.Heightmap[(int)pos.X, (int)pos.Y];
+            float h1;
+            float h2;
+            int posxplus = posX + 1;
+            if (posxplus >= World.Heightmap.Width)
+                h1 = h0;
             else
-                p1 = new Vector3(pos.X + 1.0f, pos.Y,
-                            (float)World.Heightmap[(int)(pos.X + 1.0f), (int)pos.Y]);
-            if ((pos.Y + 1.0f) >= World.Heightmap.Height)
-                p2 = new Vector3(pos.X, pos.Y + 1.0f,
-                            (float)World.Heightmap[(int)pos.X, (int)pos.Y]);
+                h1 = (float)World.Heightmap[posxplus, posY];
+
+            int posyplus = posY + 1;
+            if (posyplus >= World.Heightmap.Height)
+                h2 = h0;
             else
-                p2 = new Vector3(pos.X, pos.Y + 1.0f,
-                            (float)World.Heightmap[(int)pos.X, (int)(pos.Y + 1.0f)]);
+                h2 = (float)World.Heightmap[posX, posyplus];
 
-            //Find normalized vectors from p0 to p1 and p0 to p2
-            Vector3 v0 = new Vector3(p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z);
-            Vector3 v1 = new Vector3(p2.X - p0.X, p2.Y - p0.Y, p2.Z - p0.Z);
-            v0.Normalize();
-            v1.Normalize();
-
-            //Find the cross product of the vectors (the slope normal).
-            Vector3 vsn = new Vector3
-            {
-                X = (v0.Y * v1.Z) - (v0.Z * v1.Y),
-                Y = (v0.Z * v1.X) - (v0.X * v1.Z),
-                Z = (v0.X * v1.Y) - (v0.Y * v1.X)
-            };
+            Vector3 vsn = new(h0 - h1, h0 - h2, 1.0f);
             vsn.Normalize();
-            //I believe the crossproduct of two normalized vectors is a normalized vector so
-            //this normalization may be overkill
 
             return new LSL_Vector(vsn);
         }
@@ -7160,27 +7498,104 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List llGetAttachedList(LSL_Key id)
         {
-
-            if(!UUID.TryParse(id, out UUID avID))
+            if(!UUID.TryParse(id, out UUID avID) || avID.IsZero())
                 return new LSL_List("NOT_FOUND");
 
             ScenePresence av = World.GetScenePresence(avID);
-            if (av == null || av.IsDeleted)
+            if (av is null || av.IsDeleted)
                 return new LSL_List("NOT_FOUND");
 
             if (av.IsChildAgent || av.IsInTransit)
                 return new LSL_List("NOT_ON_REGION");
 
-            LSL_List AttachmentsList = new LSL_List();
-            List<SceneObjectGroup> Attachments;
-
-            Attachments = av.GetAttachments();
+            LSL_List AttachmentsList = new();
+            List<SceneObjectGroup> Attachments = av.GetAttachments();
 
             foreach (SceneObjectGroup Attachment in Attachments)
             {
                 if(Attachment.HasPrivateAttachmentPoint)
                     continue;
                 AttachmentsList.Add(new LSL_Key(Attachment.UUID.ToString()));
+            }
+
+            return AttachmentsList;
+        }
+
+        public LSL_List llGetAttachedListFiltered(LSL_Key AvatarID, LSL_List options)
+        {
+            // since we do not have experiences, HUDs are only returned requested ans script is owned by the avatar.
+
+            if (!UUID.TryParse(AvatarID, out UUID avID) || avID.IsZero())
+                return new LSL_List("NOT_FOUND");
+
+            ScenePresence av = World.GetScenePresence(avID);
+            if (av is null || av.IsDeleted)
+                return new LSL_List("NOT_FOUND");
+
+            if (av.IsChildAgent || av.IsInTransit)
+                return new LSL_List("NOT_ON_REGION");
+
+            List<SceneObjectGroup> Attachments = av.GetAttachments();
+
+            bool denyHUDs = true;
+            bool anyhud = false;
+            HashSet<int> requestedPoints = [];
+
+            if (options is not null)
+            {
+                for (int i = 0; i < options.Length - 1; i += 2)
+                {
+                    if (!options.TryGetIntegerItem(i, out int optionType))
+                        continue;
+                    if (!options.TryGetIntegerItem(i + 1, out int optionValue))
+                        continue;
+
+                    switch (optionType)
+                    {
+                        case ScriptBaseClass.FILTER_INCLUDE:
+                        {
+                            if (optionValue == ScriptBaseClass.ATTACH_ANY_HUD)
+                                anyhud = true;
+                            else
+                                requestedPoints.Add(optionValue);
+                            break;
+                        }
+                        case ScriptBaseClass.FILTER_FLAGS:
+                        {
+                            if ((optionValue & ScriptBaseClass.FILTER_FLAG_HUDS) != 0)
+                                denyHUDs = false;
+                            break;
+                        }
+                    }
+                }
+                denyHUDs |= av.UUID.NotEqual(m_host.OwnerID);
+            }
+
+            LSL_List AttachmentsList = new();
+
+            if (anyhud || requestedPoints.Count > 0)
+            {
+                foreach (SceneObjectGroup Attachment in Attachments)
+                {
+                    if (Attachment.HasPrivateAttachmentPoint)
+                    {
+                        if (denyHUDs)
+                            continue;
+                        if (anyhud || requestedPoints.Contains((int)Attachment.AttachmentPoint))
+                            AttachmentsList.Add(new LSL_Key(Attachment.UUID.ToString()));
+                    }
+                    else if (requestedPoints.Contains((int)Attachment.AttachmentPoint))
+                        AttachmentsList.Add(new LSL_Key(Attachment.UUID.ToString()));
+                }
+            }
+            else
+            {
+                foreach (SceneObjectGroup Attachment in Attachments)
+                {
+                    if (denyHUDs && Attachment.HasPrivateAttachmentPoint)
+                        continue;
+                    AttachmentsList.Add(new LSL_Key(Attachment.UUID.ToString()));
+                }
             }
 
             return AttachmentsList;
@@ -7196,13 +7611,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             if (m_UrlModule != null)
                 return new LSL_Integer(m_UrlModule.GetFreeUrls());
-            return new LSL_Integer(0);
+            return LSL_Integer.Zero;
         }
 
 
         public LSL_String llGetRegionName()
         {
-            return World.RegionInfo.RegionName;
+            return m_regionName;
         }
 
         public LSL_Float llGetRegionTimeDilation()
@@ -7259,16 +7674,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             PSYS_PART_END_GLOW = 27
         }
 
-        internal Primitive.ParticleSystem.ParticleDataFlags ConvertUINTtoFlags(uint flags)
+        internal static Primitive.ParticleSystem.ParticleDataFlags ConvertUINTtoFlags(uint flags)
         {
             Primitive.ParticleSystem.ParticleDataFlags returnval = Primitive.ParticleSystem.ParticleDataFlags.None;
 
             return returnval;
         }
 
-        protected Primitive.ParticleSystem getNewParticleSystemWithSLDefaultValues()
+        protected static Primitive.ParticleSystem getNewParticleSystemWithSLDefaultValues()
         {
-            Primitive.ParticleSystem ps = new Primitive.ParticleSystem
+            return new Primitive.ParticleSystem()
             {
                 PartStartColor = new Color4(1.0f, 1.0f, 1.0f, 1.0f),
                 PartEndColor = new Color4(1.0f, 1.0f, 1.0f, 1.0f),
@@ -7286,8 +7701,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 PartStartGlow = 0.0f,
                 PartEndGlow = 0.0f
             };
-
-            return ps;
         }
 
         public void llLinkParticleSystem(int linknumber, LSL_List rules)
@@ -7310,412 +7723,413 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             if (rules.Length == 0)
             {
+                int len = part.ParticleSystem.Length;
                 part.RemoveParticleSystem();
-                part.ParentGroup.HasGroupChanged = true;
-            }
-            else
-            {
-                Primitive.ParticleSystem prules = getNewParticleSystemWithSLDefaultValues();
-                LSL_Vector tempv = new LSL_Vector();
-
-                float tempf = 0;
-                int tmpi = 0;
-
-                for (int i = 0; i < rules.Length; i += 2)
+                if(len > 0)
                 {
-                    int psystype;
-                    try
-                    {
-                        psystype = rules.GetLSLIntegerItem(i);
-                    }
-                    catch (InvalidCastException)
-                    {
-                        Error(originFunc, string.Format("Error running particle system params index #{0}: particle system parameter type must be integer", i));
-                        return;
-                    }
-                    switch (psystype)
-                    {
-                        case ScriptBaseClass.PSYS_PART_FLAGS:
-                            try
-                            {
-                                prules.PartDataFlags = (Primitive.ParticleSystem.ParticleDataFlags)(uint)rules.GetLSLIntegerItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_FLAGS: arg #{0} - parameter 1 must be integer", i + 1));
-                                return;
-                            }
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_START_COLOR:
-                            try
-                            {
-                                tempv = rules.GetVector3Item(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_START_COLOR: arg #{0} - parameter 1 must be vector", i + 1));
-                                return;
-                            }
-                            prules.PartStartColor.R = (float)tempv.x;
-                            prules.PartStartColor.G = (float)tempv.y;
-                            prules.PartStartColor.B = (float)tempv.z;
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_START_ALPHA:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_START_ALPHA: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.PartStartColor.A = tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_END_COLOR:
-                            try
-                            {
-                                tempv = rules.GetVector3Item(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_END_COLOR: arg #{0} - parameter 1 must be vector", i + 1));
-                                return;
-                            }
-                            prules.PartEndColor.R = (float)tempv.x;
-                            prules.PartEndColor.G = (float)tempv.y;
-                            prules.PartEndColor.B = (float)tempv.z;
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_END_ALPHA:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_END_ALPHA: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.PartEndColor.A = tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_START_SCALE:
-                            try
-                            {
-                                tempv = rules.GetVector3Item(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_START_SCALE: arg #{0} - parameter 1 must be vector", i + 1));
-                                return;
-                            }
-                            prules.PartStartScaleX = validParticleScale((float)tempv.x);
-                            prules.PartStartScaleY = validParticleScale((float)tempv.y);
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_END_SCALE:
-                            try
-                            {
-                                tempv = rules.GetVector3Item(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_END_SCALE: arg #{0} - parameter 1 must be vector", i + 1));
-                                return;
-                            }
-                            prules.PartEndScaleX = validParticleScale((float)tempv.x);
-                            prules.PartEndScaleY = validParticleScale((float)tempv.y);
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_MAX_AGE:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_MAX_AGE: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.PartMaxAge = tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_ACCEL:
-                            try
-                            {
-                                tempv = rules.GetVector3Item(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_ACCEL: arg #{0} - parameter 1 must be vector", i + 1));
-                                return;
-                            }
-                            prules.PartAcceleration.X = (float)tempv.x;
-                            prules.PartAcceleration.Y = (float)tempv.y;
-                            prules.PartAcceleration.Z = (float)tempv.z;
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_PATTERN:
-                            try
-                            {
-                                tmpi = (int)rules.GetLSLIntegerItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_PATTERN: arg #{0} - parameter 1 must be integer", i + 1));
-                                return;
-                            }
-                            prules.Pattern = (Primitive.ParticleSystem.SourcePattern)tmpi;
-                            break;
-
-                        // PSYS_SRC_INNERANGLE and PSYS_SRC_ANGLE_BEGIN use the same variables. The
-                        // PSYS_SRC_OUTERANGLE and PSYS_SRC_ANGLE_END also use the same variable. The
-                        // client tells the difference between the two by looking at the 0x02 bit in
-                        // the PartFlags variable.
-                        case ScriptBaseClass.PSYS_SRC_INNERANGLE:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_INNERANGLE: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.InnerAngle = (float)tempf;
-                            prules.PartFlags &= 0xFFFFFFFD; // Make sure new angle format is off.
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_OUTERANGLE:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_OUTERANGLE: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.OuterAngle = (float)tempf;
-                            prules.PartFlags &= 0xFFFFFFFD; // Make sure new angle format is off.
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_BLEND_FUNC_SOURCE:
-                            try
-                            {
-                                tmpi = (int)rules.GetLSLIntegerItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_BLEND_FUNC_SOURCE: arg #{0} - parameter 1 must be integer", i + 1));
-                                return;
-                            }
-                            prules.BlendFuncSource = (byte)tmpi;
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_BLEND_FUNC_DEST:
-                            try
-                            {
-                                tmpi = (int)rules.GetLSLIntegerItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_BLEND_FUNC_DEST: arg #{0} - parameter 1 must be integer", i + 1));
-                                return;
-                            }
-                            prules.BlendFuncDest = (byte)tmpi;
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_START_GLOW:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_START_GLOW: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.PartStartGlow = (float)tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_PART_END_GLOW:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_PART_END_GLOW: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.PartEndGlow = (float)tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_TEXTURE:
-                            try
-                            {
-                                prules.Texture = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, rules.GetLSLStringItem(i + 1));
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_TEXTURE: arg #{0} - parameter 1 must be string or key", i + 1));
-                                return;
-                            }
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_BURST_RATE:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_RATE: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.BurstRate = (float)tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_BURST_PART_COUNT:
-                            try
-                            {
-                                prules.BurstPartCount = (byte)(int)rules.GetLSLIntegerItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_PART_COUNT: arg #{0} - parameter 1 must be integer", i + 1));
-                                return;
-                            }
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_BURST_RADIUS:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_RADIUS: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.BurstRadius = (float)tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_BURST_SPEED_MIN:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_SPEED_MIN: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.BurstSpeedMin = (float)tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_BURST_SPEED_MAX:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_SPEED_MAX: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.BurstSpeedMax = (float)tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_MAX_AGE:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_MAX_AGE: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.MaxAge = (float)tempf;
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_TARGET_KEY:
-                            UUID key = UUID.Zero;
-                            if (UUID.TryParse(rules.Data[i + 1].ToString(), out key))
-                            {
-                                prules.Target = key;
-                            }
-                            else
-                            {
-                                prules.Target = part.UUID;
-                            }
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_OMEGA:
-                            // AL: This is an assumption, since it is the only thing that would match.
-                            try
-                            {
-                                tempv = rules.GetVector3Item(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_OMEGA: arg #{0} - parameter 1 must be vector", i + 1));
-                                return;
-                            }
-                            prules.AngularVelocity.X = (float)tempv.x;
-                            prules.AngularVelocity.Y = (float)tempv.y;
-                            prules.AngularVelocity.Z = (float)tempv.z;
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_ANGLE_BEGIN:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch(InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_ANGLE_BEGIN: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.InnerAngle = (float)tempf;
-                            prules.PartFlags |= 0x02; // Set new angle format.
-                            break;
-
-                        case ScriptBaseClass.PSYS_SRC_ANGLE_END:
-                            try
-                            {
-                                tempf = (float)rules.GetLSLFloatItem(i + 1);
-                            }
-                            catch (InvalidCastException)
-                            {
-                                Error(originFunc, string.Format("Error running rule PSYS_SRC_ANGLE_END: arg #{0} - parameter 1 must be float", i + 1));
-                                return;
-                            }
-                            prules.OuterAngle = (float)tempf;
-                            prules.PartFlags |= 0x02; // Set new angle format.
-                            break;
-                    }
-
-                }
-                prules.CRC = 1;
-
-                part.AddNewParticleSystem(prules, expire);
-                if(!expire || prules.MaxAge != 0 || prules.MaxAge > 300)
                     part.ParentGroup.HasGroupChanged = true;
+                    part.SendFullUpdateToAllClients();
+                }
+                return;
             }
+
+            Primitive.ParticleSystem prules = getNewParticleSystemWithSLDefaultValues();
+            LSL_Vector tempv;
+            float tempf;
+            int tmpi;
+
+            for (int i = 0; i < rules.Length; i += 2)
+            {
+                int psystype;
+                try
+                {
+                    psystype = rules.GetIntegerItem(i);
+                }
+                catch (InvalidCastException)
+                {
+                    Error(originFunc, string.Format("Error running particle system params index #{0}: particle system parameter type must be integer", i));
+                    return;
+                }
+                switch (psystype)
+                {
+                    case ScriptBaseClass.PSYS_PART_FLAGS:
+                        try
+                        {
+                            prules.PartDataFlags = (Primitive.ParticleSystem.ParticleDataFlags)(uint)rules.GetIntegerItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_FLAGS: arg #{0} - parameter 1 must be integer", i + 1));
+                            return;
+                        }
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_START_COLOR:
+                        try
+                        {
+                            tempv = rules.GetVector3Item(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_START_COLOR: arg #{0} - parameter 1 must be vector", i + 1));
+                            return;
+                        }
+                        prules.PartStartColor.R = (float)tempv.x;
+                        prules.PartStartColor.G = (float)tempv.y;
+                        prules.PartStartColor.B = (float)tempv.z;
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_START_ALPHA:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_START_ALPHA: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.PartStartColor.A = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_END_COLOR:
+                        try
+                        {
+                            tempv = rules.GetVector3Item(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_END_COLOR: arg #{0} - parameter 1 must be vector", i + 1));
+                            return;
+                        }
+                        prules.PartEndColor.R = (float)tempv.x;
+                        prules.PartEndColor.G = (float)tempv.y;
+                        prules.PartEndColor.B = (float)tempv.z;
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_END_ALPHA:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_END_ALPHA: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.PartEndColor.A = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_START_SCALE:
+                        try
+                        {
+                            tempv = rules.GetVector3Item(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_START_SCALE: arg #{0} - parameter 1 must be vector", i + 1));
+                            return;
+                        }
+                        prules.PartStartScaleX = validParticleScale((float)tempv.x);
+                        prules.PartStartScaleY = validParticleScale((float)tempv.y);
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_END_SCALE:
+                        try
+                        {
+                            tempv = rules.GetVector3Item(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_END_SCALE: arg #{0} - parameter 1 must be vector", i + 1));
+                            return;
+                        }
+                        prules.PartEndScaleX = validParticleScale((float)tempv.x);
+                        prules.PartEndScaleY = validParticleScale((float)tempv.y);
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_MAX_AGE:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_MAX_AGE: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.PartMaxAge = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_ACCEL:
+                        try
+                        {
+                            tempv = rules.GetVector3Item(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_ACCEL: arg #{0} - parameter 1 must be vector", i + 1));
+                            return;
+                        }
+                        prules.PartAcceleration.X = (float)tempv.x;
+                        prules.PartAcceleration.Y = (float)tempv.y;
+                        prules.PartAcceleration.Z = (float)tempv.z;
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_PATTERN:
+                        try
+                        {
+                            tmpi = rules.GetIntegerItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_PATTERN: arg #{0} - parameter 1 must be integer", i + 1));
+                            return;
+                        }
+                        prules.Pattern = (Primitive.ParticleSystem.SourcePattern)tmpi;
+                        break;
+
+                    // PSYS_SRC_INNERANGLE and PSYS_SRC_ANGLE_BEGIN use the same variables. The
+                    // PSYS_SRC_OUTERANGLE and PSYS_SRC_ANGLE_END also use the same variable. The
+                    // client tells the difference between the two by looking at the 0x02 bit in
+                    // the PartFlags variable.
+                    case ScriptBaseClass.PSYS_SRC_INNERANGLE:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_INNERANGLE: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.InnerAngle = tempf;
+                        prules.PartFlags &= 0xFFFFFFFD; // Make sure new angle format is off.
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_OUTERANGLE:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_OUTERANGLE: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.OuterAngle = tempf;
+                        prules.PartFlags &= 0xFFFFFFFD; // Make sure new angle format is off.
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_BLEND_FUNC_SOURCE:
+                        try
+                        {
+                            tmpi = rules.GetIntegerItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_BLEND_FUNC_SOURCE: arg #{0} - parameter 1 must be integer", i + 1));
+                            return;
+                        }
+                        prules.BlendFuncSource = (byte)tmpi;
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_BLEND_FUNC_DEST:
+                        try
+                        {
+                            tmpi = rules.GetIntegerItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_BLEND_FUNC_DEST: arg #{0} - parameter 1 must be integer", i + 1));
+                            return;
+                        }
+                        prules.BlendFuncDest = (byte)tmpi;
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_START_GLOW:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_START_GLOW: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.PartStartGlow = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_PART_END_GLOW:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_PART_END_GLOW: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.PartEndGlow = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_TEXTURE:
+                        try
+                        {
+                            prules.Texture = ScriptUtils.GetAssetIdFromKeyOrItemName(m_host, rules.GetStrictStringItem(i + 1));
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_TEXTURE: arg #{0} - parameter 1 must be string or key", i + 1));
+                            return;
+                        }
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_BURST_RATE:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_RATE: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.BurstRate = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_BURST_PART_COUNT:
+                        try
+                        {
+                            prules.BurstPartCount = (byte)rules.GetIntegerItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_PART_COUNT: arg #{0} - parameter 1 must be integer", i + 1));
+                            return;
+                        }
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_BURST_RADIUS:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_RADIUS: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.BurstRadius = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_BURST_SPEED_MIN:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_SPEED_MIN: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.BurstSpeedMin = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_BURST_SPEED_MAX:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_BURST_SPEED_MAX: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.BurstSpeedMax = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_MAX_AGE:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_MAX_AGE: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.MaxAge = tempf;
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_TARGET_KEY:
+                        if (UUID.TryParse(rules.Data[i + 1].ToString(), out UUID key))
+                        {
+                            prules.Target = key;
+                        }
+                        else
+                        {
+                            prules.Target = part.UUID;
+                        }
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_OMEGA:
+                        // AL: This is an assumption, since it is the only thing that would match.
+                        try
+                        {
+                            tempv = rules.GetVector3Item(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_OMEGA: arg #{0} - parameter 1 must be vector", i + 1));
+                            return;
+                        }
+                        prules.AngularVelocity.X = (float)tempv.x;
+                        prules.AngularVelocity.Y = (float)tempv.y;
+                        prules.AngularVelocity.Z = (float)tempv.z;
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_ANGLE_BEGIN:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch(InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_ANGLE_BEGIN: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.InnerAngle = tempf;
+                        prules.PartFlags |= 0x02; // Set new angle format.
+                        break;
+
+                    case ScriptBaseClass.PSYS_SRC_ANGLE_END:
+                        try
+                        {
+                            tempf = rules.GetStrictFloatItem(i + 1);
+                        }
+                        catch (InvalidCastException)
+                        {
+                            Error(originFunc, string.Format("Error running rule PSYS_SRC_ANGLE_END: arg #{0} - parameter 1 must be float", i + 1));
+                            return;
+                        }
+                        prules.OuterAngle = tempf;
+                        prules.PartFlags |= 0x02; // Set new angle format.
+                        break;
+                }
+            }
+            prules.CRC = 1;
+
+            part.AddNewParticleSystem(prules, expire);
+            if(!expire || prules.MaxAge != 0 || prules.MaxAge > 300)
+                part.ParentGroup.HasGroupChanged = true;
+
             part.SendFullUpdateToAllClients();
         }
 
-        private float validParticleScale(float value)
+        private static float validParticleScale(float value)
         {
-            if (value > 7.96f) return 7.96f;
-            return value;
+            return value > 7.96f ? 7.96f : value;
         }
 
         public void llGroundRepel(double height, int water, double tau)
@@ -7746,7 +8160,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             if (inventory.Length == 0)
                 return;
-            if (!UUID.TryParse(destination, out UUID destID))
+
+            if (!UUID.TryParse(destination, out UUID destID) || destID.IsZero())
                 return;
 
             bool isNotOwner = true;
@@ -7760,27 +8175,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     ScriptSleep(100);
                     return;
                 }
-                isNotOwner = sp.UUID != m_host.OwnerID;
+                isNotOwner = sp.UUID.NotEqual(m_host.OwnerID);
             }
 
-            List<UUID> itemList = new List<UUID>(inventory.Length);
+            List<UUID> itemList = new(inventory.Length);
             foreach (object item in inventory.Data)
             {
                 string rawItemString = item.ToString();
-                TaskInventoryItem taskItem = null;
+                TaskInventoryItem taskItem = (UUID.TryParse(rawItemString, out UUID itemID)) ?
+                    m_host.Inventory.GetInventoryItem(itemID) : m_host.Inventory.GetInventoryItem(rawItemString);
 
-                if (UUID.TryParse(rawItemString, out UUID itemID))
-                    taskItem = m_host.Inventory.GetInventoryItem(itemID);
-                else
-                    taskItem = m_host.Inventory.GetInventoryItem(rawItemString);
-
-                if(taskItem == null)
+                if(taskItem is null)
                     continue;
 
                 if ((taskItem.CurrentPermissions & (uint)PermissionMask.Copy) == 0)
                     continue;
 
-                if (destSop != null)
+                if (destSop is not null)
                 {
                     if(!World.Permissions.CanDoObjectInvToObjectInv(taskItem, m_host, destSop))
                         continue;
@@ -7813,7 +8224,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return;
             }
 
-            if (destSop != null)
+            if (destSop is not null)
             {
                 ScriptSleep(100);
                 return;
@@ -7825,10 +8236,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 Vector3 pos = m_host.AbsolutePosition;
 
-                GridInstantMessage msg = new GridInstantMessage(World,
-                        m_host.OwnerID, m_host.Name, destID,
+                GridInstantMessage msg = new(World, m_host.OwnerID, m_host.Name, destID,
                         (byte)InstantMessageDialog.TaskInventoryOffered,
-                        m_host.OwnerID == m_host.GroupID,
+                        m_host.OwnerID.Equals(m_host.GroupID),
                         string.Format("'{0}'", category),
                         //string.Format("'{0}'  ( http://slurl.com/secondlife/{1}/{2}/{3}/{4} )", category, World.Name, (int)pos.X, (int)pos.Y, (int)pos.Z),
                         folderID, false, pos,
@@ -7900,15 +8310,18 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
         }
 
-        protected void SitTarget(SceneObjectPart part, LSL_Vector offset, LSL_Rotation rot)
+        protected static void SitTarget(SceneObjectPart part, LSL_Vector offset, LSL_Rotation rot)
         {
             // LSL quaternions can normalize to 0, normal Quaternions can't.
             if (rot.s == 0 && rot.x == 0 && rot.y == 0 && rot.z == 0)
                 rot.s = 1; // ZERO_ROTATION = 0,0,0,1
 
+            Vector3 oldpos = part.SitTargetPosition;
+            Quaternion oldrot = part.SitTargetOrientation;
             part.SitTargetPosition = offset;
             part.SitTargetOrientation = rot;
-            part.ParentGroup.HasGroupChanged = true;
+            if(oldpos.NotEqual(part.SitTargetPosition) || oldrot.NotEqual(part.SitTargetOrientation))
+                part.ParentGroup.HasGroupChanged = true;
         }
 
         public void llSitTarget(LSL_Vector offset, LSL_Rotation rot)
@@ -7955,41 +8368,35 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llAddToLandPassList(LSL_Key avatar, LSL_Float hours)
         {
+            if(!UUID.TryParse(avatar, out UUID key) || key.IsZero())
+                return;
 
-            ILandObject land = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
-            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, land, GroupPowers.LandManagePasses, false))
+            ILandObject parcel = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
+            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.LandManagePasses, false))
             {
-                int expires = 0;
-                if (hours != 0)
-                    expires = Util.UnixTimeSinceEpoch() + (int)(3600.0 * hours);
-
-                if (UUID.TryParse(avatar, out UUID key))
+                int expires = (hours != 0) ? Util.UnixTimeSinceEpoch() + (int)(3600.0 * hours) : 0;
+                LandData land = parcel.LandData;
+                foreach(LandAccessEntry e in land.ParcelAccessList)
                 {
-                    int idx = land.LandData.ParcelAccessList.FindIndex(
-                            delegate(LandAccessEntry e)
-                            {
-                                if (e.AgentID == key && e.Flags == AccessList.Access)
-                                    return true;
-                                return false;
-                            });
-
-                    if (idx != -1 && (land.LandData.ParcelAccessList[idx].Expires == 0 || (expires != 0 && expires < land.LandData.ParcelAccessList[idx].Expires)))
-                        return;
-
-                    if (idx != -1)
-                        land.LandData.ParcelAccessList.RemoveAt(idx);
-
-                    LandAccessEntry entry = new LandAccessEntry
+                    if (e.Flags == AccessList.Access && e.AgentID.Equals(key))
                     {
-                        AgentID = key,
-                        Flags = AccessList.Access,
-                        Expires = expires
-                    };
-
-                    land.LandData.ParcelAccessList.Add(entry);
-
-                    World.EventManager.TriggerLandObjectUpdated((uint)land.LandData.LocalID, land);
+                        if (e.Expires != 0 && expires > e.Expires)
+                        {
+                            e.Expires = expires;
+                            World.EventManager.TriggerLandObjectUpdated((uint)land.LocalID, parcel);
+                        }
+                        return;
+                    }
                 }
+
+                LandAccessEntry entry = new()
+                {
+                    AgentID = key,
+                    Flags = AccessList.Access,
+                    Expires = expires
+                };
+                land.ParcelAccessList.Add(entry);
+                World.EventManager.TriggerLandObjectUpdated((uint)land.LocalID, parcel);
             }
             ScriptSleep(m_sleepMsOnAddToLandPassList);
         }
@@ -7999,7 +8406,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if(text.Length <= 9)
                 m_host.TouchName = text;
             else
-                m_host.TouchName = text.Substring(0, 9);
+                m_host.TouchName = text[..9];
         }
 
         public void llSetSitText(string text)
@@ -8007,23 +8414,17 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (text.Length <= 9)
                 m_host.SitName = text;
             else
-                m_host.SitName = text.Substring(0, 9);
+                m_host.SitName = text[..9];
         }
 
         public void llSetCameraEyeOffset(LSL_Vector offset)
         {
             m_host.SetCameraEyeOffset(offset);
-
-            if (m_host.ParentGroup.RootPart.GetCameraEyeOffset().IsZero())
-                m_host.ParentGroup.RootPart.SetCameraEyeOffset(offset);
         }
 
         public void llSetCameraAtOffset(LSL_Vector offset)
         {
             m_host.SetCameraAtOffset(offset);
-
-            if (m_host.ParentGroup.RootPart.GetCameraAtOffset().IsZero())
-                m_host.ParentGroup.RootPart.SetCameraAtOffset(offset);
         }
 
         public void llSetLinkCamera(LSL_Integer link, LSL_Vector eye, LSL_Vector at)
@@ -8033,22 +8434,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 link == ScriptBaseClass.LINK_ALL_CHILDREN ||
                 link == ScriptBaseClass.LINK_ALL_OTHERS) return;
 
-            SceneObjectPart part = null;
-
-            switch (link)
+            SceneObjectPart part = (int)link switch
             {
-                case ScriptBaseClass.LINK_ROOT:
-                    part = m_host.ParentGroup.RootPart;
-                    break;
-                case ScriptBaseClass.LINK_THIS:
-                    part = m_host;
-                    break;
-                default:
-                    part = m_host.ParentGroup.GetLinkNumPart(link);
-                    break;
-            }
-
-            if (null != part)
+                ScriptBaseClass.LINK_ROOT => m_host.ParentGroup.RootPart,
+                ScriptBaseClass.LINK_THIS => m_host,
+                _ => m_host.ParentGroup.GetLinkNumPart(link),
+            };
+            if (part is not null)
             {
                 part.SetCameraEyeOffset(eye);
                 part.SetCameraAtOffset(at);
@@ -8059,28 +8451,20 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             if (src.Length == 0)
             {
-                return String.Empty;
+                return LSL_String.Empty;
             }
             string ret = String.Empty;
             foreach (object o in src.Data)
             {
                 ret = ret + o.ToString() + seperator;
             }
-            ret = ret.Substring(0, ret.Length - seperator.Length);
+            ret = ret[..^seperator.Length];
             return ret;
         }
 
         public LSL_Integer llScriptDanger(LSL_Vector pos)
         {
-            bool result = World.LSLScriptDanger(m_host, pos);
-            if (result)
-            {
-                return 1;
-            }
-            else
-            {
-                return 0;
-            }
+            return World.LSLScriptDanger(m_host, pos) ? 1 : 0;
         }
 
         public void llDialog(LSL_Key avatar, LSL_String message, LSL_List buttons, int chat_channel)
@@ -8090,12 +8474,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (dm == null)
                 return;
 
-            UUID av = new UUID();
-            if (!UUID.TryParse(avatar,out av))
+            if (!UUID.TryParse(avatar,out UUID av) || av.IsZero())
             {
-                Error("llDialog", "First parameter must be a key");
+                Error("llDialog", "First parameter must be a valid key");
                 return;
             }
+
+            if (!m_host.GetOwnerName(out string fname, out string lname))
+                return;
 
             int length = buttons.Length;
             if (length < 1)
@@ -8121,7 +8507,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             string[] buts = new string[length];
             for (int i = 0; i < length; i++)
             {
-                if (buttons.Data[i].ToString().Length == 0)
+                buts[i] = buttons.Data[i].ToString();
+                if (buts[i].Length == 0)
                 {
                     Error("llDialog", "Button label cannot be blank");
                     return;
@@ -8137,7 +8524,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
 
             dm.SendDialogToUser(
-                av, m_host.Name, m_host.UUID, m_host.OwnerID,
+                av, m_host.Name, m_host.UUID, m_host.OwnerID, fname, lname,
                 message, new UUID("00000000-0000-2222-3333-100000001000"), chat_channel, buts);
 
             ScriptSleep(m_sleepMsOnDialog);
@@ -8163,17 +8550,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llRemoteLoadScriptPin(string target, string name, int pin, int running, int start_param)
         {
-
-            UUID destId = UUID.Zero;
-
-            if (!UUID.TryParse(target, out destId))
+            if (!UUID.TryParse(target, out UUID destId) || destId.IsZero())
             {
-                Error("llRemoteLoadScriptPin", "Can't parse key '" + target + "'");
+                Error("llRemoteLoadScriptPin", "invalid key '" + target + "'");
                 return;
             }
 
             // target must be a different prim than the one containing the script
-            if (m_host.UUID == destId)
+            if (m_host.UUID.Equals(destId))
             {
                 return;
             }
@@ -8217,15 +8601,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 }
                 object[] resobj = new object[]
                     {
-                        new LSL_Integer(1),
+                        LSL_Integer.One,
                         new LSL_String(channelID.ToString()),
                         new LSL_String(ScriptBaseClass.NULL_KEY),
                         new LSL_String(String.Empty),
-                        new LSL_Integer(0),
+                        LSL_Integer.Zero,
                         new LSL_String(String.Empty)
                     };
                 m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams("remote_data", resobj,
-                                                                         new DetectParams[0]));
+                                                                         Array.Empty<DetectParams>()));
             }
             ScriptSleep(m_sleepMsOnOpenRemoteDataChannel);
         }
@@ -8242,8 +8626,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public void llRemoteDataReply(string channel, string message_id, string sdata, int idata)
         {
             IXMLRPC xmlrpcMod = m_ScriptEngine.World.RequestModuleInterface<IXMLRPC>();
-            if (xmlrpcMod != null)
-                xmlrpcMod.RemoteDataReply(channel, message_id, sdata, idata);
+            xmlrpcMod?.RemoteDataReply(channel, message_id, sdata, idata);
             ScriptSleep(m_sleepMsOnRemoteDataReply);
         }
 
@@ -8251,14 +8634,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
 
             IXmlRpcRouter xmlRpcRouter = m_ScriptEngine.World.RequestModuleInterface<IXmlRpcRouter>();
-            if (xmlRpcRouter != null)
-            {
-                xmlRpcRouter.UnRegisterReceiver(channel, m_item.ItemID);
-            }
+            xmlRpcRouter?.UnRegisterReceiver(channel, m_item.ItemID);
 
             IXMLRPC xmlrpcMod = m_ScriptEngine.World.RequestModuleInterface<IXMLRPC>();
-            if (xmlrpcMod != null)
-                xmlrpcMod.CloseXMLRPCChannel((UUID)channel);
+            xmlrpcMod?.CloseXMLRPCChannel((UUID)channel);
             ScriptSleep(m_sleepMsOnCloseRemoteDataChannel);
         }
 
@@ -8272,19 +8651,31 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return Util.SHA1Hash(src, Encoding.UTF8).ToLower();
         }
 
-        protected ObjectShapePacket.ObjectDataBlock SetPrimitiveBlockShapeParams(SceneObjectPart part, int holeshape, LSL_Vector cut, float hollow, LSL_Vector twist, byte profileshape, byte pathcurve)
+        public LSL_String llSHA256String(LSL_String input)
         {
-            float tempFloat;                                    // Use in float expressions below to avoid byte cast precision issues.
-            ObjectShapePacket.ObjectDataBlock shapeBlock = new ObjectShapePacket.ObjectDataBlock();
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            byte[] bytes;
+            // Create a SHA256   
+            using (SHA256 sha256Hash = SHA256.Create())
+            {
+                // ComputeHash - returns byte array
+                bytes = sha256Hash.ComputeHash(Encoding.UTF8.GetBytes(input.m_string));
+            }
+            return Util.bytesToLowcaseHexString(bytes);
+        }
+
+        protected static ObjectShapePacket.ObjectDataBlock SetPrimitiveBlockShapeParams(SceneObjectPart part, int holeshape, LSL_Vector cut, float hollow, LSL_Vector twist, byte profileshape, byte pathcurve)
+        {
+            float tempFloat;
+            ObjectShapePacket.ObjectDataBlock shapeBlock = new();
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return shapeBlock;
 
-            if (holeshape != (int)ScriptBaseClass.PRIM_HOLE_DEFAULT &&
-                holeshape != (int)ScriptBaseClass.PRIM_HOLE_CIRCLE &&
-                holeshape != (int)ScriptBaseClass.PRIM_HOLE_SQUARE &&
-                holeshape != (int)ScriptBaseClass.PRIM_HOLE_TRIANGLE)
+            if (holeshape != ScriptBaseClass.PRIM_HOLE_DEFAULT &&
+                holeshape != ScriptBaseClass.PRIM_HOLE_CIRCLE &&
+                holeshape != ScriptBaseClass.PRIM_HOLE_SQUARE &&
+                holeshape != ScriptBaseClass.PRIM_HOLE_TRIANGLE)
             {
-                holeshape = (int)ScriptBaseClass.PRIM_HOLE_DEFAULT;
+                holeshape = ScriptBaseClass.PRIM_HOLE_DEFAULT;
             }
             shapeBlock.PathCurve = pathcurve;
             shapeBlock.ProfileCurve = (byte)holeshape;          // Set the hole shape.
@@ -8326,7 +8717,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             // we need to do it here also so llGetPrimitiveParams can have access
             // to the correct value.
             if (profileshape != (byte)ProfileCurve.Square &&
-                holeshape == (int)ScriptBaseClass.PRIM_HOLE_SQUARE)
+                holeshape == ScriptBaseClass.PRIM_HOLE_SQUARE)
             {
                 if (hollow > 0.70f)
                 {
@@ -8379,9 +8770,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         }
 
         // Prim type box, cylinder and prism.
-        protected void SetPrimitiveShapeParams(SceneObjectPart part, int holeshape, LSL_Vector cut, float hollow, LSL_Vector twist, LSL_Vector taper_b, LSL_Vector topshear, byte profileshape, byte pathcurve)
+        protected static void SetPrimitiveShapeParams(SceneObjectPart part, int holeshape, LSL_Vector cut, float hollow, LSL_Vector twist, LSL_Vector taper_b, LSL_Vector topshear, byte profileshape, byte pathcurve)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
             float tempFloat;                                    // Use in float expressions below to avoid byte cast precision issues.
@@ -8454,9 +8845,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         }
 
         // Prim type sphere.
-        protected void SetPrimitiveShapeParams(SceneObjectPart part, int holeshape, LSL_Vector cut, float hollow, LSL_Vector twist, LSL_Vector dimple, byte profileshape, byte pathcurve)
+        protected static void SetPrimitiveShapeParams(SceneObjectPart part, int holeshape, LSL_Vector cut, float hollow, LSL_Vector twist, LSL_Vector dimple, byte profileshape, byte pathcurve)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
             ObjectShapePacket.ObjectDataBlock shapeBlock;
@@ -8503,9 +8894,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         }
 
         // Prim type torus, tube and ring.
-        protected void SetPrimitiveShapeParams(SceneObjectPart part, int holeshape, LSL_Vector cut, float hollow, LSL_Vector twist, LSL_Vector holesize, LSL_Vector topshear, LSL_Vector profilecut, LSL_Vector taper_a, float revolutions, float radiusoffset, float skew, byte profileshape, byte pathcurve)
+        protected static void SetPrimitiveShapeParams(SceneObjectPart part, int holeshape, LSL_Vector cut, float hollow, LSL_Vector twist, LSL_Vector holesize, LSL_Vector topshear, LSL_Vector profilecut, LSL_Vector taper_a, float revolutions, float radiusoffset, float skew, byte profileshape, byte pathcurve)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return;
 
             float tempFloat; // Use in float expressions below to avoid byte cast precision issues.
@@ -8667,12 +9058,33 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         }
 
         // Prim type sculpt.
-        protected void SetPrimitiveShapeParams(SceneObjectPart part, string map, int type, byte pathcurve)
+        protected void SetPrimitiveShapeSculptParams(SceneObjectPart part, string map, int type, byte pathcurve)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            bool partIsMesh = part.Shape.SculptEntry && (part.Shape.SculptType & ScriptBaseClass.PRIM_SCULPT_TYPE_MASK) == ScriptBaseClass.PRIM_SCULPT_TYPE_MESH;
+
+            int base_type = type & ScriptBaseClass.PRIM_SCULPT_TYPE_MASK;
+            if(base_type == ScriptBaseClass.PRIM_SCULPT_TYPE_MESH)
+            {
+                if(!partIsMesh)
+                    return;
+
+                bool animeshEnable = (type & ScriptBaseClass.PRIM_SCULPT_FLAG_ANIMESH) != 0;
+                if (animeshEnable != part.Shape.AnimeshEnabled)
+                {
+                    part.Shape.AnimeshEnabled = animeshEnable;
+                    part.ParentGroup.HasGroupChanged = true;
+                    part.TriggerScriptChangedEvent(Changed.SHAPE);
+                    part.ScheduleFullAnimUpdate();
+                }
+                return;
+            }
+            if (base_type > 5)
                 return;
 
-            ObjectShapePacket.ObjectDataBlock shapeBlock = new ObjectShapePacket.ObjectDataBlock();
+            if (partIsMesh)
+                return;
+
+            type &= ~ScriptBaseClass.PRIM_SCULPT_FLAG_ANIMESH;
 
             if (!UUID.TryParse(map, out UUID sculptId))
                 sculptId = ScriptUtils.GetAssetIdFromItemName(m_host, map, (int)AssetType.Texture);
@@ -8680,30 +9092,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (sculptId.IsZero())
                 return;
 
-            shapeBlock.PathCurve = pathcurve;
-            shapeBlock.ObjectLocalID = part.LocalId;
-            shapeBlock.PathScaleX = 100;
-            shapeBlock.PathScaleY = 150;
-
-            int flag = type & (ScriptBaseClass.PRIM_SCULPT_FLAG_INVERT | ScriptBaseClass.PRIM_SCULPT_FLAG_MIRROR);
-
-            if (type != (ScriptBaseClass.PRIM_SCULPT_TYPE_CYLINDER | flag) &&
-                type != (ScriptBaseClass.PRIM_SCULPT_TYPE_PLANE | flag) &&
-                type != (ScriptBaseClass.PRIM_SCULPT_TYPE_SPHERE | flag) &&
-                type != (ScriptBaseClass.PRIM_SCULPT_TYPE_TORUS | flag))
-            {
-                // default
-                type = type | (int)ScriptBaseClass.PRIM_SCULPT_TYPE_SPHERE;
-            }
-
             part.Shape.SetSculptProperties((byte)type, sculptId);
             part.Shape.SculptEntry = true;
+
+            ObjectShapePacket.ObjectDataBlock shapeBlock = new()
+            {
+                PathCurve = pathcurve,
+                ObjectLocalID = part.LocalId,
+                PathScaleX = 100,
+                PathScaleY = 150
+            };
             part.UpdateShape(shapeBlock);
         }
 
         public void llSetPrimitiveParams(LSL_List rules)
         {
-
             SetLinkPrimParams(ScriptBaseClass.LINK_THIS, rules, "llSetPrimitiveParams");
 
             ScriptSleep(m_sleepMsOnSetPrimitiveParams);
@@ -8711,7 +9114,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llSetLinkPrimitiveParams(int linknumber, LSL_List rules)
         {
-
             SetLinkPrimParams(linknumber, rules, "llSetLinkPrimitiveParams");
 
             ScriptSleep(m_sleepMsOnSetLinkPrimitiveParams);
@@ -8719,13 +9121,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llSetLinkPrimitiveParamsFast(int linknumber, LSL_List rules)
         {
-
             SetLinkPrimParams(linknumber, rules, "llSetLinkPrimitiveParamsFast");
         }
 
         private void SetLinkPrimParams(int linknumber, LSL_List rules, string originFunc)
         {
-            List<object> parts = new List<object>();
+            List<object> parts = new();
             List<SceneObjectPart> prims = GetLinkParts(linknumber);
             List<ScenePresence> avatars = GetLinkAvatars(linknumber);
             foreach (SceneObjectPart p in prims)
@@ -8733,22 +9134,22 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             foreach (ScenePresence p in avatars)
                 parts.Add(p);
 
-            LSL_List remaining = new LSL_List();
+            LSL_List remaining = new();
             uint rulesParsed = 0;
 
             if (parts.Count > 0)
             {
                 foreach (object part in parts)
                 {
-                    if (part is SceneObjectPart)
-                        remaining = SetPrimParams((SceneObjectPart)part, rules, originFunc, ref rulesParsed);
+                    if (part is SceneObjectPart sop)
+                        remaining = SetPrimParams(sop, rules, originFunc, ref rulesParsed);
                     else
                         remaining = SetPrimParams((ScenePresence)part, rules, originFunc, ref rulesParsed);
                 }
 
                 while (remaining.Length > 2)
                 {
-                    linknumber = remaining.GetLSLIntegerItem(0);
+                    linknumber = remaining.GetIntegerItem(0);
                     rules = remaining.GetSublist(1, -1);
                     parts.Clear();
                     prims = GetLinkParts(linknumber);
@@ -8761,8 +9162,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     remaining = new LSL_List();
                     foreach (object part in parts)
                     {
-                        if (part is SceneObjectPart)
-                            remaining = SetPrimParams((SceneObjectPart)part, rules, originFunc, ref rulesParsed);
+                        if (part is SceneObjectPart sop)
+                            remaining = SetPrimParams(sop, rules, originFunc, ref rulesParsed);
                         else
                             remaining = SetPrimParams((ScenePresence)part, rules, originFunc, ref rulesParsed);
                     }
@@ -8781,8 +9182,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             if (frames.Data.Length > 0) // We are getting a new motion
             {
-                if (group.RootPart.KeyframeMotion != null)
-                    group.RootPart.KeyframeMotion.Delete();
+                group.RootPart.KeyframeMotion?.Delete();
                 group.RootPart.KeyframeMotion = null;
 
                 int idx = 0;
@@ -8792,7 +9192,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 while (idx < options.Data.Length)
                 {
-                    int option = (int)options.GetLSLIntegerItem(idx++);
+                    int option = options.GetIntegerItem(idx++);
                     int remain = options.Data.Length - idx;
 
                     switch (option)
@@ -8800,7 +9200,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         case ScriptBaseClass.KFM_MODE:
                             if (remain < 1)
                                 break;
-                            int modeval = (int)options.GetLSLIntegerItem(idx++);
+                            int modeval = options.GetIntegerItem(idx++);
                             switch(modeval)
                             {
                                 case ScriptBaseClass.KFM_FORWARD:
@@ -8820,7 +9220,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         case ScriptBaseClass.KFM_DATA:
                             if (remain < 1)
                                 break;
-                            int dataval = (int)options.GetLSLIntegerItem(idx++);
+                            int dataval = options.GetIntegerItem(idx++);
                             data = (KeyframeMotion.DataFormat)dataval;
                             break;
                     }
@@ -8834,7 +9234,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 if (data == (KeyframeMotion.DataFormat.Translation | KeyframeMotion.DataFormat.Rotation))
                     elemLength = 3;
 
-                List<KeyframeMotion.Keyframe> keyframes = new List<KeyframeMotion.Keyframe>();
+                List<KeyframeMotion.Keyframe> keyframes = new();
                 bool hasTranslation = (data & KeyframeMotion.DataFormat.Translation) != 0;
                 bool hasRotation = (data & KeyframeMotion.DataFormat.Rotation) != 0;
                 while (idx < frames.Data.Length)
@@ -8844,7 +9244,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     if (remain < elemLength)
                         break;
 
-                    KeyframeMotion.Keyframe frame = new KeyframeMotion.Keyframe
+                    KeyframeMotion.Keyframe frame = new()
                     {
                         Position = null,
                         Rotation = null
@@ -8858,11 +9258,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     if (hasRotation)
                     {
                         LSL_Types.Quaternion tempq = frames.GetQuaternionItem(idx++);
-                        Quaternion q = new Quaternion((float)tempq.x, (float)tempq.y, (float)tempq.z, (float)tempq.s);
+                        Quaternion q = new((float)tempq.x, (float)tempq.y, (float)tempq.z, (float)tempq.s);
                         frame.Rotation = q;
                     }
 
-                    float tempf = (float)frames.GetLSLFloatItem(idx++);
+                    float tempf = frames.GetStrictFloatItem(idx++);
                     frame.TimeMS = (int)(tempf * 1000.0f);
 
                     keyframes.Add(frame);
@@ -8886,12 +9286,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 while (idx < options.Data.Length)
                 {
-                    int option = (int)options.GetLSLIntegerItem(idx++);
+                    int option = options.GetIntegerItem(idx++);
 
                     switch (option)
                     {
                         case ScriptBaseClass.KFM_COMMAND:
-                            int cmd = (int)options.GetLSLIntegerItem(idx++);
+                            int cmd = options.GetIntegerItem(idx++);
                             switch (cmd)
                             {
                                 case ScriptBaseClass.KFM_CMD_PLAY:
@@ -8912,7 +9312,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List llGetPhysicsMaterial()
         {
-            LSL_List result = new LSL_List();
+            LSL_List result = new();
 
             result.Add(new LSL_Float(m_host.GravityModifier));
             result.Add(new LSL_Float(m_host.Restitution));
@@ -8922,11 +9322,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return result;
         }
 
-        private void SetPhysicsMaterial(SceneObjectPart part, int material_bits,
+        private static void SetPhysicsMaterial(SceneObjectPart part, int material_bits,
                 float material_density, float material_friction,
                 float material_restitution, float material_gravity_modifier)
         {
-            ExtraPhysicsData physdata = new ExtraPhysicsData
+            ExtraPhysicsData physdata = new()
             {
                 PhysShapeType = (PhysShapeType)part.PhysicsShapeType,
                 Density = part.Density,
@@ -8935,13 +9335,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 GravitationModifier = part.GravityModifier
             };
 
-            if ((material_bits & (int)ScriptBaseClass.DENSITY) != 0)
+            if ((material_bits & ScriptBaseClass.DENSITY) != 0)
                 physdata.Density = material_density;
-            if ((material_bits & (int)ScriptBaseClass.FRICTION) != 0)
+            if ((material_bits & ScriptBaseClass.FRICTION) != 0)
                 physdata.Friction = material_friction;
-            if ((material_bits & (int)ScriptBaseClass.RESTITUTION) != 0)
+            if ((material_bits & ScriptBaseClass.RESTITUTION) != 0)
                 physdata.Bounce = material_restitution;
-            if ((material_bits & (int)ScriptBaseClass.GRAVITY_MULTIPLIER) != 0)
+            if ((material_bits & ScriptBaseClass.GRAVITY_MULTIPLIER) != 0)
                 physdata.GravitationModifier = material_gravity_modifier;
 
             part.UpdateExtraPhysics(physdata);
@@ -8956,7 +9356,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         // vector up using libomv (c&p from sop )
         // vector up rotated by r
-        private Vector3 Zrot(Quaternion r)
+        private static Vector3 Zrot(Quaternion r)
         {
             double x, y, z, m;
 
@@ -8979,13 +9379,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         protected LSL_List SetPrimParams(SceneObjectPart part, LSL_List rules, string originFunc, ref uint rulesParsed)
         {
-            if (part == null || part.ParentGroup == null || part.ParentGroup.IsDeleted)
+            if (part is null || part.ParentGroup is null || part.ParentGroup.IsDeleted)
                 return new LSL_List();
 
             int idx = 0;
             int idxStart = 0;
-
-            SceneObjectGroup parentgrp = part.ParentGroup;
 
             bool positionChanged = false;
             bool materialChanged = false;
@@ -8996,7 +9394,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 while (idx < rules.Length)
                 {
                     ++rulesParsed;
-                    int code = rules.GetLSLIntegerItem(idx++);
+                    int code = rules.GetIntegerItem(idx++);
 
                     int remain = rules.Length - idx;
                     idxStart = idx;
@@ -9072,7 +9470,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                code = (int)rules.GetLSLIntegerItem(idx++);
+                                code = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9099,7 +9497,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                                     try
                                     {
-                                        face = (int)rules.GetLSLIntegerItem(idx++);
+                                        face = rules.GetIntegerItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9117,7 +9515,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        hollow = (float)rules.GetLSLFloatItem(idx++);
+                                        hollow = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9162,7 +9560,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                                     try
                                     {
-                                        face = (int)rules.GetLSLIntegerItem(idx++); // holeshape
+                                        face = rules.GetIntegerItem(idx++); // holeshape
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9180,7 +9578,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        hollow = (float)rules.GetLSLFloatItem(idx++);
+                                        hollow = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9224,7 +9622,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                                     try
                                     {
-                                        face = (int)rules.GetLSLIntegerItem(idx++); // holeshape
+                                        face = rules.GetIntegerItem(idx++); // holeshape
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9242,7 +9640,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        hollow = (float)rules.GetLSLFloatItem(idx++);
+                                        hollow = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9286,7 +9684,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                                     try
                                     {
-                                        face = (int)rules.GetLSLIntegerItem(idx++); // holeshape
+                                        face = rules.GetIntegerItem(idx++); // holeshape
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9304,7 +9702,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        hollow = (float)rules.GetLSLFloatItem(idx++);
+                                        hollow = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9339,7 +9737,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                                     try
                                     {
-                                        face = (int)rules.GetLSLIntegerItem(idx++); // holeshape
+                                        face = rules.GetIntegerItem(idx++); // holeshape
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9357,7 +9755,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        hollow = (float)rules.GetLSLFloatItem(idx++);
+                                        hollow = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9411,7 +9809,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        revolutions = (float)rules.GetLSLFloatItem(idx++);
+                                        revolutions = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9420,7 +9818,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        radiusoffset = (float)rules.GetLSLFloatItem(idx++);
+                                        radiusoffset = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9429,7 +9827,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        skew = (float)rules.GetLSLFloatItem(idx++);
+                                        skew = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9446,7 +9844,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                                     try
                                     {
-                                        face = (int)rules.GetLSLIntegerItem(idx++); // holeshape
+                                        face = rules.GetIntegerItem(idx++); // holeshape
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9464,7 +9862,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        hollow = (float)rules.GetLSLFloatItem(idx++);
+                                        hollow = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9518,7 +9916,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        revolutions = (float)rules.GetLSLFloatItem(idx++);
+                                        revolutions = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9527,7 +9925,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        radiusoffset = (float)rules.GetLSLFloatItem(idx++);
+                                        radiusoffset = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9536,7 +9934,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        skew = (float)rules.GetLSLFloatItem(idx++);
+                                        skew = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9553,7 +9951,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                                     try
                                     {
-                                        face = (int)rules.GetLSLIntegerItem(idx++); // holeshape
+                                        face = rules.GetIntegerItem(idx++); // holeshape
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9571,7 +9969,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        hollow = (float)rules.GetLSLFloatItem(idx++);
+                                        hollow = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9625,7 +10023,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        revolutions = (float)rules.GetLSLFloatItem(idx++);
+                                        revolutions = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9634,7 +10032,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        radiusoffset = (float)rules.GetLSLFloatItem(idx++);
+                                        radiusoffset = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9643,7 +10041,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     }
                                     try
                                     {
-                                        skew = (float)rules.GetLSLFloatItem(idx++);
+                                        skew = rules.GetStrictFloatItem(idx++);
                                     }
                                     catch(InvalidCastException)
                                     {
@@ -9661,14 +10059,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                     string map = rules.Data[idx++].ToString();
                                     try
                                     {
-                                        face = (int)rules.GetLSLIntegerItem(idx++); // type
+                                        face = rules.GetIntegerItem(idx++); // type
                                     }
                                     catch(InvalidCastException)
                                     {
                                         Error(originFunc, string.Format("Error running rule #{0} -> PRIM_TYPE, PRIM_TYPE_SCULPT: arg #{1} - parameter 4 must be integer", rulesParsed, idx - idxStart - 1));
                                         return new LSL_List();
                                     }
-                                    SetPrimitiveShapeParams(part, map, face, (byte)Extrusion.Curve1);
+                                    SetPrimitiveShapeSculptParams(part, map, face, (byte)Extrusion.Curve1);
                                     break;
                             }
 
@@ -9678,7 +10076,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             if (remain < 5)
                                 return new LSL_List();
 
-                            face=(int)rules.GetLSLIntegerItem(idx++);
+                            face=rules.GetIntegerItem(idx++);
                             string tex;
                             LSL_Vector repeats;
                             LSL_Vector offsets;
@@ -9705,7 +10103,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                rotation = (double)rules.GetLSLFloatItem(idx++);
+                                rotation = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9721,11 +10119,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 return new LSL_List();
 
                             LSL_Vector color;
-                            double alpha;
+                            float alpha;
 
                             try
                             {
-                                face = (int)rules.GetLSLIntegerItem(idx++);
+                                face = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9743,7 +10141,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                alpha = (double)rules.GetLSLFloatItem(idx++);
+                                alpha = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9768,7 +10166,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                flexi = rules.GetLSLIntegerItem(idx++);
+                                flexi = rules.GetIntegerItem(idx++) != 0;
                             }
                             catch(InvalidCastException)
                             {
@@ -9777,7 +10175,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                softness = rules.GetLSLIntegerItem(idx++);
+                                softness = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9786,7 +10184,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                gravity = (float)rules.GetLSLFloatItem(idx++);
+                                gravity = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9795,7 +10193,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                friction = (float)rules.GetLSLFloatItem(idx++);
+                                friction = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9804,7 +10202,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                wind = (float)rules.GetLSLFloatItem(idx++);
+                                wind = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9813,7 +10211,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                tension = (float)rules.GetLSLFloatItem(idx++);
+                                tension = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9845,7 +10243,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                light = rules.GetLSLIntegerItem(idx++);
+                                light = rules.GetIntegerItem(idx++) != 0;
                             }
                             catch(InvalidCastException)
                             {
@@ -9863,7 +10261,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                intensity = (float)rules.GetLSLFloatItem(idx++);
+                                intensity = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9872,7 +10270,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                radius = (float)rules.GetLSLFloatItem(idx++);
+                                radius = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9881,7 +10279,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                falloff = (float)rules.GetLSLFloatItem(idx++);
+                                falloff = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9893,6 +10291,83 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             break;
 
+                        case ScriptBaseClass.PRIM_REFLECTION_PROBE:
+                            if (remain < 4)
+                                return new LSL_List();
+
+                            bool reflection_probe_active;
+                            float reflection_probe_ambiance;
+                            float reflection_probe_clip_distance;
+                            int reflection_probe_flags;
+
+                            try
+                            {
+                                reflection_probe_active = rules.GetIntegerItem(idx++) != 0;
+                            }
+                            catch (InvalidCastException)
+                            {
+                                Error(originFunc, $"Error running rule #{rulesParsed} -> PRIM_REFLECTION_PROBE: arg #{idx - idxStart - 1} - parameter 1 (active) must be integer");
+                                return new LSL_List();
+                            }
+                            try
+                            {
+                                reflection_probe_ambiance = rules.GetStrictFloatItem(idx++);
+                            }
+                            catch (InvalidCastException)
+                            {
+                                Error(originFunc, $"Error running rule #{rulesParsed} -> PRIM_REFLECTION_PROBE: arg #{idx - idxStart - 1} - parameter 2 (ambiance) must be float");
+                                return new LSL_List();
+                            }
+                            try
+                            {
+                                reflection_probe_clip_distance = rules.GetStrictFloatItem(idx++);
+                            }
+                            catch (InvalidCastException)
+                            {
+                                Error(originFunc, $"Error running rule #{rulesParsed} -> PRIM_REFLECTION_PROBE: arg #{idx - idxStart - 1} - parameter 3 (clip_distance) must be float");
+                                return new LSL_List();
+                            }
+                            try
+                            {
+                                reflection_probe_flags = rules.GetIntegerItem(idx++);
+                            }
+                            catch (InvalidCastException)
+                            {
+                                Error(originFunc, $"Error running rule #{rulesParsed} -> PRIM_REFLECTION_PROBE: arg #{idx - idxStart - 1} - parameter 4 (flags) must be integer");
+                                return new LSL_List();
+                            }
+
+                            bool probechanged;
+                            if(reflection_probe_active)
+                            {
+                                probechanged = part.Shape.ReflectionProbe is null;
+                                if(probechanged)
+                                    part.Shape.ReflectionProbe = new();
+
+                                reflection_probe_ambiance = Utils.Clamp(reflection_probe_ambiance, 0f, 100f);
+                                probechanged |= part.Shape.ReflectionProbe.Ambiance != reflection_probe_ambiance;
+                                part.Shape.ReflectionProbe.Ambiance = reflection_probe_ambiance;
+
+                                reflection_probe_clip_distance = Utils.Clamp(reflection_probe_clip_distance, 0f, 1024f);
+                                probechanged |= part.Shape.ReflectionProbe.ClipDistance != reflection_probe_clip_distance;
+                                part.Shape.ReflectionProbe.ClipDistance = reflection_probe_clip_distance;
+
+                                probechanged |= part.Shape.ReflectionProbe.Flags != reflection_probe_flags;
+                                part.Shape.ReflectionProbe.Flags = (byte)reflection_probe_flags;
+                            }
+                            else
+                            {
+                                probechanged = part.Shape.ReflectionProbe is not null;
+                                part.Shape.ReflectionProbe = null;
+                            }
+
+                            if(probechanged)
+                            {
+                                part.ParentGroup.HasGroupChanged = true;
+                                part.ScheduleFullUpdate();
+                            }
+                            break;
+
                         case ScriptBaseClass.PRIM_GLOW:
                             if (remain < 2)
                                 return new LSL_List();
@@ -9901,7 +10376,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                face = rules.GetLSLIntegerItem(idx++);
+                                face = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9910,7 +10385,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                glow = (float)rules.GetLSLFloatItem(idx++);
+                                glow = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9931,7 +10406,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                face = (int)rules.GetLSLIntegerItem(idx++);
+                                face = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9940,7 +10415,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                shiny = (int)rules.GetLSLIntegerItem(idx++);
+                                shiny = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9949,7 +10424,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                bump = (Bumpiness)(int)rules.GetLSLIntegerItem(idx++);
+                                bump = (Bumpiness)rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9968,7 +10443,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                face = rules.GetLSLIntegerItem(idx++);
+                                face = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -9977,7 +10452,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                st = rules.GetLSLIntegerItem(idx++);
+                                st = rules.GetIntegerItem(idx++) != 0;
                             }
                             catch(InvalidCastException)
                             {
@@ -9994,7 +10469,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                mat = rules.GetLSLIntegerItem(idx++);
+                                mat = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10031,7 +10506,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                shape_type = rules.GetLSLIntegerItem(idx++);
+                                shape_type = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10039,7 +10514,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 return new LSL_List();
                             }
 
-                            ExtraPhysicsData physdata = new ExtraPhysicsData
+                            ExtraPhysicsData physdata = new()
                             {
                                 Density = part.Density,
                                 Bounce = part.Restitution,
@@ -10051,21 +10526,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_PHYSICS_MATERIAL:
+                        case ScriptBaseClass.PRIM_PHYSICS_MATERIAL:
                             if (remain < 5)
                                 return new LSL_List();
 
-                            int material_bits = rules.GetLSLIntegerItem(idx++);
-                            float material_density = (float)rules.GetLSLFloatItem(idx++);
-                            float material_friction = (float)rules.GetLSLFloatItem(idx++);
-                            float material_restitution = (float)rules.GetLSLFloatItem(idx++);
-                            float material_gravity_modifier = (float)rules.GetLSLFloatItem(idx++);
+                            int material_bits = rules.GetIntegerItem(idx++);
+                            float material_density = rules.GetFloatItem(idx++);
+                            float material_friction = rules.GetFloatItem(idx++);
+                            float material_restitution = rules.GetFloatItem(idx++);
+                            float material_gravity_modifier = rules.GetFloatItem(idx++);
 
                             SetPhysicsMaterial(part, material_bits, material_density, material_friction, material_restitution, material_gravity_modifier);
 
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_TEMP_ON_REZ:
+                        case ScriptBaseClass.PRIM_TEMP_ON_REZ:
                             if (remain < 1)
                                 return new LSL_List();
                             string temp = rules.Data[idx++].ToString();
@@ -10082,7 +10557,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                face = rules.GetLSLIntegerItem(idx++);
+                                face = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10091,7 +10566,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                style = rules.GetLSLIntegerItem(idx++);
+                                style = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10105,11 +10580,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 return new LSL_List();
                             string primText;
                             LSL_Vector primTextColor;
-                            LSL_Float primTextAlpha;
+                            float primTextAlpha;
 
                             try
                             {
-                                primText = rules.GetLSLStringItem(idx++);
+                                primText = rules.GetStrictStringItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10127,15 +10602,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                primTextAlpha = rules.GetLSLFloatItem(idx++);
+                                primTextAlpha = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
                                Error(originFunc, string.Format("Error running rule #{0} -> PRIM_TEXT: arg #{1} - parameter 4 must be float", rulesParsed, idx - idxStart - 1));
                                return new LSL_List();
                             }
-                            Vector3 av3 = Util.Clip(primTextColor, 0.0f, 1.0f);
-                            part.SetText(primText, av3, Util.Clip((float)primTextAlpha, 0.0f, 1.0f));
+                            Vector3 av3 = Vector3.Clamp(primTextColor, 0.0f, 1.0f);
+                            part.SetText(primText, av3, Utils.Clamp(primTextAlpha, 0.0f, 1.0f));
 
                             break;
 
@@ -10144,8 +10619,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 return new LSL_List();
                             try
                             {
-                                string primName = rules.GetLSLStringItem(idx++);
-                                part.Name = primName;
+                                string primName = rules.GetStrictStringItem(idx++);
+                                if(primName != part.Name)
+                                {
+                                    part.Name = primName;
+                                    part.ScheduleFullUpdate();
+                                    if(part.ParentGroup is not null)
+                                        part.ParentGroup.HasGroupChanged = true;
+                                }
                             }
                             catch(InvalidCastException)
                             {
@@ -10158,8 +10639,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 return new LSL_List();
                             try
                             {
-                                string primDesc = rules.GetLSLStringItem(idx++);
-                                part.Description = primDesc;
+                                string primDesc = rules.GetStrictStringItem(idx++);
+                                if(primDesc != part.Description)
+                                { 
+                                    part.Description = primDesc;
+                                    part.ScheduleFullUpdate();
+                                    if(part.ParentGroup is not null)
+                                        part.ParentGroup.HasGroupChanged = true;
+                                }
                             }
                             catch(InvalidCastException)
                             {
@@ -10187,8 +10674,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             if (remain < 3)
                                 return new LSL_List();
                             LSL_Vector axis;
-                            LSL_Float spinrate;
-                            LSL_Float gain;
+                            float spinrate;
+                            float gain;
 
                             try
                             {
@@ -10201,7 +10688,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                spinrate = rules.GetLSLFloatItem(idx++);
+                                spinrate = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10210,14 +10697,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             try
                             {
-                                gain = rules.GetLSLFloatItem(idx++);
+                                gain = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
                                 Error(originFunc, string.Format("Error running rule #{0} -> PRIM_OMEGA: arg #{1} - parameter 4 must be float", rulesParsed, idx - idxStart - 1));
                                 return new LSL_List();
                             }
-                            TargetOmega(part, axis, (double)spinrate, (double)gain);
+                            TargetOmega(part, axis, spinrate, gain);
                             break;
 
                         case ScriptBaseClass.PRIM_SLICE:
@@ -10243,7 +10730,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             int active;
                             try
                             {
-                                active = rules.GetLSLIntegerItem(idx++);
+                                active = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10289,7 +10776,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                face = rules.GetLSLIntegerItem(idx++);
+                                face = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10300,7 +10787,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             int materialAlphaMode;
                             try
                             {
-                                materialAlphaMode = rules.GetLSLIntegerItem(idx++);
+                                materialAlphaMode = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10317,7 +10804,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             int materialMaskCutoff;
                             try
                             {
-                                materialMaskCutoff = rules.GetLSLIntegerItem(idx++);
+                                materialMaskCutoff = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10330,7 +10817,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                Error(originFunc, string.Format("Error running rule #{0} -> PRIM_ALPHA_MODE: arg #{1} - must be 0 to 255", rulesParsed, idx - idxStart - 1));
                                return new LSL_List();
                             }
-    
+
                             materialChanged |= SetMaterialAlphaMode(part, face, materialAlphaMode, materialMaskCutoff);
                             break;
 
@@ -10340,7 +10827,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                face = rules.GetLSLIntegerItem(idx++);
+                                face = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10384,23 +10871,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 return new LSL_List();
                             }
 
-                            LSL_Float mnrot;
+                            float mnrot;
                             try
                             {
-                                mnrot = rules.GetLSLFloatItem(idx++);
+                                mnrot = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
                                 Error(originFunc, string.Format("Error running rule #{0} -> PRIM_NORMAL: arg #{1} - must be float", rulesParsed, idx - idxStart - 1));
                                 return new LSL_List();
                             }
-    
-                            float repeatX = (float)Util.Clamp(mnrepeat.x,-100.0, 100.0);
-                            float repeatY = (float)Util.Clamp(mnrepeat.y,-100.0, 100.0);
-                            float offsetX = (float)Util.Clamp(mnoffset.x, 0, 1.0);
-                            float offsetY = (float)Util.Clamp(mnoffset.y, 0, 1.0);
 
-                            materialChanged |= SetMaterialNormalMap(part, face, mapID, repeatX, repeatY, offsetX, offsetY, (float)mnrot);
+                            float repeatX = Math.Clamp((float)mnrepeat.x,-100.0f, 100.0f);
+                            float repeatY = Math.Clamp((float)mnrepeat.y,-100.0f, 100.0f);
+                            float offsetX = Math.Clamp((float)mnoffset.x, 0f, 1.0f);
+                            float offsetY = Math.Clamp((float)mnoffset.y, 0f, 1.0f);
+
+                            materialChanged |= SetMaterialNormalMap(part, face, mapID, repeatX, repeatY, offsetX, offsetY, mnrot);
                             break;
 
                         case ScriptBaseClass.PRIM_SPECULAR:
@@ -10409,7 +10896,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             try
                             {
-                                face = rules.GetLSLIntegerItem(idx++);
+                                face = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10453,10 +10940,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 return new LSL_List();
                             }
 
-                            LSL_Float msrot;
+                            float msrot;
                             try
                             {
-                                msrot = rules.GetLSLFloatItem(idx++);
+                                msrot = rules.GetStrictFloatItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10478,7 +10965,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             LSL_Integer msgloss;
                             try
                             {
-                                msgloss = rules.GetLSLIntegerItem(idx++);
+                                msgloss = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
@@ -10489,26 +10976,26 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             LSL_Integer msenv;
                             try
                             {
-                                msenv = rules.GetLSLIntegerItem(idx++);
+                                msenv = rules.GetIntegerItem(idx++);
                             }
                             catch(InvalidCastException)
                             {
                                Error(originFunc, string.Format("Error running rule #{0} -> PRIM_SPECULAR: arg #{1} - must be integer", rulesParsed, idx - idxStart - 1));
                                return new LSL_List();
                             }
-   
-                            float srepeatX = (float)Util.Clamp(msrepeat.x, -100.0, 100.0);
-                            float srepeatY = (float)Util.Clamp(msrepeat.y, -100.0, 100.0);
-                            float soffsetX = (float)Util.Clamp(msoffset.x, -1.0, 1.0);
-                            float soffsetY = (float)Util.Clamp(msoffset.y, -1.0, 1.0);
-                            byte colorR = (byte)(255.0 * Util.Clamp(mscolor.x, 0, 1.0) + 0.5);
-                            byte colorG = (byte)(255.0 * Util.Clamp(mscolor.y, 0, 1.0) + 0.5);
-                            byte colorB = (byte)(255.0 * Util.Clamp(mscolor.z, 0, 1.0) + 0.5);
-                            byte gloss = (byte)Util.Clamp((int)msgloss, 0, 255);
-                            byte env = (byte)Util.Clamp((int)msenv, 0, 255);
+
+                            float srepeatX = Math.Clamp((float)msrepeat.x, -100.0f, 100.0f);
+                            float srepeatY = Math.Clamp((float)msrepeat.y, -100.0f, 100.0f);
+                            float soffsetX = Math.Clamp((float)msoffset.x, -1.0f, 1.0f);
+                            float soffsetY = Math.Clamp((float)msoffset.y, -1.0f, 1.0f);
+                            byte colorR = (byte)(255.0f * Math.Clamp((float)mscolor.x, 0f, 1.0f) + 0.5f);
+                            byte colorG = (byte)(255.0f * Math.Clamp((float)mscolor.y, 0f, 1.0f) + 0.5f);
+                            byte colorB = (byte)(255.0f * Math.Clamp((float)mscolor.z, 0f, 1.0f) + 0.5f);
+                            byte gloss = (byte)Math.Clamp((int)msgloss, 0, 255);
+                            byte env = (byte)Math.Clamp((int)msenv, 0, 255);
 
                             materialChanged |= SetMaterialSpecMap(part, face, smapID, srepeatX, srepeatY, soffsetX, soffsetY,
-                                                (float)msrot, colorR, colorG, colorB, gloss, env);
+                                                msrot, colorR, colorG, colorB, gloss, env);
 
                             break;
 
@@ -10517,6 +11004,78 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 return new LSL_List();
 
                             return rules.GetSublist(idx, -1);
+
+                        case ScriptBaseClass.PRIM_PROJECTOR:
+                            if (remain < 4)
+                                return new LSL_List();
+
+                            string stexname = rules.Data[idx++].ToString();
+                            UUID stexID = UUID.Zero;
+                            if(!string.IsNullOrEmpty(stexname))
+                            {
+                                stexID = ScriptUtils.GetAssetIdFromItemName(m_host, stexname, (int)AssetType.Texture);
+                                if (stexID.IsZero())
+                                {
+                                    if (!UUID.TryParse(stexname, out stexID))
+                                    {
+                                        Error(originFunc, string.Format("Error running rule #{0} -> PRIM_PROJECTOR: arg #{1} - must be a UUID or a texture name on object inventory", rulesParsed, idx - idxStart - 1));
+                                        return new LSL_List();
+                                    }
+                                }
+                            }
+
+                            float fov;
+                            try
+                            {
+                                fov = rules.GetStrictFloatItem(idx++);
+                            }
+                            catch(InvalidCastException)
+                            {
+                                Error(originFunc, string.Format("Error running rule #{0} -> PRIM_PROJECTOR: arg #{1} - must be float", rulesParsed, idx - idxStart - 1));
+                                return new LSL_List();
+                            }
+
+                            float focus;
+                            try
+                            {
+                                focus = rules.GetStrictFloatItem(idx++);
+                            }
+                            catch(InvalidCastException)
+                            {
+                                Error(originFunc, string.Format("Error running rule #{0} -> PRIM_PROJECTOR: arg #{1} - must be float", rulesParsed, idx - idxStart - 1));
+                                return new LSL_List();
+                            }
+
+                            float amb;
+                            try
+                            {
+                                amb = rules.GetStrictFloatItem(idx++);
+                            }
+                            catch(InvalidCastException)
+                            {
+                                Error(originFunc, string.Format("Error running rule #{0} -> PRIM_PROJECTOR: arg #{1} - must be float", rulesParsed, idx - idxStart - 1));
+                                return new LSL_List();
+                            }
+
+                            if(stexID.IsNotZero())
+                            {
+                                part.Shape.ProjectionEntry = true;
+                                part.Shape.ProjectionTextureUUID = stexID;
+                                part.Shape.ProjectionFOV = Math.Clamp(fov, 0, 3.0f);
+                                part.Shape.ProjectionFocus = Math.Clamp(focus, -20.0f, 20.0f);
+                                part.Shape.ProjectionAmbiance = Math.Clamp(amb, 0, 1.0f);
+
+                                part.ParentGroup.HasGroupChanged = true;
+                                part.ScheduleFullUpdate();
+                            }
+                            else if(part.Shape.ProjectionEntry)
+                            {
+                                part.Shape.ProjectionEntry = false;
+
+                                part.ParentGroup.HasGroupChanged = true;
+                                part.ScheduleFullUpdate();
+                            }
+                            break;
 
                         default:
                             Error(originFunc, string.Format("Error running rule #{0}: arg #{1} - unsupported parameter", rulesParsed, idx - idxStart));
@@ -10566,8 +11125,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             if(m_materialsModule == null)
                 return false;
-           
-            int nsides =  part.GetNumberOfSides();                      
+
+            int nsides =  part.GetNumberOfSides();
 
             if(face == ScriptBaseClass.ALL_SIDES)
             {
@@ -10600,14 +11159,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             else
                 mat = m_materialsModule.GetMaterialCopy(oldid);
 
-            if(mat == null)
-                mat = new FaceMaterial();
+            mat ??= new FaceMaterial();
 
             mat.DiffuseAlphaMode = (byte)materialAlphaMode;
             mat.AlphaMaskCutoff = (byte)materialMaskCutoff;
 
             UUID id = m_materialsModule.AddNewMaterial(mat); // id is a hash of entire material hash, so this means no change
-            if(oldid == id)
+            if(oldid.Equals(id))
                 return false;
 
             texface.MaterialID = id;
@@ -10621,8 +11179,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             if(m_materialsModule == null)
                 return false;
-           
-            int nsides =  part.GetNumberOfSides();                      
+
+            int nsides =  part.GetNumberOfSides();
 
             if(face == ScriptBaseClass.ALL_SIDES)
             {
@@ -10658,8 +11216,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             else
                 mat = m_materialsModule.GetMaterialCopy(oldid);
 
-            if(mat == null)
-                mat = new FaceMaterial();
+            mat ??= new FaceMaterial();
 
             mat.NormalMapID = mapID;
             mat.NormalOffsetX = offsetX;
@@ -10670,7 +11227,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             mapID = m_materialsModule.AddNewMaterial(mat);
 
-            if(oldid == mapID)
+            if(oldid.Equals(mapID))
                 return false;
 
             texface.MaterialID = mapID;
@@ -10686,8 +11243,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             if(m_materialsModule == null)
                 return false;
-           
-            int nsides =  part.GetNumberOfSides();                      
+
+            int nsides =  part.GetNumberOfSides();
 
             if(face == ScriptBaseClass.ALL_SIDES)
             {
@@ -10726,8 +11283,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             else
                 mat = m_materialsModule.GetMaterialCopy(oldid);
 
-            if (mat == null)
-                mat = new FaceMaterial();
+            mat ??= new FaceMaterial();
 
             mat.SpecularMapID = mapID;
             mat.SpecularOffsetX = offsetX;
@@ -10743,7 +11299,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             mapID = m_materialsModule.AddNewMaterial(mat);
 
-            if(oldid == mapID)
+            if(oldid.Equals(mapID))
                 return false;
 
             texface.MaterialID = mapID;
@@ -10762,7 +11318,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 while (idx < rules.Length)
                 {
                     ++rulesParsed;
-                    int code = rules.GetLSLIntegerItem(idx++);
+                    int code = rules.GetIntegerItem(idx++);
 
                     int remain = rules.Length - idx;
                     idxStart = idx;
@@ -10874,7 +11430,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             catch
             {
                 Error("llBase64ToString", "Error encoding string");
-                return string.Empty;
+                return LSL_String.Empty;
             }
         }
 
@@ -10888,7 +11444,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             catch
             {
                 Error("llBase64ToString", "Error decoding string");
-                return string.Empty;
+                return LSL_String.Empty;
             }
         }
 
@@ -10911,16 +11467,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_List llGetAnimationList(LSL_Key id)
         {
 
-            if(!UUID.TryParse(id, out UUID avID))
+            if(!UUID.TryParse(id, out UUID avID) || avID.IsZero())
                 return new LSL_List();
 
             ScenePresence av = World.GetScenePresence(avID);
             if (av == null || av.IsChildAgent) // only if in the region
                 return new LSL_List();
 
-            UUID[] anims;
-            anims = av.Animator.GetAnimationArray();
-            LSL_List l = new LSL_List();
+            UUID[] anims = av.Animator.GetAnimationArray();
+            LSL_List l = new();
             foreach (UUID foo in anims)
                 l.Add(new LSL_Key(foo.ToString()));
             return l;
@@ -10945,7 +11500,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             ILandObject land = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
 
             if (land.LandData.OwnerID != m_host.OwnerID)
-                return String.Empty;
+                return LSL_String.Empty;
 
             return land.GetMusicUrl();
         }
@@ -10992,7 +11547,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llSetObjectDesc(string desc)
         {
-            m_host.Description = desc ?? String.Empty;
+            desc ??= string.Empty;
+            if (desc != m_host.Description)
+            {
+                m_host.Description = desc;
+                m_host.ScheduleFullUpdate();
+                if (m_host.ParentGroup is not null)
+                    m_host.ParentGroup.HasGroupChanged = true;
+            }
         }
 
         public LSL_Key llGetCreator()
@@ -11002,7 +11564,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_String llGetTimestamp()
         {
-            return DateTime.Now.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ");
+            return DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ");
         }
 
         public LSL_Integer llGetNumberOfPrims()
@@ -11023,11 +11585,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// </summary>
         public LSL_List llGetBoundingBox(string obj)
         {
-            UUID objID = UUID.Zero;
-            LSL_List result = new LSL_List();
+            LSL_List result = new();
 
             // If the ID is not valid, return null result
-            if (!UUID.TryParse(obj, out objID))
+            if (!UUID.TryParse(obj, out UUID objID) || objID.IsZero())
             {
                 result.Add(new LSL_Vector());
                 result.Add(new LSL_Vector());
@@ -11049,8 +11610,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 Vector3 box = presence.Appearance.AvatarBoxSize * 0.5f;
 
-                if (presence.Animator.Animations.ImplicitDefaultAnimation.AnimID
-                    == DefaultAvatarAnimations.AnimsUUIDbyName["SIT_GROUND_CONSTRAINED"])
+                if (presence.Animator.Animations.ImplicitDefaultAnimation.AnimID.Equals(
+                    DefaultAvatarAnimations.AnimsUUIDbyName["SIT_GROUND_CONSTRAINED"]))
                 {
                     // This is for ground sitting avatars TODO!
                     lower = new LSL_Vector(-box.X - 0.1125, -box.Y, box.Z * -1.0f);
@@ -11123,7 +11684,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 upper = new Vector3(m_lABB2SitX0, m_lABB2SitY0, m_lABB2SitZ0 + m_lABB2SitZ1 * height);
             }
             // When avatar is groundsitting
-            else if (sp.Animator.Animations.ImplicitDefaultAnimation.AnimID == DefaultAvatarAnimations.AnimsUUIDbyName["SIT_GROUND_CONSTRAINED"])
+            else if (sp.Animator.Animations.ImplicitDefaultAnimation.AnimID.Equals(DefaultAvatarAnimations.AnimsUUIDbyName["SIT_GROUND_CONSTRAINED"]))
             {
                 lower = new Vector3(m_lABB1GrsX0, m_lABB1GrsY0, m_lABB1GrsZ0 + m_lABB1GrsZ1 * height);
                 upper = new Vector3(m_lABB2GrsX0, m_lABB2GrsY0, m_lABB2GrsZ0 + m_lABB2GrsZ1 * height);
@@ -11144,14 +11705,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List llGetPrimitiveParams(LSL_List rules)
         {
-
-            LSL_List result = new LSL_List();
+            LSL_List result = new();
 
             LSL_List remaining = GetPrimParams(m_host, rules, ref result);
 
-            while (!(remaining is null) && remaining.Length > 1)
+            while (remaining is not null && remaining.Length > 1)
             {
-                int linknumber = remaining.GetLSLIntegerItem(0);
+                int linknumber = remaining.GetIntegerItem(0);
                 rules = remaining.GetSublist(1, -1);
                 List<SceneObjectPart> parts = GetLinkParts(linknumber);
                 if(parts.Count == 0)
@@ -11172,8 +11732,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             List<SceneObjectPart> parts;
             List<ScenePresence> avatars;
 
-            LSL_List res = new LSL_List();
-            LSL_List remaining = new LSL_List();
+            LSL_List res = new();
+            LSL_List remaining;
 
             while (rules.Length > 0)
             {
@@ -11192,7 +11752,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 if (remaining.Length > 0)
                 {
-                    linknumber = remaining.GetLSLIntegerItem(0);
+                    linknumber = remaining.GetIntegerItem(0);
                     rules = remaining.GetSublist(1, -1);
                 }
                 else
@@ -11211,56 +11771,54 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             while (idx < rules.Length)
             {
-                int code = (int)rules.GetLSLIntegerItem(idx++);
+                int code = rules.GetIntegerItem(idx++);
                 int remain = rules.Length - idx;
 
                 switch (code)
                 {
-                    case (int)ScriptBaseClass.PRIM_MATERIAL:
+                    case ScriptBaseClass.PRIM_MATERIAL:
                         res.Add(new LSL_Integer(part.Material));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_PHYSICS:
+                    case ScriptBaseClass.PRIM_PHYSICS:
                         if ((part.GetEffectiveObjectFlags() & (uint)PrimFlags.Physics) != 0)
-                            res.Add(new LSL_Integer(1));
+                            res.Add(LSL_Integer.One);
                         else
-                            res.Add(new LSL_Integer(0));
+                            res.Add(LSL_Integer.Zero);
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TEMP_ON_REZ:
+                    case ScriptBaseClass.PRIM_TEMP_ON_REZ:
                         if ((part.GetEffectiveObjectFlags() & (uint)PrimFlags.TemporaryOnRez) != 0)
-                            res.Add(new LSL_Integer(1));
+                            res.Add(LSL_Integer.One);
                         else
-                            res.Add(new LSL_Integer(0));
+                            res.Add(LSL_Integer.Zero);
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_PHANTOM:
+                    case ScriptBaseClass.PRIM_PHANTOM:
                         if ((part.GetEffectiveObjectFlags() & (uint)PrimFlags.Phantom) != 0)
-                            res.Add(new LSL_Integer(1));
+                            res.Add(LSL_Integer.One);
                         else
-                            res.Add(new LSL_Integer(0));
+                            res.Add(LSL_Integer.Zero);
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_POSITION:
-                        LSL_Vector v = new LSL_Vector(part.AbsolutePosition.X,
-                                                      part.AbsolutePosition.Y,
-                                                      part.AbsolutePosition.Z);
+                    case ScriptBaseClass.PRIM_POSITION:
+                        LSL_Vector v = new(part.AbsolutePosition);
                         res.Add(v);
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_SIZE:
+                    case ScriptBaseClass.PRIM_SIZE:
                         res.Add(new LSL_Vector(part.Scale));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_ROTATION:
+                    case ScriptBaseClass.PRIM_ROTATION:
                         res.Add(GetPartRot(part));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_PHYSICS_SHAPE_TYPE:
+                    case ScriptBaseClass.PRIM_PHYSICS_SHAPE_TYPE:
                         res.Add(new LSL_Integer((int)part.PhysicsShapeType));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TYPE:
+                    case ScriptBaseClass.PRIM_TYPE:
                         // implementing box
                         PrimitiveBaseShape Shape = part.Shape;
                         int primType = (int)part.GetPrimType();
@@ -11290,7 +11848,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                             case ScriptBaseClass.PRIM_TYPE_SCULPT:
                                 res.Add(new LSL_String(Shape.SculptTexture.ToString()));
-                                res.Add(new LSL_Integer(Shape.SculptType));
+                                int stype = Shape.SculptType;
+                                if (Shape.AnimeshEnabled)
+                                    stype |= ScriptBaseClass.PRIM_SCULPT_FLAG_ANIMESH;
+                                else
+                                    stype &= ~ScriptBaseClass.PRIM_SCULPT_FLAG_ANIMESH;
+                                res.Add(new LSL_Integer(stype));
                                 break;
 
                             case ScriptBaseClass.PRIM_TYPE_RING:
@@ -11345,11 +11908,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TEXTURE:
+                    case ScriptBaseClass.PRIM_TEXTURE:
                         if (remain < 1)
                             return new LSL_List();
 
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
                         tex = part.Shape.Textures;
 
                         if (face == ScriptBaseClass.ALL_SIDES)
@@ -11386,11 +11949,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_COLOR:
+                    case ScriptBaseClass.PRIM_COLOR:
                         if (remain < 1)
                             return new LSL_List();
 
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
                         tex = part.Shape.Textures;
                         Color4 texcolor;
 
@@ -11415,12 +11978,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_BUMP_SHINY:
+                    case ScriptBaseClass.PRIM_BUMP_SHINY:
                     {
                         if (remain < 1)
                             return new LSL_List();
 
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
                         tex = part.Shape.Textures;
                         int shiny;
                         if (face == ScriptBaseClass.ALL_SIDES)
@@ -11472,12 +12035,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
                     }
-                    case (int)ScriptBaseClass.PRIM_FULLBRIGHT:
+                    case ScriptBaseClass.PRIM_FULLBRIGHT:
                     {
                         if (remain < 1)
                             return new LSL_List();
 
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
 
                         tex = part.Shape.Textures;
                         int fullbright;
@@ -11517,9 +12080,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         if (shape.FlexiEntry)
                         // correct check should had been:
                         //if (shape.PathCurve == (byte)Extrusion.Flexible)
-                            res.Add(new LSL_Integer(1));              // active
+                            res.Add(LSL_Integer.One);              // active
                         else
-                            res.Add(new LSL_Integer(0));
+                            res.Add(LSL_Integer.Zero);
                         res.Add(new LSL_Integer(shape.FlexiSoftness));// softness
                         res.Add(new LSL_Float(shape.FlexiGravity));   // gravity
                         res.Add(new LSL_Float(shape.FlexiDrag));      // friction
@@ -11530,12 +12093,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                                shape.FlexiForceZ));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TEXGEN:
+                    case ScriptBaseClass.PRIM_TEXGEN:
                         // (PRIM_TEXGEN_DEFAULT, PRIM_TEXGEN_PLANAR)
                         if (remain < 1)
                             return new LSL_List();
 
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
 
                         tex = part.Shape.Textures;
                         if (face == ScriptBaseClass.ALL_SIDES)
@@ -11565,13 +12128,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_POINT_LIGHT:
+                    case ScriptBaseClass.PRIM_POINT_LIGHT:
                         shape = part.Shape;
 
                         if (shape.LightEntry)
-                            res.Add(new LSL_Integer(1));              // active
+                            res.Add(LSL_Integer.One);              // active
                         else
-                            res.Add(new LSL_Integer(0));
+                            res.Add(LSL_Integer.Zero);
                         res.Add(new LSL_Vector(shape.LightColorR,       // color
                                                shape.LightColorG,
                                                shape.LightColorB));
@@ -11580,11 +12143,29 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         res.Add(new LSL_Float(shape.LightFalloff));   // falloff
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_GLOW:
+                    case ScriptBaseClass.PRIM_REFLECTION_PROBE:
+                        shape = part.Shape;
+                        if (shape.ReflectionProbe is null)
+                        {
+                            res.Add(LSL_Integer.Zero);
+                            res.Add(new LSL_Float(0f)); // ambiance
+                            res.Add(new LSL_Float(0f)); // clip
+                            res.Add(new LSL_Integer(0)); // flags
+                        }
+                        else
+                        {
+                            res.Add(LSL_Integer.One);
+                            res.Add(new LSL_Float(shape.ReflectionProbe.Ambiance)); // ambiance
+                            res.Add(new LSL_Float(shape.ReflectionProbe.ClipDistance)); // clip
+                            res.Add(new LSL_Integer(shape.ReflectionProbe.Flags)); // flags
+                        }
+                        break;
+
+                    case ScriptBaseClass.PRIM_GLOW:
                         if (remain < 1)
                             return new LSL_List();
 
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
 
                         tex = part.Shape.Textures;
                         float primglow;
@@ -11603,7 +12184,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TEXT:
+                    case ScriptBaseClass.PRIM_TEXT:
                         Color4 textColor = part.GetTextColor();
                         res.Add(new LSL_String(part.Text));
                         res.Add(new LSL_Vector(textColor.R,
@@ -11612,21 +12193,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         res.Add(new LSL_Float(textColor.A));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_NAME:
+                    case ScriptBaseClass.PRIM_NAME:
                         res.Add(new LSL_String(part.Name));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_DESC:
+                    case ScriptBaseClass.PRIM_DESC:
                         res.Add(new LSL_String(part.Description));
                         break;
-                    case (int)ScriptBaseClass.PRIM_ROT_LOCAL:
+                    case ScriptBaseClass.PRIM_ROT_LOCAL:
                         res.Add(new LSL_Rotation(part.RotationOffset));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_POS_LOCAL:
+                    case ScriptBaseClass.PRIM_POS_LOCAL:
                         res.Add(new LSL_Vector(GetPartLocalPos(part)));
                         break;
-                    case (int)ScriptBaseClass.PRIM_SLICE:
+                    case ScriptBaseClass.PRIM_SLICE:
                         PrimType prim_type = part.GetPrimType();
                         bool useProfileBeginEnd = (prim_type == PrimType.SPHERE || prim_type == PrimType.TORUS || prim_type == PrimType.TUBE || prim_type == PrimType.RING);
                         res.Add(new LSL_Vector(
@@ -11636,7 +12217,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         ));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_OMEGA:
+                    case ScriptBaseClass.PRIM_OMEGA:
                         // this may return values diferent from SL since we don't handle set the same way
                         float gain = 1.0f; // we don't use gain and don't store it
                         Vector3 axis = part.AngularVelocity;
@@ -11649,38 +12230,36 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         else
                         {
-                            axis = axis * (1.0f/spin);
+                            axis *= (1.0f/spin);
                         }
 
-                        res.Add(new LSL_Vector(axis.X,
-                                               axis.Y,
-                                               axis.Z));
+                        res.Add(new LSL_Vector(axis));
                         res.Add(new LSL_Float(spin));
                         res.Add(new LSL_Float(gain));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_SIT_TARGET:
+                    case ScriptBaseClass.PRIM_SIT_TARGET:
                         if(part.IsSitTargetSet)
                         {
-                            res.Add(new LSL_Integer(1));
+                            res.Add(LSL_Integer.One);
                             res.Add(new LSL_Vector(part.SitTargetPosition));
                             res.Add(new LSL_Rotation(part.SitTargetOrientation));
                         }
                         else
                         {
-                            res.Add(new LSL_Integer(0));
-                            res.Add(new LSL_Vector(Vector3.Zero));
-                            res.Add(new LSL_Rotation(Quaternion.Identity));
+                            res.Add(LSL_Integer.Zero);
+                            res.Add(LSL_Vector.Zero);
+                            res.Add(LSL_Rotation.Identity);
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_NORMAL:
-                    case (int)ScriptBaseClass.PRIM_SPECULAR:
-                    case (int)ScriptBaseClass.PRIM_ALPHA_MODE:
+                    case ScriptBaseClass.PRIM_NORMAL:
+                    case ScriptBaseClass.PRIM_SPECULAR:
+                    case ScriptBaseClass.PRIM_ALPHA_MODE:
                         if (remain < 1)
                             return new LSL_List();
 
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
                         tex = part.Shape.Textures;
                         if (face == ScriptBaseClass.ALL_SIDES)
                         {
@@ -11700,13 +12279,31 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_LINK_TARGET:
+                    case ScriptBaseClass.PRIM_LINK_TARGET:
 
                         // TODO: Should be issuing a runtime script warning in this case.
                         if (remain < 2)
                             return new LSL_List();
 
                         return rules.GetSublist(idx, -1);
+
+                    case ScriptBaseClass.PRIM_PROJECTOR:
+                        if (part.Shape.ProjectionEntry)
+                        {
+                            res.Add(new LSL_String(part.Shape.ProjectionTextureUUID.ToString()));
+                            res.Add(new LSL_Float(part.Shape.ProjectionFOV));
+                            res.Add(new LSL_Float(part.Shape.ProjectionFocus));
+                            res.Add(new LSL_Float(part.Shape.ProjectionAmbiance));
+                        }
+                        else
+                        {
+                            res.Add(new LSL_String(ScriptBaseClass.NULL_KEY));
+                            res.Add(new LSL_Float(0));
+                            res.Add(new LSL_Float(0));
+                            res.Add(new LSL_Float(0));
+                        }
+
+                        break;
                 }
             }
 
@@ -11722,7 +12319,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 foreach(KeyValuePair<UUID, TaskInventoryItem> inv in part.TaskInventory)
                 {
-                    if(inv.Value.InvType == (int)InventoryType.Texture && inv.Value.AssetID == origID)
+                    if(inv.Value.InvType == (int)InventoryType.Texture && inv.Value.AssetID.Equals(origID))
                         return origID.ToString();
                 }
             }
@@ -11771,24 +12368,24 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
 
             // material not found
-            if(code == (int)ScriptBaseClass.PRIM_NORMAL || code == (int)ScriptBaseClass.PRIM_SPECULAR)
+            if(code == ScriptBaseClass.PRIM_NORMAL || code == ScriptBaseClass.PRIM_SPECULAR)
             {
                 res.Add(new LSL_String(ScriptBaseClass.NULL_KEY));
                 res.Add(new LSL_Vector(1.0, 1.0, 0));
                 res.Add(new LSL_Vector(0, 0, 0));
                 res.Add(new LSL_Float(0));
 
-                if(code == (int)ScriptBaseClass.PRIM_SPECULAR)
+                if(code == ScriptBaseClass.PRIM_SPECULAR)
                 {
                     res.Add(new LSL_Vector(1.0, 1.0, 1.0));
                     res.Add(new LSL_Integer(51));
-                    res.Add(new LSL_Integer(0));
+                    res.Add(LSL_Integer.Zero);
                 }
             }
-            else if(code == (int)ScriptBaseClass.PRIM_ALPHA_MODE)
+            else if(code == ScriptBaseClass.PRIM_ALPHA_MODE)
             {
-                res.Add(new LSL_Integer(1));
-                res.Add(new LSL_Integer(0));
+                res.Add(LSL_Integer.One);
+                res.Add(LSL_Integer.Zero);
             }
         }
 
@@ -11800,7 +12397,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List llGetLinkMedia(LSL_Integer link, LSL_Integer face, LSL_List rules)
         {
-            ScriptSleep(m_sleepMsOnGetLinkMedia);
+            //ScriptSleep(m_sleepMsOnGetLinkMedia); no delay as sl
             if (link == ScriptBaseClass.LINK_ROOT)
                 return GetPrimMediaParams(m_host.ParentGroup.RootPart, face, rules);
             else if (link == ScriptBaseClass.LINK_THIS)
@@ -11833,17 +12430,17 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (null == me)
                 return new LSL_List();
 
-            LSL_List res = new LSL_List();
+            LSL_List res = new();
 
             for (int i = 0; i < rules.Length; i++)
             {
-                int code = (int)rules.GetLSLIntegerItem(i);
+                int code = rules.GetIntegerItem(i);
 
                 switch (code)
                 {
                     case ScriptBaseClass.PRIM_MEDIA_ALT_IMAGE_ENABLE:
                         // Not implemented
-                        res.Add(new LSL_Integer(0));
+                        res.Add(LSL_Integer.Zero);
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_CONTROLS:
@@ -11960,16 +12557,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             while (i < rules.Length - 1)
             {
-                int code = rules.GetLSLIntegerItem(i++);
+                int code = rules.GetIntegerItem(i++);
 
                 switch (code)
                 {
                     case ScriptBaseClass.PRIM_MEDIA_ALT_IMAGE_ENABLE:
-                        me.EnableAlterntiveImage = (rules.GetLSLIntegerItem(i++) != 0 ? true : false);
+                        me.EnableAlterntiveImage = rules.GetIntegerItem(i++) != 0;
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_CONTROLS:
-                        int v = rules.GetLSLIntegerItem(i++);
+                        int v = rules.GetIntegerItem(i++);
                         if (ScriptBaseClass.PRIM_MEDIA_CONTROLS_STANDARD == v)
                             me.Controls = MediaControls.Standard;
                         else
@@ -11977,59 +12574,59 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_CURRENT_URL:
-                        me.CurrentURL = rules.GetLSLStringItem(i++);
+                        me.CurrentURL = rules.GetStringItem(i++);
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_HOME_URL:
-                        me.HomeURL = rules.GetLSLStringItem(i++);
+                        me.HomeURL = rules.GetStringItem(i++);
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_AUTO_LOOP:
-                        me.AutoLoop = (ScriptBaseClass.TRUE == rules.GetLSLIntegerItem(i++) ? true : false);
+                        me.AutoLoop = rules.GetIntegerItem(i++) != 0;
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_AUTO_PLAY:
-                        me.AutoPlay = (ScriptBaseClass.TRUE == rules.GetLSLIntegerItem(i++) ? true : false);
+                        me.AutoPlay = rules.GetIntegerItem(i++) != 0;
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_AUTO_SCALE:
-                        me.AutoScale = (ScriptBaseClass.TRUE == rules.GetLSLIntegerItem(i++) ? true : false);
+                        me.AutoScale = rules.GetIntegerItem(i++) != 0;
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_AUTO_ZOOM:
-                        me.AutoZoom = (ScriptBaseClass.TRUE == rules.GetLSLIntegerItem(i++) ? true : false);
+                        me.AutoZoom = rules.GetIntegerItem(i++) != 0;
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_FIRST_CLICK_INTERACT:
-                        me.InteractOnFirstClick = (ScriptBaseClass.TRUE == rules.GetLSLIntegerItem(i++) ? true : false);
+                        me.InteractOnFirstClick = rules.GetIntegerItem(i++) != 0;
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_WIDTH_PIXELS:
-                        me.Width = (int)rules.GetLSLIntegerItem(i++);
+                        me.Width = rules.GetIntegerItem(i++);
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_HEIGHT_PIXELS:
-                        me.Height = (int)rules.GetLSLIntegerItem(i++);
+                        me.Height = rules.GetIntegerItem(i++);
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_WHITELIST_ENABLE:
-                        me.EnableWhiteList = (ScriptBaseClass.TRUE == rules.GetLSLIntegerItem(i++) ? true : false);
+                        me.EnableWhiteList = rules.GetIntegerItem(i++) != 0;
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_WHITELIST:
-                        string[] rawWhiteListUrls = rules.GetLSLStringItem(i++).ToString().Split(new char[] { ',' });
-                        List<string> whiteListUrls = new List<string>();
+                        string[] rawWhiteListUrls = rules.GetStringItem(i++).Split(new char[] { ',' });
+                        List<string> whiteListUrls = new();
                         Array.ForEach(
                             rawWhiteListUrls, delegate(string rawUrl) { whiteListUrls.Add(rawUrl.Trim()); });
                         me.WhiteList = whiteListUrls.ToArray();
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_PERMS_INTERACT:
-                        me.InteractPermissions = (MediaPermission)(byte)(int)rules.GetLSLIntegerItem(i++);
+                        me.InteractPermissions = (MediaPermission)(byte)rules.GetIntegerItem(i++);
                         break;
 
                     case ScriptBaseClass.PRIM_MEDIA_PERMS_CONTROL:
-                        me.ControlPermissions = (MediaPermission)(byte)(int)rules.GetLSLIntegerItem(i++);
+                        me.ControlPermissions = (MediaPermission)(byte)rules.GetIntegerItem(i++);
                         break;
 
                     default: return ScriptBaseClass.LSL_STATUS_MALFORMED_PARAMS;
@@ -12106,8 +12703,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         //  redundancy).
         //  </para>
         //  <para>
-        //  LSL requires a base64 string to be 8
-        //  characters in length. LSL also uses '/'
+        // LSL also uses '/'
         //  rather than '-' (MIME compliant).
         //  </para>
         //  <para>
@@ -12252,7 +12848,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         //  be returned.
         //  If fewer than 6 characters are supplied, then
         //  the answer will reflect a partial
-        //  accumulation.
+        //  accumulation of full bytes
         //  <para>
         //  The 6-bit segments are
         //  extracted left-to-right in big-endian mode,
@@ -12272,59 +12868,53 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Integer llBase64ToInteger(string str)
         {
-            int number = 0;
-            int digit;
-
-
-            //    Require a well-fromed base64 string
-
-            if (str.Length > 8)
+            if (str is null || str.Length < 2 || str.Length > 8)
                 return 0;
 
-            //    The loop is unrolled in the interests
-            //    of performance and simple necessity.
-            //
-            //    MUST find 6 digits to be well formed
-            //      -1 == invalid
-            //       0 == padding
-
+            int digit;
             if ((digit = c2itable[str[0]]) <= 0)
-            {
-                return digit < 0 ? (int)0 : number;
-            }
-            number += --digit<<26;
+                return 0;
+
+            int number = --digit << 26;
 
             if ((digit = c2itable[str[1]]) <= 0)
-            {
-                return digit < 0 ? (int)0 : number;
-            }
-            number += --digit<<20;
+                return 0;
+
+            if (str.Length == 2)
+                return number | (--digit & 0x30) << 20;
+
+            int next = --digit << 20;
 
             if ((digit = c2itable[str[2]]) <= 0)
-            {
-                return digit < 0 ? (int)0 : number;
-            }
-            number += --digit<<14;
+                return number;
+
+            number |= next;
+            if (str.Length == 3)
+                return number | (--digit & 0x3C) << 14;
+
+            next = --digit << 14;
 
             if ((digit = c2itable[str[3]]) <= 0)
-            {
-                return digit < 0 ? (int)0 : number;
-            }
-            number += --digit<<8;
+                return number;
+
+            number |= next;
+            number |= --digit << 8;
+            if (str.Length == 4)
+                return number;
 
             if ((digit = c2itable[str[4]]) <= 0)
-            {
-                return digit < 0 ? (int)0 : number;
-            }
-            number += --digit<<2;
+                return number;
+
+            if (str.Length == 5)
+                return number;
+
+            next = --digit << 2;
 
             if ((digit = c2itable[str[5]]) <= 0)
-            {
-                return digit < 0 ? (int)0 : number;
-            }
-            number += --digit>>4;
+                return number;
 
-            // ignore trailing padding
+            number |= next;
+            number |= --digit >> 4;
 
             return number;
         }
@@ -12339,7 +12929,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
            if (m_UrlModule != null)
                return m_UrlModule.GetHttpHeader(new UUID(request_id), header);
-           return String.Empty;
+           return LSL_String.Empty;
         }
 
 
@@ -12402,28 +12992,26 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return ParseString2List(src, separators, spacers, true);
         }
 
-        private LSL_List ParseString2List(string src, LSL_List separators, LSL_List spacers, bool keepNulls)
+        private static LSL_List ParseString2List(string src, LSL_List separators, LSL_List spacers, bool keepNulls)
         {
-            int          srclen    = src.Length;
-            int          seplen    = separators.Length;
+            if(string.IsNullOrEmpty(src) || separators == null || spacers == null)
+                return new LSL_List();
+
             object[]     separray  = separators.Data;
-            int          spclen    = spacers.Length;
             object[]     spcarray  = spacers.Data;
-            int          dellen    = 0;
-            string[]     delarray  = new string[seplen+spclen];
+            string[]     delarray  = new string[separators.Length + spacers.Length];
 
-            int          outlen    = 0;
-            string[]     outarray  = new string[srclen*2+1];
+            string[]     outarray  = new string[2 * src.Length + 1];
 
-            int          i, j;
             string       d;
-
 
             /*
              * Convert separator and spacer lists to C# strings.
              * Also filter out null strings so we don't hang.
              */
-            for (i = 0; i < seplen; i ++)
+            int dellen = 0;
+            int outlen = 0;
+            for (int i = 0; i < separators.Length; i ++)
             {
                 d = separray[i].ToString();
                 if (d.Length > 0)
@@ -12431,9 +13019,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     delarray[dellen++] = d;
                 }
             }
-            seplen = dellen;
+            int seplen = dellen;
 
-            for (i = 0; i < spclen; i ++)
+            for (int i = 0; i < spacers.Length; i ++)
             {
                 d = spcarray[i].ToString();
                 if (d.Length > 0)
@@ -12445,21 +13033,20 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             /*
              * Scan through source string from beginning to end.
              */
-            for (i = 0;;)
+            for (int i = 0;;)
             {
-
                 /*
                  * Find earliest delimeter in src starting at i (if any).
                  */
                 int    earliestDel = -1;
-                int    earliestSrc = srclen;
+                int    earliestSrc = src.Length;
                 string earliestStr = null;
-                for (j = 0; j < dellen; j ++)
+                for (int j = 0; j < dellen; j++)
                 {
                     d = delarray[j];
                     if (d != null)
                     {
-                        int index = src.IndexOf(d, i);
+                        int index = src.IndexOf(d, i, StringComparison.Ordinal);
                         if (index < 0)
                         {
                             delarray[j] = null;     // delim nowhere in src, don't check it anymore
@@ -12479,7 +13066,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                  */
                 if (keepNulls || (earliestSrc > i))
                 {
-                    outarray[outlen++] = src.Substring(i, earliestSrc - i);
+                    outarray[outlen++] = src[i..earliestSrc];
                 }
 
                 /*
@@ -12505,7 +13092,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
              * Make up an exact-sized output array suitable for an LSL_List object.
              */
             object[] outlist = new object[outlen];
-            for (i = 0; i < outlen; i ++)
+            for (int i = 0; i < outlen; i ++)
             {
                 outlist[i] = new LSL_String(outarray[i]);
             }
@@ -12514,7 +13101,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         private const uint fullperms = (uint)PermissionMask.All; // no export for now
 
-        private int PermissionMaskToLSLPerm(uint value)
+        private static int PermissionMaskToLSLPerm(uint value)
         {
             value &= fullperms;
             if (value == fullperms)
@@ -12539,7 +13126,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return ret;
         }
 
-        private uint LSLPermToPermissionMask(int lslperm, uint oldvalue)
+        private static uint LSLPermToPermissionMask(int lslperm, uint oldvalue)
         {
             lslperm &= ScriptBaseClass.PERM_ALL;
             if (lslperm == ScriptBaseClass.PERM_ALL)
@@ -12564,7 +13151,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return oldvalue;
         }
 
-        private int fixedCopyTransfer(int value)
+        private static int fixedCopyTransfer(int value)
         {
             if ((value & (ScriptBaseClass.PERM_COPY | ScriptBaseClass.PERM_TRANSFER)) == 0)
                 value |= ScriptBaseClass.PERM_TRANSFER;
@@ -12573,25 +13160,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Integer llGetObjectPermMask(int mask)
         {
-
-            switch(mask)
+            return mask switch
             {
-                case ScriptBaseClass.MASK_BASE:
-                    return PermissionMaskToLSLPerm(m_host.BaseMask);
-
-                case ScriptBaseClass.MASK_OWNER:
-                    return PermissionMaskToLSLPerm(m_host.OwnerMask);
-
-                case ScriptBaseClass.MASK_GROUP:
-                    return PermissionMaskToLSLPerm(m_host.GroupMask);
-
-                case ScriptBaseClass.MASK_EVERYONE:
-                    return PermissionMaskToLSLPerm(m_host.EveryoneMask);
-
-                case ScriptBaseClass.MASK_NEXT:
-                    return PermissionMaskToLSLPerm(m_host.NextOwnerMask);
-            }
-            return -1;
+                ScriptBaseClass.MASK_BASE => (LSL_Integer)PermissionMaskToLSLPerm(m_host.BaseMask),
+                ScriptBaseClass.MASK_OWNER => (LSL_Integer)PermissionMaskToLSLPerm(m_host.OwnerMask),
+                ScriptBaseClass.MASK_GROUP => (LSL_Integer)PermissionMaskToLSLPerm(m_host.GroupMask),
+                ScriptBaseClass.MASK_EVERYONE => (LSL_Integer)PermissionMaskToLSLPerm(m_host.EveryoneMask),
+                ScriptBaseClass.MASK_NEXT => (LSL_Integer)PermissionMaskToLSLPerm(m_host.NextOwnerMask),
+                _ => (LSL_Integer)(-1),
+            };
         }
 
         public void llSetObjectPermMask(int mask, int value)
@@ -12642,24 +13219,18 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
 
             TaskInventoryItem item = m_host.Inventory.GetInventoryItem(itemName);
-
-            if (item == null)
+            if (item is null)
                 return -1;
 
-            switch (mask)
+            return mask switch
             {
-                case ScriptBaseClass.MASK_BASE:
-                    return PermissionMaskToLSLPerm(item.BasePermissions);
-                case ScriptBaseClass.MASK_OWNER:
-                    return PermissionMaskToLSLPerm(item.CurrentPermissions);
-                case ScriptBaseClass.MASK_GROUP:
-                    return PermissionMaskToLSLPerm(item.GroupPermissions);
-                case ScriptBaseClass.MASK_EVERYONE:
-                    return PermissionMaskToLSLPerm(item.EveryonePermissions);
-                case ScriptBaseClass.MASK_NEXT:
-                    return PermissionMaskToLSLPerm(item.NextPermissions);
-            }
-            return -1;
+                ScriptBaseClass.MASK_BASE => (LSL_Integer)PermissionMaskToLSLPerm(item.BasePermissions),
+                ScriptBaseClass.MASK_OWNER => (LSL_Integer)PermissionMaskToLSLPerm(item.CurrentPermissions),
+                ScriptBaseClass.MASK_GROUP => (LSL_Integer)PermissionMaskToLSLPerm(item.GroupPermissions),
+                ScriptBaseClass.MASK_EVERYONE => (LSL_Integer)PermissionMaskToLSLPerm(item.EveryonePermissions),
+                ScriptBaseClass.MASK_NEXT => (LSL_Integer)PermissionMaskToLSLPerm(item.NextPermissions),
+                _ => (LSL_Integer)(-1),
+            };
         }
 
         public void llSetInventoryPermMask(string itemName, int mask, int value)
@@ -12668,8 +13239,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return;
 
             TaskInventoryItem item = m_host.Inventory.GetInventoryItem(itemName);
-
-            if (item != null)
+            if (item is not null)
             {
                 if (mask != ScriptBaseClass.MASK_BASE)
                 {
@@ -12716,23 +13286,34 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
 
             TaskInventoryItem item = m_host.Inventory.GetInventoryItem(itemName);
-
-            if (item == null)
+            if (item is null)
             {
-                Error("llGetInventoryCreator", "Can't find item '" + item + "'");
-
-                return String.Empty;
+                Error("llGetInventoryCreator", $"Can't find item '{itemName}'");
+                return string.Empty;
             }
 
             return item.CreatorID.ToString();
         }
 
+        public LSL_String llGetInventoryAcquireTime(string itemName)
+        {
+            TaskInventoryItem item = m_host.Inventory.GetInventoryItem(itemName);
+            if (item is null)
+            {
+                Error("llGetInventoryAcquireTime", $"Can't find item '{itemName}'");
+                return LSL_String.Empty;
+            }
+
+            DateTime date = Util.ToDateTime(item.CreationDate);
+            return date.ToString("yyyy-MM-ddTHH:mm:ssZ");
+        }
+
         public void llOwnerSay(string msg)
         {
-            World.SimChatBroadcast(Utils.StringToBytes(msg), ChatTypeEnum.Owner, 0,
+            if(m_host.OwnerID.Equals(m_host.GroupID))
+                return;
+            World.SimChatBroadcast(msg, ChatTypeEnum.Owner, 0,
                                    m_host.AbsolutePosition, m_host.Name, m_host.UUID, false);
-//            IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-//            wComm.DeliverMessage(ChatTypeEnum.Owner, 0, m_host.Name, m_host.UUID, msg);
         }
 
         public LSL_Key llRequestSecureURL()
@@ -12742,12 +13323,47 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return ScriptBaseClass.NULL_KEY;
         }
 
+        public LSL_Float llGetSimStats(LSL_Integer stat_type)
+        {
+            return stat_type.value switch
+            {
+                ScriptBaseClass.SIM_STAT_PCT_CHARS_STEPPED => 0,     // Not implemented
+                ScriptBaseClass.SIM_STAT_PHYSICS_FPS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.PhysicsFPS],
+                ScriptBaseClass.SIM_STAT_AGENT_UPDATES => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.AgentUpdates],
+                ScriptBaseClass.SIM_STAT_FRAME_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.FrameMS],
+                ScriptBaseClass.SIM_STAT_NET_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.NetMS],
+                ScriptBaseClass.SIM_STAT_OTHER_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.OtherMS],
+                ScriptBaseClass.SIM_STAT_PHYSICS_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.PhysicsMS],
+                ScriptBaseClass.SIM_STAT_AGENT_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.AgentMS],
+                ScriptBaseClass.SIM_STAT_IMAGE_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.ImageMS],
+                ScriptBaseClass.SIM_STAT_SCRIPT_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.ScriptMS],
+                ScriptBaseClass.SIM_STAT_AGENT_COUNT => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.Agents],
+                ScriptBaseClass.SIM_STAT_CHILD_AGENT_COUNT => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.ChildAgents],
+                ScriptBaseClass.SIM_STAT_ACTIVE_SCRIPT_COUNT => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.ActiveScripts],
+                ScriptBaseClass.SIM_STAT_PACKETS_IN => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.InPacketsPerSecond],
+                ScriptBaseClass.SIM_STAT_PACKETS_OUT => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.OutPacketsPerSecond],
+                ScriptBaseClass.SIM_STAT_ASSET_DOWNLOADS => 0,  // Not implemented
+                ScriptBaseClass.SIM_STAT_ASSET_UPLOADS  => 0,  // Not implemented
+                ScriptBaseClass.SIM_STAT_UNACKED_BYTES => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.UnAckedBytes],
+                ScriptBaseClass.SIM_STAT_PHYSICS_STEP_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.SimPhysicsStepMs],
+                ScriptBaseClass.SIM_STAT_PHYSICS_SHAPE_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.SimPhysicsShapeMs],
+                ScriptBaseClass.SIM_STAT_PHYSICS_OTHER_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.SimPhysicsOtherMs],
+                ScriptBaseClass.SIM_STAT_SCRIPT_EPS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.ScriptEps],
+                ScriptBaseClass.SIM_STAT_SPARE_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.SimSpareMs],
+                ScriptBaseClass.SIM_STAT_SLEEP_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.SimSleepMs],
+                ScriptBaseClass.SIM_STAT_IO_PUMP_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.SimIoPumpTime],
+                ScriptBaseClass.SIM_STAT_SCRIPT_RUN_PCT => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.SimPCTSscriptsRun],
+                ScriptBaseClass.SIM_STAT_AI_MS => World.StatsReporter.LastReportedSimStats[(int)StatsIndex.SimAIStepTimeMS],
+                _ => 0
+            };
+        }
+
         public LSL_Key llRequestSimulatorData(string simulator, int data)
         {
             try
             {
-    
-                if (World.RegionInfo.RegionName == simulator)
+
+                if (m_regionName.Equals(simulator))
                 {
                     string lreply = String.Empty;
                     RegionInfo rinfo = World.RegionInfo;
@@ -12763,21 +13379,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             lreply = "up"; // Duh!
                             break;
                         case ScriptBaseClass.DATA_SIM_RATING:
-                            switch (rinfo.RegionSettings.Maturity)
+                            lreply = rinfo.RegionSettings.Maturity switch
                             {
-                                case 0:
-                                    lreply = "PG";
-                                    break;
-                                case 1:
-                                    lreply = "MATURE";
-                                    break;
-                                case 2:
-                                    lreply = "ADULT";
-                                    break;
-                                default:
-                                    lreply = "UNKNOWN";
-                                    break;
-                            }
+                                0 => "PG",
+                                1 => "MATURE",
+                                2 => "ADULT",
+                                _ => "UNKNOWN",
+                            };
                             break;
                         case ScriptBaseClass.DATA_SIM_RELEASE:
                             lreply = "OpenSim";
@@ -12792,11 +13400,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     return ltid;
                 }
 
-                Action<string> act = eventID =>
+                void act(string eventID)
                 {
                     GridRegion info = World.GridService.GetRegionByName(RegionScopeID, simulator);
                     string reply = "unknown";
-                    if (info != null)
+                    if (info is not null)
                     {
                         switch (data)
                         {
@@ -12824,21 +13432,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 reply = "up"; // Duh!
                                 break;
                             case ScriptBaseClass.DATA_SIM_RATING:
-                                switch (info.Maturity)
+                                reply = info.Maturity switch
                                 {
-                                    case 0:
-                                        reply = "PG";
-                                        break;
-                                    case 1:
-                                        reply = "MATURE";
-                                        break;
-                                    case 2:
-                                        reply = "ADULT";
-                                        break;
-                                    default:
-                                        reply = "UNKNOWN";
-                                        break;
-                                }
+                                    0 => "PG",
+                                    1 => "MATURE",
+                                    2 => "ADULT",
+                                    _ => "UNKNOWN",
+                                };
                                 break;
                             case ScriptBaseClass.DATA_SIM_RELEASE:
                                 reply = "OpenSim";
@@ -12848,7 +13448,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                     }
                     m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, reply);
-                };
+                }
 
                 UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(
                     m_host.LocalId, m_item.ItemID, act);
@@ -12878,8 +13478,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Float llGetObjectMass(LSL_Key id)
         {
-            UUID key = new UUID();
-            if (!UUID.TryParse(id, out key))
+            if (!UUID.TryParse(id, out UUID key) || key.IsZero())
                 return 0;
 
             // return total object mass
@@ -12922,18 +13521,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             LSL_List pref;
 
-
             // Note that although we have normalized, both
             // indices could still be negative.
             if (start < 0)
-            {
-                start = start+dest.Length;
-            }
+                start += dest.Length;
 
             if (end < 0)
-            {
-                end = end+dest.Length;
-            }
+                end += dest.Length;
             // The comventional case, remove a sequence starting with
             // start and ending with end. And then insert the source
             // list.
@@ -12992,11 +13586,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llLoadURL(string avatar_id, string message, string url)
         {
-            if(m_host.OwnerID == m_host.GroupID)
+            if(m_host.OwnerID.Equals(m_host.GroupID))
                 return;
             try
             {
-                Uri m_checkuri = new Uri(url);
+                Uri m_checkuri = new(url);
                 if (m_checkuri.Scheme != Uri.UriSchemeHttp && m_checkuri.Scheme != Uri.UriSchemeHttps)
                 {
                     Error("llLoadURL","Invalid url schema");
@@ -13012,8 +13606,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
 
             IDialogModule dm = World.RequestModuleInterface<IDialogModule>();
-            if (null != dm)
-                dm.SendUrlToUser(
+            dm?.SendUrlToUser(
                     new UUID(avatar_id), m_host.Name, m_host.UUID, m_host.OwnerID, false, message, url);
 
             ScriptSleep(m_sleepMsOnLoadURL);
@@ -13021,10 +13614,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llParcelMediaCommandList(LSL_List commandList)
         {
-            // TODO: Not implemented yet (missing in libomv?):
-            //  PARCEL_MEDIA_COMMAND_LOOP_SET    float loop      Use this to get or set the parcel's media loop duration. (1.19.1 RC0 or later)
-
-
             // according to the docs, this command only works if script owner and land owner are the same
             // lets add estate owners and gods, too, and use the generic permission check.
             ILandObject landObject = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
@@ -13050,8 +13639,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             int cmd;
             for (int i = 0; i < commandList.Data.Length; i++)
             {
-                if(commandList.Data[i] is LSL_Integer)
-                    cmd = (LSL_Integer)commandList.Data[i];
+                if(commandList.Data[i] is LSL_Integer LSL_Integerdt)
+                    cmd = LSL_Integerdt;
                 else
                     cmd = (int)commandList.Data[i];
 
@@ -13063,9 +13652,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         // we send only to one agent
                         if ((i + 1) < commandList.Length)
                         {
-                            if (commandList.Data[i + 1] is LSL_String)
+                            if (commandList.Data[i + 1] is LSL_String LSL_Stringdt)
                             {
-                                if (UUID.TryParse((LSL_String)commandList.Data[i + 1], out UUID agentID))
+                                if (UUID.TryParse(LSL_Stringdt, out UUID agentID) && agentID.IsNotZero())
                                 {
                                     presence = World.GetScenePresence(agentID);
                                     if(presence == null || presence.IsNPC)
@@ -13107,16 +13696,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     case ParcelMediaCommandEnum.Url:
                         if ((i + 1) < commandList.Length)
                         {
-                            if (commandList.Data[i + 1] is LSL_String)
+                            if (commandList.Data[i + 1] is LSL_String LSL_Stringurl)
                             {
-                                url = (LSL_String)commandList.Data[i + 1];
+                                url = LSL_Stringurl.m_string;
                                 if(string.IsNullOrWhiteSpace(url))
                                     url = string.Empty;
                                 else
                                 {
                                     try
                                     {
-                                        Uri dummy = new Uri(url, UriKind.Absolute);
+                                        Uri dummy = new(url, UriKind.Absolute);
                                     }
                                     catch
                                     {
@@ -13134,9 +13723,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     case ParcelMediaCommandEnum.Texture:
                         if ((i + 1) < commandList.Length)
                         {
-                            if (commandList.Data[i + 1] is LSL_String)
+                            if (commandList.Data[i + 1] is LSL_String LSL_Stringdt)
                             {
-                                texture = (LSL_String)commandList.Data[i + 1];
+                                texture = LSL_Stringdt.m_string;
                                 update = true;
                             }
                             else Error("llParcelMediaCommandList", "The argument of PARCEL_MEDIA_COMMAND_TEXTURE must be a string or a key");
@@ -13147,9 +13736,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     case ParcelMediaCommandEnum.Time:
                         if ((i + 1) < commandList.Length)
                         {
-                            if (commandList.Data[i + 1] is LSL_Float)
+                            if (commandList.Data[i + 1] is LSL_Float LSL_Floatdt)
                             {
-                                time = (float)(LSL_Float)commandList.Data[i + 1];
+                                time = (float)LSL_Floatdt;
                                 cmndFlags |= (1 << ScriptBaseClass.PARCEL_MEDIA_COMMAND_TIME);
                             }
                             else Error("llParcelMediaCommandList", "The argument of PARCEL_MEDIA_COMMAND_TIME must be a float");
@@ -13160,9 +13749,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     case ParcelMediaCommandEnum.AutoAlign:
                         if ((i + 1) < commandList.Length)
                         {
-                            if (commandList.Data[i + 1] is LSL_Integer)
+                            if (commandList.Data[i + 1] is LSL_Integer LSL_Integerdta)
                             {
-                                autoAlign = (LSL_Integer)commandList.Data[i + 1];
+                                autoAlign = LSL_Integerdta;
                                 update = true;
                             }
 
@@ -13174,9 +13763,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     case ParcelMediaCommandEnum.Type:
                         if ((i + 1) < commandList.Length)
                         {
-                            if (commandList.Data[i + 1] is LSL_String)
+                            if (commandList.Data[i + 1] is LSL_String LSL_Stringdt)
                             {
-                                mediaType = (LSL_String)commandList.Data[i + 1];
+                                mediaType = LSL_Stringdt.m_string;
                                 update = true;
                             }
                             else Error("llParcelMediaCommandList", "The argument of PARCEL_MEDIA_COMMAND_TYPE must be a string");
@@ -13187,9 +13776,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     case ParcelMediaCommandEnum.Desc:
                         if ((i + 1) < commandList.Length)
                         {
-                            if (commandList.Data[i + 1] is LSL_String)
+                            if (commandList.Data[i + 1] is LSL_String LSL_Stringdesc)
                             {
-                                description = (LSL_String)commandList.Data[i + 1];
+                                description = LSL_Stringdesc.m_string;
                                 update = true;
                             }
                             else Error("llParcelMediaCommandList", "The argument of PARCEL_MEDIA_COMMAND_DESC must be a string");
@@ -13200,12 +13789,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     case ParcelMediaCommandEnum.Size:
                         if ((i + 2) < commandList.Length)
                         {
-                            if (commandList.Data[i + 1] is LSL_Integer)
+                            if (commandList.Data[i + 1] is LSL_Integer LSL_IntegerWitdh)
                             {
-                                if (commandList.Data[i + 2] is LSL_Integer)
+                                if (commandList.Data[i + 2] is LSL_Integer LSL_Integerheight)
                                 {
-                                    width = (LSL_Integer)commandList.Data[i + 1];
-                                    height = (LSL_Integer)commandList.Data[i + 2];
+                                    width = LSL_IntegerWitdh;
+                                    height = LSL_Integerheight;
                                     update = true;
                                 }
                                 else Error("llParcelMediaCommandList", "The second argument of PARCEL_MEDIA_COMMAND_SIZE must be an integer");
@@ -13242,7 +13831,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     // now send to all (non-child) agents in the parcel
                     World.ForEachRootScenePresence(delegate(ScenePresence sp)
                     {
-                        if (sp.currentParcelUUID == landData.GlobalID)
+                        if (sp.currentParcelUUID.Equals(landData.GlobalID))
                         {
                             sp.ControllingClient.SendParcelMediaUpdate(landData.MediaURL,
                                                                           landData.MediaID,
@@ -13275,7 +13864,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     // send to all (non-child) agents in the parcel
                     World.ForEachRootScenePresence(delegate(ScenePresence sp)
                     {
-                        if (sp.currentParcelUUID == landData.GlobalID)
+                        if (sp.currentParcelUUID.Equals(landData.GlobalID))
                         {
                             sp.ControllingClient.SendParcelMediaCommand(cmndFlags,
                                             commandToSend.Value, time);
@@ -13293,25 +13882,24 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List llParcelMediaQuery(LSL_List aList)
         {
-            LSL_List list = new LSL_List();
+            LSL_List list = new();
             Vector3 pos = m_host.AbsolutePosition;
 
             ILandObject landObject = World.LandChannel.GetLandObject(pos);
-            if(landObject == null)
+            if(landObject is null)
                 return list;
 
             if (!World.Permissions.CanEditParcelProperties(m_host.OwnerID, landObject, GroupPowers.ChangeMedia, false))
                 return list;
 
             LandData land = landObject.LandData;
-            if(land == null)
+            if (land is null)
                 return list;
 
             //TO DO: make the implementation for the missing commands
             //PARCEL_MEDIA_COMMAND_LOOP_SET    float loop      Use this to get or set the parcel's media loop duration. (1.19.1 RC0 or later)
             for (int i = 0; i < aList.Data.Length; i++)
             {
-
                 if (aList.Data[i] != null)
                 {
                     switch ((ParcelMediaCommandEnum) Convert.ToInt32(aList.Data[i].ToString()))
@@ -13350,15 +13938,22 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return (int)tmp;
         }
 
+        public LSL_String llGetInventoryDesc(string name)
+        {
+            TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name);
+            if (item is null)
+            {
+                Error("llGetInventoryDesc", "Item " + name + " not found");
+                return new LSL_String();
+            }
+
+            return new LSL_String(item.Description);
+        }
+
         public LSL_Integer llGetInventoryType(string name)
         {
-
             TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name);
-
-            if (item == null)
-                return -1;
-
-            return item.Type;
+            return item is null ? -1 : item.Type;
         }
 
         public void llSetPayPrice(int price, LSL_List quick_pay_buttons)
@@ -13376,10 +13971,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
             int[] nPrice = new int[5];
             nPrice[0] = price;
-            nPrice[1] = quick_pay_buttons.GetLSLIntegerItem(0);
-            nPrice[2] = quick_pay_buttons.GetLSLIntegerItem(1);
-            nPrice[3] = quick_pay_buttons.GetLSLIntegerItem(2);
-            nPrice[4] = quick_pay_buttons.GetLSLIntegerItem(3);
+            nPrice[1] = quick_pay_buttons.GetIntegerItem(0);
+            nPrice[2] = quick_pay_buttons.GetIntegerItem(1);
+            nPrice[3] = quick_pay_buttons.GetIntegerItem(2);
+            nPrice[4] = quick_pay_buttons.GetIntegerItem(3);
             m_host.ParentGroup.RootPart.PayPrice = nPrice;
             m_host.ParentGroup.HasGroupChanged = true;
         }
@@ -13388,45 +13983,78 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
 
             if (m_item.PermsGranter.IsZero())
-                return Vector3.Zero;
+                return LSL_Vector.Zero;
 
             if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TRACK_CAMERA) == 0)
             {
                 Error("llGetCameraPos", "No permissions to track the camera");
-                return Vector3.Zero;
+                return LSL_Vector.Zero;
             }
 
-//            ScenePresence presence = World.GetScenePresence(m_host.OwnerID);
             ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
-            if (presence != null)
-            {
-                LSL_Vector pos = new LSL_Vector(presence.CameraPosition);
-                return pos;
-            }
+            if (presence is not null)
+                return new LSL_Vector(presence.CameraPosition);
 
-            return Vector3.Zero;
+            return LSL_Vector.Zero;
         }
 
         public LSL_Rotation llGetCameraRot()
         {
-
             if (m_item.PermsGranter.IsZero())
-                return Quaternion.Identity;
+                return LSL_Rotation.Identity;
 
             if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TRACK_CAMERA) == 0)
             {
                 Error("llGetCameraRot", "No permissions to track the camera");
-                return Quaternion.Identity;
+                return LSL_Rotation.Identity;
             }
 
-//            ScenePresence presence = World.GetScenePresence(m_host.OwnerID);
             ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
-            if (presence != null)
+            if (presence is not null)
             {
                 return new LSL_Rotation(presence.CameraRotation);
             }
 
-            return Quaternion.Identity;
+            return LSL_Rotation.Identity;
+        }
+
+        public LSL_Float llGetCameraFOV()
+        {
+            if (m_item.PermsGranter.IsZero())
+                return LSL_Float.Zero;
+
+            if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TRACK_CAMERA) == 0)
+            {
+                Error("llGetCameraFOV", "No permissions to track the camera");
+                return LSL_Float.Zero;
+            }
+
+            ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+            if (presence is not null && presence.ControllingClient is not null)
+            {
+                return new LSL_Float(presence.ControllingClient.FOV);
+            }
+            return 1.4f;
+        }
+
+        public LSL_Float llGetCameraAspect()
+        {
+            if (m_item.PermsGranter.IsZero())
+                return 1f;
+
+            if ((m_item.PermsMask & ScriptBaseClass.PERMISSION_TRACK_CAMERA) == 0)
+            {
+                Error("llGetCameraAspect", "No permissions to track the camera");
+                return 1f;
+            }
+
+            ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
+            if (presence is not null && presence.ControllingClient is not null)
+            {
+                int h = presence.ControllingClient.viewHeight;
+                return new LSL_Float(h > 0 ? (float)presence.ControllingClient.viewWidth / h : 1.0f);
+            }
+            return 1f;
         }
 
         public void llSetPrimURL(string url)
@@ -13468,91 +14096,142 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public void llMapDestination(string simname, LSL_Vector pos, LSL_Vector lookAt)
         {
             DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, 0);
-            if (detectedParams == null)
+            if (detectedParams is null)
             {
-                if (m_host.ParentGroup.IsAttachment == true)
+                if (m_host.ParentGroup.IsAttachment)
                 {
-                    detectedParams = new DetectParams
-                    {
-                        Key = m_host.OwnerID
-                    };
+                    detectedParams = new DetectParams { Key = m_host.OwnerID };
                 }
                 else
-                {
                     return;
+            }
+
+            ScenePresence avatar = World.GetScenePresence(detectedParams.Key);
+            //lookat does nothing
+            avatar?.ControllingClient.SendScriptTeleportRequest(m_host.Name,
+                    simname, pos, ScriptBaseClass.BEACON_FOCUS_MAP | ScriptBaseClass.BEACON_SHOW_MAP);
+            ScriptSleep(m_sleepMsOnMapDestination);
+        }
+
+        public void llMapBeacon(string simname, LSL_Vector pos, LSL_List loptions)
+        {
+            DetectParams detectedParams = m_ScriptEngine.GetDetectParams(m_item.ItemID, 0);
+            if (detectedParams is null)
+            {
+                if (m_host.ParentGroup.IsAttachment)
+                {
+                    detectedParams = new DetectParams { Key = m_host.OwnerID };
+                }
+                else
+                    return;
+            }
+
+            int options = 0;
+            if(loptions is not null && loptions.Length > 0)
+            {
+                if(loptions.Length != 3)
+                    throw new InvalidCastException("Unknown llMapBeacon rules");
+                try
+                {
+                    int cmd = loptions.GetLSLIntegerItem(0);
+                    if( cmd == ScriptBaseClass.BEACON_MAP)
+                    {
+                        int open_map;
+                        int focus_map;
+                        try
+                        {
+                            open_map = loptions.GetLSLIntegerItem(1);
+                        }
+                        catch (InvalidCastException)
+                        {
+                            throw new InvalidCastException("llMapBeacon open_map must be a 0 or 1");
+                        }
+                        try
+                        {
+                            focus_map = loptions.GetLSLIntegerItem(2);
+                        }
+                        catch (InvalidCastException)
+                        {
+                            throw new InvalidCastException("llMapBeacon focus_map must be a 0 or 1 ");
+                        }
+
+                        if (open_map != 0)
+                        {
+                            options = ScriptBaseClass.BEACON_SHOW_MAP;
+                            if (focus_map != 0)
+                                options |= ScriptBaseClass.BEACON_FOCUS_MAP;
+                        }
+                    }
+                    else
+                        throw new InvalidCastException($"Unknown llMapBeacon rule {cmd}");
+                }
+                catch (InvalidCastException)
+                {
+                    throw new InvalidCastException($"Invalid llMapBeacon rule");
                 }
             }
 
             ScenePresence avatar = World.GetScenePresence(detectedParams.Key);
-            if (avatar != null)
-            {
-                avatar.ControllingClient.SendScriptTeleportRequest(m_host.Name,
-                    simname, pos, lookAt);
-            }
+            avatar?.ControllingClient.SendScriptTeleportRequest(m_host.Name,
+                    simname, pos, options);
             ScriptSleep(m_sleepMsOnMapDestination);
         }
 
         public void llAddToLandBanList(LSL_Key avatar, LSL_Float hours)
         {
+            if (!UUID.TryParse(avatar, out UUID key) || key.IsZero())
+                return;
 
-            ILandObject land = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
-            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, land, GroupPowers.LandManageBanned, false))
+            ILandObject parcel = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
+            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.LandManageBanned, false))
             {
-                int expires = 0;
-                if (hours != 0)
-                    expires = Util.UnixTimeSinceEpoch() + (int)(3600.0 * hours);
-
-                if (UUID.TryParse(avatar, out UUID key))
+                int expires = (hours != 0) ? Util.UnixTimeSinceEpoch() + (int)(3600.0 * hours) : 0;
+                LandData land = parcel.LandData;
+                foreach (LandAccessEntry e in land.ParcelAccessList)
                 {
-                    int idx = land.LandData.ParcelAccessList.FindIndex(
-                            delegate(LandAccessEntry e)
-                            {
-                                if (e.AgentID == key && e.Flags == AccessList.Ban)
-                                    return true;
-                                return false;
-                            });
-
-                    if (idx != -1 && (land.LandData.ParcelAccessList[idx].Expires == 0 || (expires != 0 && expires < land.LandData.ParcelAccessList[idx].Expires)))
-                        return;
-
-                    if (idx != -1)
-                        land.LandData.ParcelAccessList.RemoveAt(idx);
-
-                    LandAccessEntry entry = new LandAccessEntry
+                    if (e.Flags == AccessList.Ban && e.AgentID.Equals(key))
                     {
-                        AgentID = key,
-                        Flags = AccessList.Ban,
-                        Expires = expires
-                    };
-
-                    land.LandData.ParcelAccessList.Add(entry);
-
-                    World.EventManager.TriggerLandObjectUpdated((uint)land.LandData.LocalID, land);
+                        if (e.Expires != 0 && e.Expires < expires)
+                        {
+                            e.Expires = expires;
+                            World.EventManager.TriggerLandObjectUpdated((uint)land.LocalID, parcel);
+                        }
+                        return;
+                    }
                 }
+
+                LandAccessEntry entry = new()
+                {
+                    AgentID = key,
+                    Flags = AccessList.Ban,
+                    Expires = expires
+                };
+
+                land.ParcelAccessList.Add(entry);
+                land.Flags |= (uint)ParcelFlags.UseBanList;
+
+                World.EventManager.TriggerLandObjectUpdated((uint)land.LocalID, parcel);
             }
             ScriptSleep(m_sleepMsOnAddToLandBanList);
         }
 
         public void llRemoveFromLandPassList(string avatar)
         {
+            if (!UUID.TryParse(avatar, out UUID key) || key.IsZero())
+                return;
 
-            ILandObject land = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
-            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, land, GroupPowers.LandManagePasses, false))
+            ILandObject parcel = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
+            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.LandManagePasses, false))
             {
-                if (UUID.TryParse(avatar, out UUID key))
+                LandData land = parcel.LandData;
+                for(int i = 0; i < land.ParcelAccessList.Count; ++i)
                 {
-                    int idx = land.LandData.ParcelAccessList.FindIndex(
-                            delegate(LandAccessEntry e)
-                            {
-                                if (e.AgentID == key && e.Flags == AccessList.Access)
-                                    return true;
-                                return false;
-                            });
-
-                    if (idx != -1)
+                    LandAccessEntry e = land.ParcelAccessList[i];
+                    if (e.Flags == AccessList.Access && e.AgentID.Equals(key))
                     {
-                        land.LandData.ParcelAccessList.RemoveAt(idx);
-                        World.EventManager.TriggerLandObjectUpdated((uint)land.LandData.LocalID, land);
+                        land.ParcelAccessList.RemoveAt(i);
+                        World.EventManager.TriggerLandObjectUpdated((uint)land.LocalID, parcel);
+                        break;
                     }
                 }
             }
@@ -13561,24 +14240,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llRemoveFromLandBanList(string avatar)
         {
+            if (!UUID.TryParse(avatar, out UUID key) || key.IsZero())
+                return;
 
-            ILandObject land = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
-            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, land, GroupPowers.LandManageBanned, false))
+            ILandObject parcel = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
+            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.LandManageBanned, false))
             {
-                if (UUID.TryParse(avatar, out UUID key))
+                LandData land = parcel.LandData;
+                for (int i = 0; i < land.ParcelAccessList.Count; ++i)
                 {
-                    int idx = land.LandData.ParcelAccessList.FindIndex(
-                            delegate(LandAccessEntry e)
-                            {
-                                if (e.AgentID == key && e.Flags == AccessList.Ban)
-                                    return true;
-                                return false;
-                            });
-
-                    if (idx != -1)
+                    LandAccessEntry e = land.ParcelAccessList[i];
+                    if (e.Flags == AccessList.Ban && e.AgentID.Equals(key))
                     {
-                        land.LandData.ParcelAccessList.RemoveAt(idx);
-                        World.EventManager.TriggerLandObjectUpdated((uint)land.LandData.LocalID, land);
+                        land.ParcelAccessList.RemoveAt(i);
+                        World.EventManager.TriggerLandObjectUpdated((uint)land.LocalID, parcel);
+                        break;
                     }
                 }
             }
@@ -13607,7 +14283,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             // we are not interested in child-agents
             if (presence.IsChildAgent) return;
 
-            SortedDictionary<int, float> parameters = new SortedDictionary<int, float>();
+            SortedDictionary<int, float> parameters = new();
             object[] data = rules.Data;
             for (int i = 0; i < data.Length; ++i)
             {
@@ -13690,10 +14366,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     break;
                 default:
                     // TODO: clean that up as soon as the implicit casts are in
-                    if (data[i] is LSL_Float)
-                        parameters.Add(type, (float)((LSL_Float)data[i]).value);
-                    else if (data[i] is LSL_Integer)
-                        parameters.Add(type, (float)((LSL_Integer)data[i]).value);
+                    if (data[i] is LSL_Float LSL_Floatv)
+                        parameters.Add(type, (float)LSL_Floatv.value);
+                    else if (data[i] is LSL_Integer LSL_Integerv)
+                        parameters.Add(type, LSL_Integerv.value);
                     else
                     {
                         try
@@ -13731,7 +14407,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             ScenePresence presence = World.GetScenePresence(agentID);
 
             // we are not interested in child-agents
-            if (presence.IsChildAgent)
+            if (presence is null || presence.IsChildAgent)
                 return;
 
             presence.ControllingClient.SendClearFollowCamProperties(objectID);
@@ -13739,33 +14415,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Float llListStatistics(int operation, LSL_List src)
         {
-            switch (operation)
+            return operation switch
             {
-                case ScriptBaseClass.LIST_STAT_RANGE:
-                    return src.Range();
-                case ScriptBaseClass.LIST_STAT_MIN:
-                    return src.Min();
-                case ScriptBaseClass.LIST_STAT_MAX:
-                    return src.Max();
-                case ScriptBaseClass.LIST_STAT_MEAN:
-                    return src.Mean();
-                case ScriptBaseClass.LIST_STAT_MEDIAN:
-                    return LSL_List.ToDoubleList(src).Median();
-                case ScriptBaseClass.LIST_STAT_NUM_COUNT:
-                    return src.NumericLength();
-                case ScriptBaseClass.LIST_STAT_STD_DEV:
-                    return src.StdDev();
-                case ScriptBaseClass.LIST_STAT_SUM:
-                    return src.Sum();
-                case ScriptBaseClass.LIST_STAT_SUM_SQUARES:
-                    return src.SumSqrs();
-                case ScriptBaseClass.LIST_STAT_GEOMETRIC_MEAN:
-                    return src.GeometricMean();
-                case ScriptBaseClass.LIST_STAT_HARMONIC_MEAN:
-                    return src.HarmonicMean();
-                default:
-                    return 0.0;
-            }
+                ScriptBaseClass.LIST_STAT_RANGE => (LSL_Float)src.Range(),
+                ScriptBaseClass.LIST_STAT_MIN => (LSL_Float)src.Min(),
+                ScriptBaseClass.LIST_STAT_MAX => (LSL_Float)src.Max(),
+                ScriptBaseClass.LIST_STAT_MEAN => (LSL_Float)src.Mean(),
+                ScriptBaseClass.LIST_STAT_MEDIAN => (LSL_Float)LSL_List.ToDoubleList(src).Median(),
+                ScriptBaseClass.LIST_STAT_NUM_COUNT => (LSL_Float)src.NumericLength(),
+                ScriptBaseClass.LIST_STAT_STD_DEV => (LSL_Float)src.StdDev(),
+                ScriptBaseClass.LIST_STAT_SUM => (LSL_Float)src.Sum(),
+                ScriptBaseClass.LIST_STAT_SUM_SQUARES => (LSL_Float)src.SumSqrs(),
+                ScriptBaseClass.LIST_STAT_GEOMETRIC_MEAN => (LSL_Float)src.GeometricMean(),
+                ScriptBaseClass.LIST_STAT_HARMONIC_MEAN => (LSL_Float)src.HarmonicMean(),
+                _ => (LSL_Float)0.0,
+            };
         }
 
         public LSL_Integer llGetUnixTime()
@@ -13795,7 +14459,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             ScriptSleep(300);
 
             if (str1.Length == 0)
-                return string.Empty;
+                return LSL_String.Empty;
             if (str2.Length == 0)
                 return str1;
 
@@ -13803,13 +14467,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if ((len % 4) != 0) // LL is EVIL!!!!
             {
                 while (str2.EndsWith("="))
-                    str2 = str2.Substring(0, str2.Length - 1);
+                    str2 = str2[..^1];
 
                 len = str2.Length;
                 int mod = len % 4;
 
                 if (mod == 1)
-                    str2 = str2.Substring(0, str2.Length - 1);
+                    str2 = str2[..^1];
                 else if (mod == 2)
                     str2 += "==";
                 else if (mod == 3)
@@ -13825,17 +14489,17 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
             catch
             {
-                return string.Empty;
+                return LSL_String.Empty;
             }
 
             // Remove padding
-            while (str1.EndsWith("="))
+            while (str1.EndsWith('='))
             {
-                str1 = str1.Substring(0, str1.Length - 1);
+                str1 = str1[..^1];
                 padding++;
             }
-            while (str2.EndsWith("="))
-                str2 = str2.Substring(0, str2.Length - 1);
+            while (str2.EndsWith('='))
+                str2 = str2[..^1];
 
             byte[] d1 = new byte[str1.Length];
             byte[] d2 = new byte[str2.Length];
@@ -13868,7 +14532,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             // in invalid base64 being returned. Go figure.
 
             while (padding-- > 0)
-                output += "=";
+                output += '=';
 
             return output;
         }
@@ -13877,14 +14541,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
 
             if (str1.Length == 0)
-                return string.Empty;
+                return LSL_String.Empty;
             if (str2.Length == 0)
                 return str1;
 
             int len = str2.Length;
             if ((len % 4) != 0) // LL is EVIL!!!!
             {
-                str2.TrimEnd(new char[] { '=' });
+                str2 = str2.TrimEnd(new char[] { '=' });
 
                 len = str2.Length;
                 if(len == 0)
@@ -13893,7 +14557,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 int mod = len % 4;
 
                 if (mod == 1)
-                    str2 = str2.Substring(0, len - 1);
+                    str2 = str2[..(len - 1)];
                 else if (mod == 2)
                     str2 += "==";
                 else if (mod == 3)
@@ -13909,7 +14573,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
             catch (Exception)
             {
-                return string.Empty;
+                return LSL_String.Empty;
             }
 
             int len2 = data2.Length;
@@ -13926,7 +14590,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return Convert.ToBase64String(data1);
         }
 
-        private string truncateBase64(string input)
+        private static string truncateBase64(string input)
         {
             if (string.IsNullOrEmpty(input))
                 return string.Empty;
@@ -13951,19 +14615,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return string.Empty;
 
             if (paddingPos > 0)
-                input = input.Substring(0, paddingPos);
+                input = input[..paddingPos];
 
             int remainder = input.Length % 4;
-            switch(remainder)
+            return remainder switch
             {
-                case 0:
-                    return input;
-                case 1:
-                    return input.Substring(0, input.Length - 1);
-                case 2:
-                    return input + "==";
-            }
-            return input + "=";
+                0 => input,
+                1 => input[..^1],
+                2 => input + "==",
+                _ => input + "=",
+            };
         }
 
         public LSL_String llXorBase64(string str1, string str2)
@@ -13974,7 +14635,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             str1 = truncateBase64(str1);
             if (string.IsNullOrEmpty(str1))
-                return string.Empty;
+                return LSL_String.Empty;
 
             str2 = truncateBase64(str2);
             if (string.IsNullOrEmpty(str2))
@@ -13989,7 +14650,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
             catch (Exception)
             {
-                return string.Empty;
+                return LSL_String.Empty;
             }
 
             int len2 = data2.Length;
@@ -14006,6 +14667,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return Convert.ToBase64String(data1);
         }
 
+        static Regex llHTTPRequestRegex = new(@"^(https?:\/\/)(\w+):(\w+)@(.*)$", RegexOptions.Compiled);
+
         public LSL_Key llHTTPRequest(string url, LSL_List parameters, string body)
         {
             IHttpRequestModule httpScriptMod = m_ScriptEngine.World.RequestModuleInterface<IHttpRequestModule>();
@@ -14015,40 +14678,48 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if(!httpScriptMod.CheckThrottle(m_host.LocalId, m_host.OwnerID))
                 return ScriptBaseClass.NULL_KEY;
 
-            try
-            {
-                Uri m_checkuri = new Uri(url);
-                if (m_checkuri.Scheme != Uri.UriSchemeHttp && m_checkuri.Scheme != Uri.UriSchemeHttps)
-                {
-                    Error("llHTTPRequest", "Invalid url schema");
-                    return string.Empty;
-                }
-            }
-            catch
+            if(!Uri.TryCreate(url, UriKind.Absolute, out Uri m_checkuri))
             {
                 Error("llHTTPRequest", "Invalid url");
                 return string.Empty;
             }
 
-            List<string> param = new List<string>();
-            bool  ok;
+            if (m_checkuri.Scheme != Uri.UriSchemeHttp && m_checkuri.Scheme != Uri.UriSchemeHttps)
+            {
+                Error("llHTTPRequest", "Invalid url schema");
+                return string.Empty;
+            }
+
+            if (!httpScriptMod.CheckAllowed(m_checkuri))
+            {
+                Error("llHttpRequest", string.Format("Request to {0} disallowed by filter", url));
+                return string.Empty;
+            }
+
+            Dictionary<string, string> httpHeaders = new();
+            List<string> param = new();
             int nCustomHeaders = 0;
+            int flag;
 
             for (int i = 0; i < parameters.Data.Length; i += 2)
             {
-                ok = Int32.TryParse(parameters.Data[i].ToString(), out int flag);
-                if (!ok || flag < 0 ||
-                    flag > (int)HttpRequestConstants.HTTP_PRAGMA_NO_CACHE)
+                object di = parameters.Data[i];
+                if(di is LSL_Integer li )
+                    flag = li.value;
+                else if (di is int ldi)
+                    flag = ldi;
+                else flag = -1;
+
+                if(flag < 0 || flag > (int)HttpRequestConstants.HTTP_PRAGMA_NO_CACHE)
                 {
                     Error("llHTTPRequest", "Parameter " + i.ToString() + " is an invalid flag");
                     ScriptSleep(200);
                     return string.Empty;
                 }
 
-                param.Add(parameters.Data[i].ToString());       //Add parameter flag
-
                 if (flag != (int)HttpRequestConstants.HTTP_CUSTOM_HEADER)
                 {
+                    param.Add(flag.ToString());       //Add parameter flag
                     param.Add(parameters.Data[i+1].ToString()); //Add parameter value
                 }
                 else
@@ -14101,17 +14772,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             noskip = false;
                         }
 
-                        string paramValue = parameters.Data[i + 1].ToString();
-                        if(paramName.Length + paramValue.Length > 253)
-                        {
-                            Error("llHTTPRequest", "name and value length exceds 253 characters for custom header at parameter " + i.ToString());
-                            return string.Empty;
-                        }
-
                         if (noskip)
                         {
-                            param.Add(paramName);
-                            param.Add(paramValue);
+                            string paramValue = parameters.Data[i + 1].ToString();
+                            if (paramName.Length + paramValue.Length > 253)
+                            {
+                                Error("llHTTPRequest", "name and value length exceds 253 characters for custom header at parameter " + i.ToString());
+                                return string.Empty;
+                            }
+                            httpHeaders[paramName] = paramValue;
                             nCustomHeaders++;
                         }
 
@@ -14132,16 +14801,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             Vector3 velocity = m_host.Velocity;
             Quaternion rotation = m_host.GetWorldRotation();
 
-            string ownerName = string.Empty;
+            string ownerName;
             ScenePresence scenePresence = World.GetScenePresence(m_host.OwnerID);
-            if (scenePresence == null)
+            if (scenePresence is null)
                 ownerName = resolveName(m_host.OwnerID);
             else
                 ownerName = scenePresence.Name;
 
             RegionInfo regionInfo = World.RegionInfo;
-
-            Dictionary<string, string> httpHeaders = new Dictionary<string, string>();
 
             if (!string.IsNullOrWhiteSpace(m_lsl_shard))
                 httpHeaders["X-SecondLife-Shard"] = m_lsl_shard;
@@ -14185,20 +14852,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 url = urlParts[0].Trim();
                 int idx = url.IndexOf(" HTTP/");
                 if (idx != -1)
-                    url = url.Substring(0, idx);
+                    url = url[..idx];
             }
 
-            string authregex = @"^(https?:\/\/)(\w+):(\w+)@(.*)$";
-            Regex r = new Regex(authregex);
-            int[] gnums = r.GetGroupNumbers();
-            Match m = r.Match(url);
+            Match m = llHTTPRequestRegex.Match(url);
             if (m.Success)
             {
-                //for (int i = 1; i < gnums.Length; i++)
-                //{
-                    //System.Text.RegularExpressions.Group g = m.Groups[gnums[i]];
-                    //CaptureCollection cc = g.Captures;
-                //}
                 if (m.Groups.Count == 5)
                 {
                     httpHeaders["Authorization"] = String.Format("Basic {0}", Convert.ToBase64String(System.Text.ASCIIEncoding.ASCII.GetBytes(m.Groups[2].ToString() + ":" + m.Groups[3].ToString())));
@@ -14206,56 +14865,49 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 }
             }
 
-            UUID reqID = httpScriptMod.StartHttpRequest(m_host.LocalId, m_item.ItemID, url, param, httpHeaders, body,
-                    out HttpInitialRequestStatus status);
-
-            if (status == HttpInitialRequestStatus.DISALLOWED_BY_FILTER)
-                Error("llHttpRequest", string.Format("Request to {0} disallowed by filter", url));
-
-            return reqID.IsZero() ? "" : reqID.ToString();
+            UUID reqID = httpScriptMod.StartHttpRequest(m_host.LocalId, m_item.ItemID, url, param, httpHeaders, body);
+            return reqID.IsZero() ? string.Empty : reqID.ToString();
         }
-
 
         public void llHTTPResponse(LSL_Key id, int status, string body)
         {
             // Partial implementation: support for parameter flags needed
             //   see http://wiki.secondlife.com/wiki/llHTTPResponse
 
-
-            if (m_UrlModule != null)
-                m_UrlModule.HttpResponse(new UUID(id), status,body);
+            m_UrlModule?.HttpResponse(new UUID(id), status, body);
         }
 
         public void llResetLandBanList()
         {
-            LandData land = World.LandChannel.GetLandObject(m_host.AbsolutePosition).LandData;
-            if (land.OwnerID == m_host.OwnerID && land.ParcelAccessList.Count > 0)
+            ILandObject parcel = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
+            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.LandManageBanned, false))
             {
-                var todelete = new List<LandAccessEntry>();
+                LandData land = parcel.LandData;
+                var tokeep = new List<LandAccessEntry>();
                 foreach (LandAccessEntry entry in land.ParcelAccessList)
                 {
-                    if (entry.Flags == AccessList.Ban)
-                        todelete.Add(entry);
+                    if (entry.Flags != AccessList.Ban)
+                        tokeep.Add(entry);
                 }
-                foreach (LandAccessEntry entry in todelete)
-                    land.ParcelAccessList.Remove(entry);
+                land.ParcelAccessList = tokeep;
+                land.Flags &= ~(uint)ParcelFlags.UseBanList;
             }
             ScriptSleep(m_sleepMsOnResetLandBanList);
         }
 
         public void llResetLandPassList()
         {
-            LandData land = World.LandChannel.GetLandObject(m_host.AbsolutePosition).LandData;
-            if (land.OwnerID == m_host.OwnerID && land.ParcelAccessList.Count > 0)
+            ILandObject parcel = World.LandChannel.GetLandObject(m_host.AbsolutePosition);
+            if (World.Permissions.CanEditParcelProperties(m_host.OwnerID, parcel, GroupPowers.LandManagePasses, false))
             {
-                var todelete = new List<LandAccessEntry>();
+                LandData land = parcel.LandData;
+                var tokeep = new List<LandAccessEntry>();
                 foreach (LandAccessEntry entry in land.ParcelAccessList)
                 {
-                    if (entry.Flags == AccessList.Access)
-                        todelete.Add(entry);
+                    if (entry.Flags != AccessList.Access)
+                        tokeep.Add(entry);
                 }
-                foreach (LandAccessEntry entry in todelete)
-                    land.ParcelAccessList.Remove(entry);
+                land.ParcelAccessList = tokeep;
             }
             ScriptSleep(m_sleepMsOnResetLandPassList);
         }
@@ -14304,8 +14956,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_List llGetParcelPrimOwners(LSL_Vector pos)
         {
             LandObject land = (LandObject)World.LandChannel.GetLandObject((float)pos.x, (float)pos.y);
-            LSL_List ret = new LSL_List();
-            if (land != null)
+            LSL_List ret = new ();
+            if (land is not null)
             {
                 foreach (KeyValuePair<UUID, int> detectedParams in land.GetLandObjectOwners())
                 {
@@ -14319,12 +14971,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Integer llGetObjectPrimCount(LSL_Key object_id)
         {
-
-            if(!UUID.TryParse(object_id, out UUID id))
+            if(!UUID.TryParse(object_id, out UUID id) || id.IsZero())
                 return 0;
 
             SceneObjectPart part = World.GetSceneObjectPart(id);
-            if (part == null)
+            if (part is null || part.ParentGroup.IsAttachment)
                 return 0;
 
             return part.ParentGroup.PrimCount;
@@ -14346,40 +14997,84 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List llGetParcelDetails(LSL_Vector pos, LSL_List param)
         {
-            LandData land = World.GetLandData(pos);
-            if (land == null)
-            {
+            ILandObject parcel = World.LandChannel.GetLandObject(pos);
+            if (parcel is null)
                 return new LSL_List(0);
-            }
-            LSL_List ret = new LSL_List();
+
+            return GetParcelDetails(parcel, param);
+        }
+
+        public LSL_List GetParcelDetails(ILandObject parcel, LSL_List param)
+        {
+            LandData land = parcel.LandData;
+            if (land is null)
+                return new LSL_List(0);
+
+            LSL_List ret = new();
             foreach (object o in param.Data)
             {
-                switch (o.ToString())
+                if (o is not LSL_Integer io)
                 {
-                    case "0":
+                    Error("GetParcelDetails", $"Unknown parameter {o}");
+                    return new LSL_List(0);
+                }
+
+                switch (io.value)
+                {
+                    case ScriptBaseClass.PARCEL_DETAILS_NAME:
                         ret.Add(new LSL_String(land.Name));
                         break;
-                    case "1":
+                    case ScriptBaseClass.PARCEL_DETAILS_DESC:
                         ret.Add(new LSL_String(land.Description));
                         break;
-                    case "2":
+                    case ScriptBaseClass.PARCEL_DETAILS_OWNER:
                         ret.Add(new LSL_Key(land.OwnerID.ToString()));
                         break;
-                    case "3":
+                    case ScriptBaseClass.PARCEL_DETAILS_GROUP:
                         ret.Add(new LSL_Key(land.GroupID.ToString()));
                         break;
-                    case "4":
+                    case ScriptBaseClass.PARCEL_DETAILS_AREA:
                         ret.Add(new LSL_Integer(land.Area));
                         break;
-                    case "5":
+                    case ScriptBaseClass.PARCEL_DETAILS_ID:
                         ret.Add(new LSL_Key(land.GlobalID.ToString()));
                         break;
-                    case "64":
+                    case ScriptBaseClass.PARCEL_DETAILS_SEE_AVATARS:
+                        ret.Add(new LSL_Integer(land.SeeAVs ? 1 : 0));
+                        break;
+                    case ScriptBaseClass.PARCEL_DETAILS_PRIM_CAPACITY:
+                        ret.Add(new LSL_Integer(parcel.GetParcelMaxPrimCount()));
+                        break;
+                    case 8:
+                        ret.Add(new LSL_Integer(parcel.PrimCounts.Total));
+                        break;
+                    case ScriptBaseClass.PARCEL_DETAILS_LANDING_POINT:
+                        ret.Add(new LSL_Vector(land.UserLocation));
+                        break;
+                    case ScriptBaseClass.PARCEL_DETAILS_LANDING_LOOKAT:
+                        ret.Add(new LSL_Vector(land.UserLookAt));
+                        break;
+                    case ScriptBaseClass.PARCEL_DETAILS_TP_ROUTING:
+                        ret.Add(new LSL_Integer(land.LandingType));
+                        break;
+                    case ScriptBaseClass.PARCEL_DETAILS_FLAGS:
+                        ret.Add(new LSL_Integer(land.Flags));
+                        break;
+                    case ScriptBaseClass.PARCEL_DETAILS_SCRIPT_DANGER:
+                        ret.Add(new LSL_Integer(World.LSLScriptDanger(m_host, parcel) ? 1 : 0));
+                        break;
+                    case ScriptBaseClass.PARCEL_DETAILS_DWELL:
                         ret.Add(new LSL_Integer(land.Dwell));
                         break;
-                    default:
-                        ret.Add(new LSL_Integer(0));
+                    case ScriptBaseClass.PARCEL_DETAILS_GETCLAIMDATE:
+                        ret.Add(new LSL_Integer(land.ClaimDate));
                         break;
+                    case ScriptBaseClass.PARCEL_DETAILS_GEOMETRICCENTER:
+                        ret.Add(new LSL_Vector(parcel.CenterPoint.X, parcel.CenterPoint.Y, 0));
+                        break;
+                    default:
+                        Error("GetParcelDetails", $"Unknown parameter {io.value}");
+                        return new LSL_List(0);
                 }
             }
             return ret;
@@ -14387,22 +15082,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_String llStringTrim(LSL_String src, LSL_Integer type)
         {
-            if (type == (int)ScriptBaseClass.STRING_TRIM_HEAD) { return ((string)src).TrimStart(); }
-            if (type == (int)ScriptBaseClass.STRING_TRIM_TAIL) { return ((string)src).TrimEnd(); }
-            if (type == (int)ScriptBaseClass.STRING_TRIM) { return ((string)src).Trim(); }
+            if (type == ScriptBaseClass.STRING_TRIM_HEAD) { return ((string)src).TrimStart(); }
+            if (type == ScriptBaseClass.STRING_TRIM_TAIL) { return ((string)src).TrimEnd(); }
+            if (type == ScriptBaseClass.STRING_TRIM) { return ((string)src).Trim(); }
             return src;
         }
 
         public LSL_List llGetObjectDetails(LSL_Key id, LSL_List args)
         {
-            LSL_List ret = new LSL_List();
-            UUID key = new UUID();
-            if (!UUID.TryParse(id, out key))
+            LSL_List ret = new();
+            if (!UUID.TryParse(id, out UUID key) || key.IsZero())
                 return ret;
 
-            int count = 0;
+            int count;
             ScenePresence av = World.GetScenePresence(key);
-            if (av != null)
+            if (av is not null)
             {
                 List<SceneObjectGroup> Attachments = null;
                 int? nAnimated = null;
@@ -14411,7 +15105,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     switch (int.Parse(o.ToString()))
                     {
                         case ScriptBaseClass.OBJECT_NAME:
-                            ret.Add(new LSL_String(av.Firstname + " " + av.Lastname));
+                            ret.Add(new LSL_String($"{av.Firstname} {av.Lastname}"));
                             break;
                         case ScriptBaseClass.OBJECT_DESC:
                             ret.Add(new LSL_String(""));
@@ -14419,8 +15113,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         case ScriptBaseClass.OBJECT_POS:
                             Vector3 avpos;
 
-                            if (av.ParentID != 0 && av.ParentPart != null &&
-                                av.ParentPart.ParentGroup != null && av.ParentPart.ParentGroup.RootPart != null )
+                            if (av.ParentID != 0 && av.ParentPart is not null &&
+                                av.ParentPart.ParentGroup is not null && av.ParentPart.ParentGroup.RootPart is not null )
                             {
                                 avpos = av.OffsetPosition;
 
@@ -14436,7 +15130,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             else
                                 avpos = av.AbsolutePosition;
 
-                            ret.Add(new LSL_Vector((double)avpos.X, (double)avpos.Y, (double)avpos.Z));
+                            ret.Add(new LSL_Vector(avpos));
                             break;
                         case ScriptBaseClass.OBJECT_ROT:
                             Quaternion avrot = av.GetWorldRotation();
@@ -14444,7 +15138,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             break;
                         case ScriptBaseClass.OBJECT_VELOCITY:
                             Vector3 avvel = av.GetWorldVelocity();
-                            ret.Add(new LSL_Vector((double)avvel.X, (double)avvel.Y, (double)avvel.Z));
+                            ret.Add(new LSL_Vector(avvel));
                             break;
                         case ScriptBaseClass.OBJECT_OWNER:
                             ret.Add(new LSL_Key((string)id));
@@ -14469,7 +15163,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             ret.Add(new LSL_Float(av.ScriptExecutionTime() / 1000.0f));
                             break;
                         case ScriptBaseClass.OBJECT_PRIM_EQUIVALENCE:
-                            ret.Add(new LSL_Integer(1));
+                            ret.Add(LSL_Integer.One);
                             break;
                         case ScriptBaseClass.OBJECT_SERVER_COST:
                             ret.Add(new LSL_Float(0));
@@ -14485,29 +15179,25 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             break;
                         case ScriptBaseClass.OBJECT_ROOT:
                             SceneObjectPart p = av.ParentPart;
-                            if (p != null)
-                            {
+                            if (p is not null)
                                 ret.Add(new LSL_String(p.ParentGroup.RootPart.UUID.ToString()));
-                            }
                             else
-                            {
                                 ret.Add(new LSL_Key((string)id));
-                            }
                             break;
                         case ScriptBaseClass.OBJECT_ATTACHED_POINT:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_PATHFINDING_TYPE: // Pathfinding
                             ret.Add(new LSL_Integer(ScriptBaseClass.OPT_AVATAR));
                             break;
                         case ScriptBaseClass.OBJECT_PHYSICS:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_PHANTOM:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_TEMP_ON_REZ:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_RENDER_WEIGHT:
                             ret.Add(new LSL_Integer(-1));
@@ -14527,14 +15217,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             ret.Add(new LSL_Key(ScriptBaseClass.NULL_KEY));
                             break;
                         case ScriptBaseClass.OBJECT_CLICK_ACTION:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_OMEGA:
                             ret.Add(new LSL_Vector(Vector3.Zero));
                             break;
                         case ScriptBaseClass.OBJECT_PRIM_COUNT:
-                            if (Attachments == null)
-                                Attachments = av.GetAttachments();
+                            Attachments ??= av.GetAttachments();
                             count = 0;
                             try
                             {
@@ -14545,8 +15234,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             ret.Add(new LSL_Integer(count));
                             break;
                         case ScriptBaseClass.OBJECT_TOTAL_INVENTORY_COUNT:
-                            if (Attachments == null)
-                                Attachments = av.GetAttachments();
+                            Attachments ??= av.GetAttachments();
                             count = 0;
                             try
                             {
@@ -14566,7 +15254,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             ret.Add(new LSL_String(av.Grouptitle));
                             break;
                         case ScriptBaseClass.OBJECT_TEMP_ATTACHED:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_ATTACHED_SLOTS_AVAILABLE:
                             ret.Add(new LSL_Integer(Constants.MaxAgentAttachments - av.GetAttachmentsCount()));
@@ -14575,10 +15263,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             ret.Add(new LSL_String(""));
                             break;
                         case ScriptBaseClass.OBJECT_SELECT_COUNT:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_SIT_COUNT:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_ANIMATED_COUNT:
                             count = 0;
@@ -14586,8 +15274,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 count = nAnimated.Value;
                             else
                             {
-                                if (Attachments == null)
-                                    Attachments = av.GetAttachments();
+                                Attachments ??= av.GetAttachments();
                                 try
                                 {
                                     for(int i = 0; i < Attachments.Count;++i)
@@ -14608,8 +15295,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 count = nAnimated.Value;
                             else
                             {
-                                if (Attachments == null)
-                                    Attachments = av.GetAttachments();
+                                Attachments ??= av.GetAttachments();
                                 count = 0;
                                 try
                                 {
@@ -14628,6 +15314,45 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             ret.Add(new LSL_Integer(count));
                             break;
 
+                        case ScriptBaseClass.OBJECT_ACCOUNT_LEVEL:
+                            ret.Add(LSL_Integer.One);
+                            break;
+                        case ScriptBaseClass.OBJECT_MATERIAL:
+                            ret.Add(new LSL_Integer((int)Material.Flesh));
+                            break;
+                        case ScriptBaseClass.OBJECT_MASS:
+                            ret.Add(new LSL_Float(av.GetMass()));
+                            break;
+                        case ScriptBaseClass.OBJECT_TEXT:
+                            ret.Add(new LSL_String(""));
+                            break;
+                        case ScriptBaseClass.OBJECT_REZ_TIME:
+                            ret.Add(new LSL_String(""));
+                            break;
+                        case ScriptBaseClass.OBJECT_LINK_NUMBER:
+                            ret.Add(LSL_Integer.Zero);
+                            break;
+                        case ScriptBaseClass.OBJECT_SCALE:
+                            ret.Add(new LSL_Vector(av.Appearance.AvatarBoxSize));
+                            break;
+                        case ScriptBaseClass.OBJECT_TEXT_COLOR:
+                            ret.Add(new LSL_Vector(0f, 0f, 0f));
+                            break;
+                        case ScriptBaseClass.OBJECT_TEXT_ALPHA:
+                            ret.Add(new LSL_Float(1.0f));
+                            break;
+                        case ScriptBaseClass.OBJECT_PERMS:
+                        case ScriptBaseClass.OBJECT_PERMS_COMBINED:
+                            ret.Add(LSL_Integer.Zero);
+                            ret.Add(LSL_Integer.Zero);
+                            ret.Add(LSL_Integer.Zero);
+                            ret.Add(LSL_Integer.Zero);
+                            ret.Add(LSL_Integer.Zero);
+                            break;
+                        case ScriptBaseClass.OBJECT_LOCKED:
+                        case ScriptBaseClass.OBJECT_VOLUME_DETECT:
+                            ret.Add(LSL_Integer.Zero);
+                            break;
                         default:
                             // Invalid or unhandled constant.
                             ret.Add(new LSL_Integer(ScriptBaseClass.OBJECT_UNKNOWN_DETAIL));
@@ -14638,8 +15363,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
 
             SceneObjectPart obj = World.GetSceneObjectPart(key);
-            if (obj != null)
+            if (obj is not null)
             {
+                SceneObjectGroup sog;
+                SceneObjectPart root;
                 foreach (object o in args.Data)
                 {
                     switch (int.Parse(o.ToString()))
@@ -14651,39 +15378,34 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             ret.Add(new LSL_String(obj.Description));
                             break;
                         case ScriptBaseClass.OBJECT_POS:
-                            Vector3 opos = obj.AbsolutePosition;
-                            ret.Add(new LSL_Vector(opos.X, opos.Y, opos.Z));
+                            ret.Add(new LSL_Vector(obj.AbsolutePosition));
                             break;
                         case ScriptBaseClass.OBJECT_ROT:
-                            Quaternion rot = Quaternion.Identity;
-
+                            Quaternion rot;
                             if (obj.ParentGroup.IsAttachment)
                             {
                                 ScenePresence sp = World.GetScenePresence(obj.ParentGroup.AttachedAvatar);
-
-                                if (sp != null)
-                                    rot = sp.GetWorldRotation();
+                                rot = sp != null ? sp.GetWorldRotation() : Quaternion.Identity;
                             }
                             else
                             {
-                                if (obj.ParentGroup.RootPart == obj)
+                                if (obj.ParentGroup.RootPart.LocalId == obj.LocalId)
                                     rot = obj.ParentGroup.GroupRotation;
                                 else
                                     rot = obj.GetWorldRotation();
                             }
 
-                            LSL_Rotation objrot = new LSL_Rotation(rot);
-                            ret.Add(objrot);
+                            ret.Add(new LSL_Rotation(rot));
 
                             break;
                         case ScriptBaseClass.OBJECT_VELOCITY:
-                            Vector3 vel = Vector3.Zero;
-
+                            Vector3 vel;
                             if (obj.ParentGroup.IsAttachment)
                             {
                                 ScenePresence sp = World.GetScenePresence(obj.ParentGroup.AttachedAvatar);
-
-                                if (sp != null)
+                                if(sp is null)
+                                    vel = Vector3.Zero;
+                                else
                                     vel = sp.GetWorldVelocity();
                             }
                             else
@@ -14691,7 +15413,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 vel = obj.Velocity;
                             }
 
-                            ret.Add(vel);
+                            ret.Add(new LSL_Vector(vel));
                             break;
                         case ScriptBaseClass.OBJECT_OWNER:
                             ret.Add(new LSL_String(obj.OwnerID.ToString()));
@@ -14766,29 +15488,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             break;
                         case ScriptBaseClass.OBJECT_PHYSICS:
                             if (obj.ParentGroup.AttachmentPoint != 0)
-                            {
-                                ret.Add(new LSL_Integer(0)); // Always false if attached
-                            }
+                                ret.Add(LSL_Integer.Zero); // Always false if attached
                             else
-                            {
                                 ret.Add(new LSL_Integer(obj.ParentGroup.UsesPhysics ? 1 : 0));
-                            }
                             break;
                         case ScriptBaseClass.OBJECT_PHANTOM:
                             if (obj.ParentGroup.AttachmentPoint != 0)
-                            {
-                                ret.Add(new LSL_Integer(0)); // Always false if attached
-                            }
+                                ret.Add(LSL_Integer.Zero); // Always false if attached
                             else
-                            {
                                 ret.Add(new LSL_Integer(obj.ParentGroup.IsPhantom ? 1 : 0));
-                            }
                             break;
                         case ScriptBaseClass.OBJECT_TEMP_ON_REZ:
                             ret.Add(new LSL_Integer(obj.ParentGroup.IsTemporary ? 1 : 0));
                             break;
                         case ScriptBaseClass.OBJECT_RENDER_WEIGHT:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_HOVER_HEIGHT:
                             ret.Add(new LSL_Float(0));
@@ -14823,35 +15537,109 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             break;
                         case ScriptBaseClass.OBJECT_TEMP_ATTACHED:
                             if (obj.ParentGroup.AttachmentPoint != 0 && obj.ParentGroup.FromItemID.IsZero())
-                            {
-                                ret.Add(new LSL_Integer(1));
-                            }
+                                ret.Add(LSL_Integer.One);
                             else
-                            {
-                                ret.Add(new LSL_Integer(0));
-                            }
+                                ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_ATTACHED_SLOTS_AVAILABLE:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_CREATION_TIME:
-                            DateTime date = Util.ToDateTime(m_host.ParentGroup.RootPart.CreationDate);
+                            DateTime date = Util.ToDateTime(obj.ParentGroup.RootPart.CreationDate);
                             ret.Add(new LSL_String(date.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)));
                             break;
                         case ScriptBaseClass.OBJECT_SELECT_COUNT:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_SIT_COUNT:
-                            ret.Add(new LSL_Integer(m_host.ParentGroup.GetSittingAvatarsCount()));
+                            ret.Add(new LSL_Integer(obj.ParentGroup.GetSittingAvatarsCount()));
                             break;
                         case ScriptBaseClass.OBJECT_ANIMATED_COUNT:
-                            if(m_host.ParentGroup.RootPart.Shape.MeshFlagEntry)
-                                ret.Add(new LSL_Integer(1));
+                            if(obj.ParentGroup.RootPart.Shape.MeshFlagEntry)
+                                ret.Add(LSL_Integer.One);
                             else
-                                ret.Add(new LSL_Integer(0));
+                                ret.Add(LSL_Integer.Zero);
                             break;
                         case ScriptBaseClass.OBJECT_ANIMATED_SLOTS_AVAILABLE:
-                            ret.Add(new LSL_Integer(0));
+                            ret.Add(LSL_Integer.Zero);
+                            break;
+                        case ScriptBaseClass.OBJECT_ACCOUNT_LEVEL:
+                            ret.Add(LSL_Integer.One);
+                            break;
+                        case ScriptBaseClass.OBJECT_MATERIAL:
+                            ret.Add(new LSL_Integer(obj.Material));
+                            break;
+                        case ScriptBaseClass.OBJECT_MASS:
+                            float mass;
+                            if (obj.ParentGroup.IsAttachment)
+                            {
+                                ScenePresence attachedAvatar = World.GetScenePresence(obj.ParentGroup.AttachedAvatar);
+                                mass = attachedAvatar is null ? 0 : attachedAvatar.GetMass();
+                            }
+                            else
+                                mass = obj.ParentGroup.GetMass();
+                            mass *= 100f;
+                            ret.Add(new LSL_Float(mass));
+                            break;
+                        case ScriptBaseClass.OBJECT_TEXT:
+                            ret.Add(new LSL_String(obj.Text));
+                            break;
+                        case ScriptBaseClass.OBJECT_REZ_TIME:
+                            ret.Add(new LSL_String(obj.Rezzed.ToString("yyyy-MM-ddTHH:mm:ss.ffffffZ", CultureInfo.InvariantCulture)));
+                            break;
+                        case ScriptBaseClass.OBJECT_LINK_NUMBER:
+                            ret.Add(new LSL_Integer(obj.LinkNum));
+                            break;
+                        case ScriptBaseClass.OBJECT_SCALE:
+                            ret.Add(new LSL_Vector(obj.Scale));
+                            break;
+                        case ScriptBaseClass.OBJECT_TEXT_COLOR:
+                            Color4 textColor = obj.GetTextColor();
+                            ret.Add(new LSL_Vector(textColor.R, textColor.G, textColor.B));
+                            break;
+                        case ScriptBaseClass.OBJECT_TEXT_ALPHA:
+                            ret.Add(new LSL_Float(obj.GetTextAlpha()));
+                            break;
+                        case ScriptBaseClass.OBJECT_PERMS:
+                            sog = obj.ParentGroup;
+                            if(sog is null || sog.IsDeleted)
+                            {
+                                ret.Add(LSL_Integer.Zero);
+                                ret.Add(LSL_Integer.Zero);
+                                ret.Add(LSL_Integer.Zero);
+                                ret.Add(LSL_Integer.Zero);
+                                ret.Add(LSL_Integer.Zero);
+                            }
+                            else
+                            {
+                                root = sog.RootPart;
+                                int baseperm = PermissionMaskToLSLPerm(root.BaseMask);
+                                ret.Add(new LSL_Integer(baseperm));
+                                int ownerperm = PermissionMaskToLSLPerm(root.OwnerMask);
+                                ret.Add(new LSL_Integer(ownerperm));
+                                int groupperm = PermissionMaskToLSLPerm(root.GroupMask);
+                                ret.Add(new LSL_Integer(groupperm));
+                                int everyperm = PermissionMaskToLSLPerm(root.EveryoneMask);
+                                ret.Add(new LSL_Integer(everyperm));
+                                int nextperm = PermissionMaskToLSLPerm(root.NextOwnerMask);
+                                ret.Add(new LSL_Integer(nextperm));
+                            }
+                            break;
+                        case ScriptBaseClass.OBJECT_LOCKED:
+                            if(obj.ParentGroup is null || obj.ParentGroup.IsDeleted)
+                                ret.Add(LSL_Integer.Zero);
+                            else
+                            {
+                                uint perms = obj.ParentGroup.EffectiveOwnerPerms;
+                                //const uint mask = (uint)(PermissionMask.Move | PermissionMask.Modify);
+                                const uint mask = (uint)(PermissionMask.Move);
+                                perms &= mask;
+                                ret.Add(perms == 0 ? LSL_Integer.One : LSL_Integer.Zero);
+                            }
+                            break;
+                        case ScriptBaseClass.OBJECT_VOLUME_DETECT:
+                            bool vdtc = !obj.ParentGroup.IsDeleted && obj.ParentGroup.IsVolumeDetect;
+                            ret.Add(vdtc ? LSL_Integer.One : LSL_Integer.Zero);
                             break;
                         default:
                             // Invalid or unhandled constant.
@@ -14883,18 +15671,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             string text = command + ": " + message;
             if (text.Length > 1023)
-            {
-                text = text.Substring(0, 1023);
-            }
+                text = text[..1023];
 
             World.SimChat(Utils.StringToBytes(text), ChatTypeEnum.DebugChannel, ScriptBaseClass.DEBUG_CHANNEL,
                 m_host.ParentGroup.RootPart.AbsolutePosition, m_host.Name, m_host.UUID, false);
 
             IWorldComm wComm = m_ScriptEngine.World.RequestModuleInterface<IWorldComm>();
-            if (wComm != null)
-            {
-                wComm.DeliverMessage(ChatTypeEnum.Shout, ScriptBaseClass.DEBUG_CHANNEL, m_host.Name, m_host.UUID, text);
-            }
+            wComm?.DeliverMessage(ChatTypeEnum.Shout, ScriptBaseClass.DEBUG_CHANNEL, m_host.Name, m_host.UUID, text);
             Sleep(1000);
         }
 
@@ -14948,22 +15731,18 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             World.AssetService.Get(assetID.ToString(), this,
                 delegate(string i, object sender, AssetBase a)
                 {
-                    UUID uuid = UUID.Zero;
-                    UUID.TryParse(i, out uuid);
+                    _ = UUID.TryParse(i, out UUID uuid);
                     cb(uuid, a);
                 });
         }
 
         public LSL_Key llGetNumberOfNotecardLines(string name)
         {
-
-            UUID assetID = UUID.Zero;
-
-            if (!UUID.TryParse(name, out assetID))
+            if (!UUID.TryParse(name, out UUID assetID))
             {
                 TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name);
 
-                if (item != null && item.Type == 7)
+                if (item is not null && item.Type == 7)
                     assetID = item.AssetID;
             }
 
@@ -14981,7 +15760,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return ftid;
             }
 
-            Action<string> act = eventID =>
+            void act(string eventID)
             {
                 if (NotecardCache.IsCached(assetID))
                 {
@@ -14990,7 +15769,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 }
 
                 AssetBase a = World.AssetService.Get(assetID.ToString());
-                if (a == null || a.Type != 7)
+                if (a is null || a.Type != 7)
                 {
                     m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, string.Empty);
                     return;
@@ -14998,19 +15777,43 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 NotecardCache.Cache(assetID, a.Data);
                 m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, NotecardCache.GetLines(assetID).ToString());
-             };
+            }
 
             UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
             ScriptSleep(m_sleepMsOnGetNumberOfNotecardLines);
             return tid.ToString();
         }
 
+        public LSL_String llGetNotecardLineSync(string name, int line)
+        {
+            if (line < 0)
+                return ScriptBaseClass.NAK;
+
+            if (!UUID.TryParse(name, out UUID assetID))
+            {
+                TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name, 7);
+
+                if (item is null)
+                {
+                    Error("llGetNotecardLineSync", "Can't find notecard '" + name + "'");
+                    return ScriptBaseClass.NAK;
+                }
+                assetID = item.AssetID;
+            }
+
+            if (NotecardCache.IsCached(assetID))
+            {
+                return NotecardCache.GetllLine(assetID, line, m_notecardLineReadCharsMax);
+            }
+            else
+            {
+                return ScriptBaseClass.NAK;
+            }
+        }
+
         public LSL_Key llGetNotecardLine(string name, int line)
         {
-
-            UUID assetID = UUID.Zero;
-
-            if (!UUID.TryParse(name, out assetID))
+            if (!UUID.TryParse(name, out UUID assetID))
             {
                 TaskInventoryItem item = m_host.Inventory.GetInventoryItem(name);
 
@@ -15034,7 +15837,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return eid;
             }
 
-            Action<string> act = eventID =>
+            void act(string eventID)
             {
                 if (NotecardCache.IsCached(assetID))
                 {
@@ -15052,7 +15855,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 NotecardCache.Cache(assetID, a.Data);
                 m_AsyncCommands.DataserverPlugin.DataserverReply(
                    eventID, NotecardCache.GetLine(assetID, line, m_notecardLineReadCharsMax));
-            };
+            }
 
             UUID tid = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
             ScriptSleep(m_sleepMsOnGetNotecardLine);
@@ -15061,10 +15864,19 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void SetPrimitiveParamsEx(LSL_Key prim, LSL_List rules, string originFunc)
         {
-            if (!UUID.TryParse(prim, out UUID id))
+            if (!UUID.TryParse(prim, out UUID id) || id.IsZero())
                 return;
+
             SceneObjectPart obj = World.GetSceneObjectPart(id);
-            if (obj == null || obj.OwnerID != m_host.OwnerID)
+            if (obj == null)
+                return;
+
+            SceneObjectGroup sog = obj.ParentGroup;
+            if (sog == null || sog.IsDeleted)
+                return;
+
+            SceneObjectPart objRoot = sog.RootPart;
+            if (objRoot == null || objRoot.OwnerID.NotEqual(m_host.OwnerID) || (objRoot.OwnerMask & (uint)PermissionMask.Modify) == 0)
                 return;
 
             uint rulesParsed = 0;
@@ -15075,7 +15887,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 int linknumber;
                 try
                 {
-                    linknumber = remaining.GetLSLIntegerItem(0);
+                    linknumber = remaining.GetIntegerItem(0);
                 }
                 catch (InvalidCastException)
                 {
@@ -15090,8 +15902,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 rules = remaining.GetSublist(1, -1);
                 foreach (ISceneEntity entity in entities)
                 {
-                    if (entity is SceneObjectPart)
-                        remaining = SetPrimParams((SceneObjectPart)entity, rules, originFunc, ref rulesParsed);
+                    if (entity is SceneObjectPart sop)
+                        remaining = SetPrimParams(sop, rules, originFunc, ref rulesParsed);
                     else
                         remaining = SetAgentParams((ScenePresence)entity, rules, originFunc, ref rulesParsed);
                 }
@@ -15100,13 +15912,21 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List GetPrimitiveParamsEx(LSL_Key prim, LSL_List rules)
         {
-            LSL_List result = new LSL_List();
+            LSL_List result = new();
 
             if (!UUID.TryParse(prim, out UUID id))
                 return result;
 
             SceneObjectPart obj = World.GetSceneObjectPart(id);
-            if (obj == null || obj.OwnerID != m_host.OwnerID)
+            if (obj is null)
+                return result;
+
+            SceneObjectGroup sog = obj.ParentGroup;
+            if (sog is null || sog.IsDeleted)
+                return result;
+
+            SceneObjectPart objRoot = sog.RootPart;
+            if (objRoot is null || objRoot.OwnerID.NotEqual(m_host.OwnerID) || (objRoot.OwnerMask & (uint)PermissionMask.Modify) == 0)
                 return result;
 
             LSL_List remaining = GetPrimParams(obj, rules, ref result);
@@ -15116,7 +15936,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 int linknumber;
                 try
                 {
-                    linknumber = remaining.GetLSLIntegerItem(0);
+                    linknumber = remaining.GetIntegerItem(0);
                 }
                 catch (InvalidCastException)
                 {
@@ -15131,8 +15951,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 rules = remaining.GetSublist(1, -1);
                 foreach (ISceneEntity entity in entities)
                 {
-                    if (entity is SceneObjectPart)
-                        remaining = GetPrimParams((SceneObjectPart)entity, rules, ref result);
+                    if (entity is SceneObjectPart sop)
+                        remaining = GetPrimParams(sop, rules, ref result);
                     else
                         remaining = GetPrimParams((ScenePresence)entity, rules, ref result);
                 }
@@ -15161,12 +15981,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return GetNumberOfSides(parts[0]);
         }
 
-        private string Name2Username(string name)
+        private static string Name2Username(string name)
         {
-            string[] parts = name.Split(new char[] {' '});
+            string[] parts = name.Split();
             if (parts.Length < 2)
                 return name.ToLower();
-            if (parts[1] == "Resident")
+            if (parts[1].Equals("Resident"))
                 return parts[0].ToLower();
 
             return name.Replace(" ", ".").ToLower();
@@ -15191,7 +16011,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return ftid;
             }
 
-            Action<string> act = eventID =>
+            void act(string eventID)
             {
                 string name = String.Empty;
                 ScenePresence presence = World.GetScenePresence(key);
@@ -15199,20 +16019,20 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 {
                     name = presence.Name;
                 }
-                else if (World.TryGetSceneObjectPart(key, out SceneObjectPart sop ) && sop != null)
+                else if (World.TryGetSceneObjectPart(key, out SceneObjectPart sop))
                 {
                     name = sop.Name;
                 }
                 else
                 {
                     UserAccount account = m_userAccountService.GetUserAccount(RegionScopeID, key);
-                    if(account != null)
+                    if (account != null)
                     {
                         name = account.FirstName + " " + account.LastName;
                     }
                 }
                 m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, Name2Username(name));
-            };
+            }
 
             UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
             ScriptSleep(m_sleepMsOnRequestAgentData);
@@ -15221,7 +16041,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_String llGetDisplayName(LSL_Key id)
         {
-            if (UUID.TryParse(id, out UUID key) && !key.IsZero())
+            if (UUID.TryParse(id, out UUID key) && key.IsNotZero())
             {
                 ScenePresence presence = World.GetScenePresence(key);
                 if (presence != null)
@@ -15229,7 +16049,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     return presence.Name;
                 }
             }
-            return String.Empty;
+            return LSL_String.Empty;
         }
 
         public LSL_Key llRequestDisplayName(LSL_Key id)
@@ -15246,28 +16066,28 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return ftid;
             }
 
-            Action<string> act = eventID =>
+            void act(string eventID)
             {
-                string name = String.Empty;
+                string name = string.Empty;
                 ScenePresence presence = World.GetScenePresence(key);
-                if (presence != null)
+                if (presence is not null)
                 {
                     name = presence.Name;
                 }
-                else if (World.TryGetSceneObjectPart(key, out SceneObjectPart sop) && sop != null)
+                else if (World.TryGetSceneObjectPart(key, out SceneObjectPart sop))
                 {
                     name = sop.Name;
                 }
                 else
                 {
                     UserAccount account = m_userAccountService.GetUserAccount(RegionScopeID, key);
-                    if (account != null)
+                    if (account is not null)
                     {
                         name = account.FirstName + " " + account.LastName;
                     }
                 }
                 m_AsyncCommands.DataserverPlugin.DataserverReply(eventID, name);
-            };
+            }
 
             UUID rq = m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
             return rq.ToString();
@@ -15280,7 +16100,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             public Vector3 p3;
         }
 
-        private bool InBoundingBox(ScenePresence avatar, Vector3 point)
+        private static bool InBoundingBox(ScenePresence avatar, Vector3 point)
         {
             float height = avatar.Appearance.AvatarHeight;
             Vector3 b1 = avatar.AbsolutePosition + new Vector3(-0.22f, -0.22f, -height/2);
@@ -15295,14 +16115,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         private ContactResult[] AvatarIntersection(Vector3 rayStart, Vector3 rayEnd, bool skipPhys)
         {
-            List<ContactResult> contacts = new List<ContactResult>();
+            List<ContactResult> contacts = new();
 
             Vector3 ab = rayEnd - rayStart;
             float ablen = ab.Length();
 
             World.ForEachScenePresence(delegate(ScenePresence sp)
             {
-                if(skipPhys && sp.PhysicsActor != null)
+                if(skipPhys && sp.PhysicsActor is not null)
                     return;
 
                 Vector3 ac = sp.AbsolutePosition - rayStart;
@@ -15323,7 +16143,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 if (!InBoundingBox(sp, p))
                     return;
 
-                ContactResult result = new ContactResult
+                ContactResult result = new()
                 {
                     ConsumerID = sp.LocalId,
                     Depth = Vector3.Distance(rayStart, p),
@@ -15339,10 +16159,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         private ContactResult[] ObjectIntersection(Vector3 rayStart, Vector3 rayEnd, bool includePhysical, bool includeNonPhysical, bool includePhantom)
         {
-            Ray ray = new Ray(rayStart, Vector3.Normalize(rayEnd - rayStart));
-            List<ContactResult> contacts = new List<ContactResult>();
-
             Vector3 ab = rayEnd - rayStart;
+            Ray ray = new(rayStart, Vector3.Normalize(ref ab));
+            List<ContactResult> contacts = new();
 
             World.ForEachSOG(delegate(SceneObjectGroup group)
             {
@@ -15387,9 +16206,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     radius = Math.Abs(maxY);
                 if (Math.Abs(maxZ) > radius)
                     radius = Math.Abs(maxZ);
-                radius = radius*1.413f;
+                radius *= 1.413f;
                 Vector3 ac = group.AbsolutePosition - rayStart;
-//                Vector3 bc = group.AbsolutePosition - rayEnd;
 
                 double d = Math.Abs(Vector3.Mag(Vector3.Cross(ab, ac)) / Vector3.Distance(rayStart, rayEnd));
 
@@ -15402,7 +16220,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 if (d2 > 0)
                     return;
 
-                ray = new Ray(rayStart, Vector3.Normalize(rayEnd - rayStart));
+                ray = new Ray(rayStart, Vector3.Normalize(ref ab));
                 EntityIntersection intersection = group.TestIntersection(ray, true, false);
                 // Miss.
                 if (!intersection.HitTF)
@@ -15416,7 +16234,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     intersection.ipoint.Z >= b1.Z && intersection.ipoint.Z <= b2.Z))
                     return;
 
-                ContactResult result = new ContactResult
+                ContactResult result = new()
                 {
                     ConsumerID = group.LocalId,
                     //Depth = intersection.distance;
@@ -15433,24 +16251,22 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         private ContactResult? GroundIntersection(Vector3 rayStart, Vector3 rayEnd)
         {
-            double[,] heightfield = World.Heightmap.GetDoubles();
-            List<ContactResult> contacts = new List<ContactResult>();
+            TerrainData heightfield = World.Heightmap.GetTerrainData();
+            List<ContactResult> contacts = [];
 
-            double min = 2048.0;
-            double max = 0.0;
+            float min = float.MaxValue;
+            float max = float.MinValue;
 
             // Find the min and max of the heightfield
             for (int x = 0 ; x < World.Heightmap.Width ; x++)
             {
                 for (int y = 0 ; y < World.Heightmap.Height ; y++)
-                {
-                    if (heightfield[x, y] > max)
-                        max = heightfield[x, y];
-                    if (heightfield[x, y] < min)
-                        min = heightfield[x, y];
+                { 
+                    float h =  World.Heightmap[x, y];
+                    if (h > max) max = h;
+                    if (h < min) min = h;
                 }
             }
-
 
             // A ray extends past rayEnd, but doesn't go back before
             // rayStart. If the start is above the highest point of the ground
@@ -15462,28 +16278,32 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (rayStart.Z < min && rayEnd.Z <= rayStart.Z)
                 return null;
 
-            List<Tri> trilist = new List<Tri>();
+            List<Tri> trilist = [];
 
             // Create our triangle list
-            for (int x = 1 ; x < World.Heightmap.Width ; x++)
+            for (int x = 1 ; x < heightfield.SizeX ; x++)
             {
-                for (int y = 1 ; y < World.Heightmap.Height ; y++)
+                for (int y = 1 ; y < heightfield.SizeY ; y++)
                 {
-                    Tri t1 = new Tri();
-                    Tri t2 = new Tri();
 
-                    Vector3 p1 = new Vector3(x-1, y-1, (float)heightfield[x-1, y-1]);
-                    Vector3 p2 = new Vector3(x, y-1, (float)heightfield[x, y-1]);
-                    Vector3 p3 = new Vector3(x, y, (float)heightfield[x, y]);
-                    Vector3 p4 = new Vector3(x-1, y, (float)heightfield[x-1, y]);
+                    Vector3 p1 = new(x-1, y-1, heightfield[x-1, y-1]);
+                    Vector3 p2 = new(x, y-1, heightfield[x, y-1]);
+                    Vector3 p3 = new(x, y, heightfield[x, y]);
+                    Vector3 p4 = new(x-1, y, heightfield[x-1, y]);
 
-                    t1.p1 = p1;
-                    t1.p2 = p2;
-                    t1.p3 = p3;
+                    Tri t1 = new()
+                    {
+                        p1 = p1,
+                        p2 = p2,
+                        p3 = p3
+                    };
 
-                    t2.p1 = p3;
-                    t2.p2 = p4;
-                    t2.p3 = p1;
+                    Tri t2 = new()
+                    {
+                        p1 = p3,
+                        p2 = p4,
+                        p3 = p1
+                    };
 
                     trilist.Add(t1);
                     trilist.Add(t2);
@@ -15504,22 +16324,22 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     continue;
 
                 Vector3 w0 = rayStart - t.p1;
-                double a = -Vector3.Dot(n, w0);
-                double b = Vector3.Dot(n, rayDirection);
+                float a = -Vector3.Dot(n, w0);
+                float b = Vector3.Dot(n, rayDirection);
 
                 // Not intersecting the plane, or in plane (same thing)
                 // Ignoring this MAY cause the ground to not be detected
                 // sometimes
-                if (Math.Abs(b) < 0.000001)
+                if (MathF.Abs(b) < 0.000001)
                     continue;
 
-                double r = a / b;
+                float r = a / b;
 
                 // ray points away from plane
                 if (r < 0.0)
                     continue;
 
-                Vector3 ip = rayStart + Vector3.Multiply(rayDirection, (float)r);
+                Vector3 ip = rayStart + Vector3.Multiply(rayDirection, r);
 
                 float uu = Vector3.Dot(u, u);
                 float uv = Vector3.Dot(u, v);
@@ -15537,7 +16357,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     continue;
 
                 // Add contact point
-                ContactResult result = new ContactResult
+                ContactResult result = new()
                 {
                     ConsumerID = 0,
                     Depth = Vector3.Distance(rayStart, ip),
@@ -15582,7 +16402,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_List llCastRay(LSL_Vector start, LSL_Vector end, LSL_List options)
         {
-            LSL_List list = new LSL_List();
+            LSL_List list = new();
 
             Vector3 rayStart = start;
             Vector3 rayEnd = end;
@@ -15591,7 +16411,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             float dist = dir.LengthSquared();
             if (dist < 1e-6)
             {
-                list.Add(new LSL_Integer(0));
+                list.Add(LSL_Integer.Zero);
                 return list;
             }
 
@@ -15602,33 +16422,33 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             for (int i = 0; i < options.Length; i += 2)
             {
-                if (options.GetLSLIntegerItem(i) == ScriptBaseClass.RC_MAX_HITS)
-                    count = options.GetLSLIntegerItem(i + 1);
-                else if (options.GetLSLIntegerItem(i) == ScriptBaseClass.RC_DETECT_PHANTOM)
-                    detectPhantom = (options.GetLSLIntegerItem(i + 1) > 0);
-                else if (options.GetLSLIntegerItem(i) == ScriptBaseClass.RC_DATA_FLAGS)
-                    dataFlags = options.GetLSLIntegerItem(i + 1);
-                else if (options.GetLSLIntegerItem(i) == ScriptBaseClass.RC_REJECT_TYPES)
-                    rejectTypes = options.GetLSLIntegerItem(i + 1);
+                if (options.GetIntegerItem(i) == ScriptBaseClass.RC_MAX_HITS)
+                    count = options.GetIntegerItem(i + 1);
+                else if (options.GetIntegerItem(i) == ScriptBaseClass.RC_DETECT_PHANTOM)
+                    detectPhantom = (options.GetIntegerItem(i + 1) > 0);
+                else if (options.GetIntegerItem(i) == ScriptBaseClass.RC_DATA_FLAGS)
+                    dataFlags = options.GetIntegerItem(i + 1);
+                else if (options.GetIntegerItem(i) == ScriptBaseClass.RC_REJECT_TYPES)
+                    rejectTypes = options.GetIntegerItem(i + 1);
             }
 
             if (count > 16)
                 count = 16;
 
-            List<ContactResult> results = new List<ContactResult>();
+            List<ContactResult> results = new();
 
-            bool checkTerrain = !((rejectTypes & ScriptBaseClass.RC_REJECT_LAND) == ScriptBaseClass.RC_REJECT_LAND);
-            bool checkAgents = !((rejectTypes & ScriptBaseClass.RC_REJECT_AGENTS) == ScriptBaseClass.RC_REJECT_AGENTS);
-            bool checkNonPhysical = !((rejectTypes & ScriptBaseClass.RC_REJECT_NONPHYSICAL) == ScriptBaseClass.RC_REJECT_NONPHYSICAL);
-            bool checkPhysical = !((rejectTypes & ScriptBaseClass.RC_REJECT_PHYSICAL) == ScriptBaseClass.RC_REJECT_PHYSICAL);
-            bool rejectHost = ((rejectTypes & ScriptBaseClass.RC_REJECT_HOST) != 0);
-            bool rejectHostGroup = ((rejectTypes & ScriptBaseClass.RC_REJECT_HOSTGROUP) != 0);
+            bool checkTerrain = (rejectTypes & ScriptBaseClass.RC_REJECT_LAND) == 0;
+            bool checkAgents = (rejectTypes & ScriptBaseClass.RC_REJECT_AGENTS) == 0;
+            bool checkNonPhysical = (rejectTypes & ScriptBaseClass.RC_REJECT_NONPHYSICAL) == 0;
+            bool checkPhysical = (rejectTypes & ScriptBaseClass.RC_REJECT_PHYSICAL) == 0;
+            bool rejectHost = (rejectTypes & ScriptBaseClass.RC_REJECT_HOST) != 0;
+            bool rejectHostGroup = (rejectTypes & ScriptBaseClass.RC_REJECT_HOSTGROUP) != 0;
 
             if (World.SupportsRayCastFiltered())
             {
-                RayFilterFlags rayfilter = RayFilterFlags.BackFaceCull;
+                RayFilterFlags rayfilter = 0;
                 if (checkTerrain)
-                    rayfilter |= RayFilterFlags.land;
+                    rayfilter = RayFilterFlags.land;
                 if (checkAgents)
                     rayfilter |= RayFilterFlags.agent;
                 if (checkPhysical)
@@ -15640,28 +16460,22 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 if(rayfilter == 0)
                 {
-                    list.Add(new LSL_Integer(0));
+                    list.Add(LSL_Integer.Zero);
                     return list;
                 }
 
+                rayfilter |= RayFilterFlags.BackFaceCull;
+
+                dist = (float)Math.Sqrt(dist);
+                Vector3 direction = dir * (1.0f / dist);
+
                 // get some more contacts to sort ???
-                int physcount = 4 * count;
-                if (physcount > 20)
-                    physcount = 20;
+                object physresults = World.RayCastFiltered(rayStart, direction, dist, 2 * count, rayfilter);
 
-                Vector3 direction = dir * (1 / dist);
-
-                object physresults;
-                physresults = World.RayCastFiltered(rayStart, direction, dist, physcount, rayfilter);
-
-                if (physresults == null)
+                if (physresults != null)
                 {
-//                    list.Add(new LSL_Integer(-3)); // timeout error
-//                    return list;
-                    results = new List<ContactResult>();
-                }
-                else
                     results = (List<ContactResult>)physresults;
+                }
 
                 // for now physics doesn't detect sitted avatars so do it outside physics
                 if (checkAgents)
@@ -15760,7 +16574,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     if (rejectHostGroup && part.ParentGroup == thisgrp)
                         continue;
 
-                    if ((dataFlags & ScriptBaseClass.RC_GET_ROOT_KEY) == ScriptBaseClass.RC_GET_ROOT_KEY)
+                    if ((dataFlags & ScriptBaseClass.RC_GET_ROOT_KEY) != 0)
                         itemID = part.ParentGroup.UUID;
                     else
                         itemID = part.UUID;
@@ -15778,10 +16592,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 list.Add(new LSL_String(itemID.ToString()));
                 list.Add(new LSL_String(result.Pos.ToString()));
 
-                if ((dataFlags & ScriptBaseClass.RC_GET_LINK_NUM) == ScriptBaseClass.RC_GET_LINK_NUM)
+                if ((dataFlags & ScriptBaseClass.RC_GET_LINK_NUM) != 0)
                     list.Add(new LSL_Integer(linkNum));
 
-                if ((dataFlags & ScriptBaseClass.RC_GET_NORMAL) == ScriptBaseClass.RC_GET_NORMAL)
+                if ((dataFlags & ScriptBaseClass.RC_GET_NORMAL) != 0)
                     list.Add(new LSL_Vector(result.Normal));
 
                 values++;
@@ -15806,11 +16620,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// </summary>
         public LSL_List llCastRayV3(LSL_Vector start, LSL_Vector end, LSL_List options)
         {
-            LSL_List result = new LSL_List();
+            LSL_List result = new();
 
             // Prepare throttle data
             int calledMs = Environment.TickCount;
-            Stopwatch stopWatch = new Stopwatch();
+            Stopwatch stopWatch = new();
             stopWatch.Start();
             UUID regionId = World.RegionInfo.RegionID;
             UUID userId = UUID.Zero;
@@ -15842,10 +16656,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     if (m_castRayCalls[i].CalledMs < fromCalledMs)
                         m_castRayCalls.RemoveAt(i);
                     // Use current region (in multi-region sims)
-                    else if (m_castRayCalls[i].RegionId == regionId)
+                    else if (m_castRayCalls[i].RegionId.Equals(regionId))
                     {
                         // Reduce available time with recent calls
-                        if (m_castRayCalls[i].UserId == userId)
+                        if (m_castRayCalls[i].UserId.Equals(userId))
                             msAvailable -= m_castRayCalls[i].UsedMs;
                     }
                 }
@@ -15859,7 +16673,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
 
             // Initialize
-            List<RayHit> rayHits = new List<RayHit>();
+            List<RayHit> rayHits = new();
             float tol = m_floatToleranceInCastRay;
             Vector3 pos1Ray = start;
             Vector3 pos2Ray = end;
@@ -15871,14 +16685,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             bool notdetectPhantom = true;
             for (int i = 0; i < options.Length; i += 2)
             {
-                if (options.GetLSLIntegerItem(i) == ScriptBaseClass.RC_REJECT_TYPES)
-                    rejectTypes = options.GetLSLIntegerItem(i + 1);
-                else if (options.GetLSLIntegerItem(i) == ScriptBaseClass.RC_DATA_FLAGS)
-                    dataFlags = options.GetLSLIntegerItem(i + 1);
-                else if (options.GetLSLIntegerItem(i) == ScriptBaseClass.RC_MAX_HITS)
-                    maxHits = options.GetLSLIntegerItem(i + 1);
-                else if (options.GetLSLIntegerItem(i) == ScriptBaseClass.RC_DETECT_PHANTOM)
-                    notdetectPhantom = (options.GetLSLIntegerItem(i + 1) == 0);
+                if (options.GetIntegerItem(i) == ScriptBaseClass.RC_REJECT_TYPES)
+                    rejectTypes = options.GetIntegerItem(i + 1);
+                else if (options.GetIntegerItem(i) == ScriptBaseClass.RC_DATA_FLAGS)
+                    dataFlags = options.GetIntegerItem(i + 1);
+                else if (options.GetIntegerItem(i) == ScriptBaseClass.RC_MAX_HITS)
+                    maxHits = options.GetIntegerItem(i + 1);
+                else if (options.GetIntegerItem(i) == ScriptBaseClass.RC_DETECT_PHANTOM)
+                    notdetectPhantom = (options.GetIntegerItem(i + 1) == 0);
             }
             if (maxHits > m_maxHitsInCastRay)
                 maxHits = m_maxHitsInCastRay;
@@ -15953,14 +16767,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         Vector3 pos2RayProj = ((pos2Ray - posPart) * rotPartInv) / scalePart;
 
                         // Filter parts by shape bounding boxes
-                        Vector3 shapeBoxMax = new Vector3(0.5f, 0.5f, 0.5f);
+                        Vector3 shapeBoxMax = new(0.5f, 0.5f, 0.5f);
                         if (!part.Shape.SculptEntry)
-                            shapeBoxMax = shapeBoxMax * (new Vector3(m_primSafetyCoeffX, m_primSafetyCoeffY, m_primSafetyCoeffZ));
-                        shapeBoxMax = shapeBoxMax + (new Vector3(tol, tol, tol));
+                            shapeBoxMax *=  new Vector3(m_primSafetyCoeffX, m_primSafetyCoeffY, m_primSafetyCoeffZ);
+                        shapeBoxMax += new Vector3(tol, tol, tol);
                         if (RayIntersectsShapeBox(pos1RayProj, pos2RayProj, shapeBoxMax))
                         {
                             // Prepare data needed to check for ray hits
-                            RayTrans rayTrans = new RayTrans
+                            RayTrans rayTrans = new()
                             {
                                 PartId = part.UUID,
                                 GroupId = part.ParentGroup.UUID,
@@ -16010,7 +16824,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 // When part is mesh, get mesh
                                 if (omvPrim.Sculpt != null && omvPrim.Sculpt.Type == SculptType.Mesh && sculptAsset != null)
                                 {
-                                    AssetMesh meshAsset = new AssetMesh(omvPrim.Sculpt.SculptTexture, sculptAsset);
+                                    AssetMesh meshAsset = new(omvPrim.Sculpt.SculptTexture, sculptAsset);
                                     FacetedMesh.TryDecodeFromAsset(omvPrim, meshAsset, m_meshLodInCastRay, out mesh);
                                     meshAsset = null;
                                 }
@@ -16076,17 +16890,17 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         Vector3 posPart = sp.AbsolutePosition;
                         Quaternion rotPart = sp.GetWorldRotation();
                         Quaternion rotPartInv = Quaternion.Inverse(rotPart);
-                        posPart = posPart + (lower + upper) * 0.5f * rotPart;
+                        posPart += (lower + upper) * 0.5f * rotPart;
                         // Project ray
                         Vector3 pos1RayProj = ((pos1Ray - posPart) * rotPartInv) / scalePart;
                         Vector3 pos2RayProj = ((pos2Ray - posPart) * rotPartInv) / scalePart;
 
                         // Filter avatars by shape bounding boxes
-                        Vector3 shapeBoxMax = new Vector3(0.5f + tol, 0.5f + tol, 0.5f + tol);
+                        Vector3 shapeBoxMax = new(0.5f + tol, 0.5f + tol, 0.5f + tol);
                         if (RayIntersectsShapeBox(pos1RayProj, pos2RayProj, shapeBoxMax))
                         {
                             // Prepare data needed to check for ray hits
-                            RayTrans rayTrans = new RayTrans
+                            RayTrans rayTrans = new()
                             {
                                 PartId = sp.UUID,
                                 GroupId = sp.ParentPart != null ? sp.ParentPart.ParentGroup.UUID : sp.UUID,
@@ -16152,7 +16966,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 if ((pos1Ray.Z >= lower.Z || pos2Ray.Z >= lower.Z) && (pos1Ray.Z <= upper.Z || pos2Ray.Z <= upper.Z))
                 {
                     // Prepare data needed to check for ray hits
-                    RayTrans rayTrans = new RayTrans
+                    RayTrans rayTrans = new()
                     {
                         PartId = UUID.Zero,
                         GroupId = UUID.Zero,
@@ -16189,7 +17003,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 if (maxHitsPerType < m_maxHitsInCastRay)
                 {
                     // Find excess hits
-                    Hashtable hits = new Hashtable();
+                    Hashtable hits = new();
                     for (int i = rayHits.Count - 1; i >= 0; i--)
                     {
                         if (t == 0)
@@ -16243,7 +17057,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             stopWatch.Stop();
             lock (m_castRayCalls)
             {
-                CastRayCall castRayCall = new CastRayCall
+                CastRayCall castRayCall = new()
                 {
                     RegionId = regionId,
                     UserId = userId,
@@ -16313,9 +17127,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return false;
 
             // Check if ray intersect any bounding box side
-            int sign = 0;
-            float dist = 0.0f;
-            Vector3 posProj = Vector3.Zero;
+            int sign;
+            float dist;
+            Vector3 posProj;
             Vector3 vecRayProj = pos2RayProj - pos1RayProj;
 
             // Check both X sides unless ray is parallell to them
@@ -16369,7 +17183,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 {
                     for (int i = 0; i < face.Indices.Count; i += 3)
                     {
-                        Tri triangle = new Tri
+                        Tri triangle = new()
                         {
                             p1 = face.Vertices[face.Indices[i]].Position,
                             p2 = face.Vertices[face.Indices[i + 1]].Position,
@@ -16406,7 +17220,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                 // Transform hit and normal to region coordinate system
                 Vector3 posHit = rayTrans.PositionPart + (posHitProj * rayTrans.ScalePart) * rayTrans.RotationPart;
-                Vector3 normal = Vector3.Normalize((normalProj * rayTrans.ScalePart) * rayTrans.RotationPart);
+
+                Vector3 normal = (normalProj * rayTrans.ScalePart) * rayTrans.RotationPart;
+                normal.Normalize();
 
                 // Remove duplicate hits at triangle intersections
                 float distance = Vector3.Distance(rayTrans.Position1Ray, posHit);
@@ -16419,7 +17235,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 }
 
                 // Build result data set
-                RayHit rayHit = new RayHit
+                RayHit rayHit = new()
                 {
                     PartId = rayTrans.PartId,
                     GroupId = rayTrans.GroupId,
@@ -16502,7 +17318,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             float zUpper = float.MinValue;
 
             // Initialize Tri (triangle) List
-            List<Tri> triangles = new List<Tri>();
+            List<Tri> triangles = new();
 
             // Set parsing lane direction to major ray X-Y axis
             Vector3 vec = posEnd - posStart;
@@ -16512,10 +17328,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             if (yAbs > xAbs)
             {
                 bigX = false;
-                vec = vec / yAbs;
+                vec /= yAbs;
             }
             else if (xAbs > yAbs || xAbs > 0.0f)
-                vec = vec / xAbs;
+                vec /= xAbs;
             else
                 vec = new Vector3(1.0f, 1.0f, 0.0f);
 
@@ -16525,12 +17341,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 Vector3 posTemp = posStart;
                 posStart = posEnd;
                 posEnd = posTemp;
-                vec = vec * -1.0f;
+                vec *= -1.0f;
             }
 
             // First 1x1 rectangle under ray
-            float xFloorOld = 0.0f;
-            float yFloorOld = 0.0f;
+            float xFloorOld;
+            float yFloorOld;
             Vector3 pos = posStart;
             float xFloor = (float)Math.Floor(pos.X);
             float yFloor = (float)Math.Floor(pos.Y);
@@ -16542,7 +17358,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 // Next 1x1 rectangle under ray
                 xFloorOld = xFloor;
                 yFloorOld = yFloor;
-                pos = pos + vec;
+                pos += vec;
 
                 // Clip position to 1x1 rectangle border
                 xFloor = (float)Math.Floor(pos.X);
@@ -16593,39 +17409,39 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             int yInt = (int)yPos;
 
             // Corner 1 of 1x1 rectangle
-            int x = Util.Clamp<int>(xInt+1, 0, World.Heightmap.Width - 1);
-            int y = Util.Clamp<int>(yInt+1, 0, World.Heightmap.Height - 1);
-            Vector3 pos1 = new Vector3(x, y, (float)World.Heightmap[x, y]);
+            int x = Math.Clamp(xInt+1, 0, World.Heightmap.Width - 1);
+            int y = Math.Clamp(yInt+1, 0, World.Heightmap.Height - 1);
+            Vector3 pos1 = new(x, y, (float)World.Heightmap[x, y]);
             // Adjust bounding box
             zLower = Math.Min(zLower, pos1.Z);
             zUpper = Math.Max(zUpper, pos1.Z);
 
             // Corner 2 of 1x1 rectangle
-            x = Util.Clamp<int>(xInt, 0, World.Heightmap.Width - 1);
-            y = Util.Clamp<int>(yInt+1, 0, World.Heightmap.Height - 1);
-            Vector3 pos2 = new Vector3(x, y, (float)World.Heightmap[x, y]);
+            x = Math.Clamp(xInt, 0, World.Heightmap.Width - 1);
+            y = Math.Clamp(yInt+1, 0, World.Heightmap.Height - 1);
+            Vector3 pos2 = new(x, y, (float)World.Heightmap[x, y]);
             // Adjust bounding box
             zLower = Math.Min(zLower, pos2.Z);
             zUpper = Math.Max(zUpper, pos2.Z);
 
             // Corner 3 of 1x1 rectangle
-            x = Util.Clamp<int>(xInt, 0, World.Heightmap.Width - 1);
-            y = Util.Clamp<int>(yInt, 0, World.Heightmap.Height - 1);
-            Vector3 pos3 = new Vector3(x, y, (float)World.Heightmap[x, y]);
+            x = Math.Clamp(xInt, 0, World.Heightmap.Width - 1);
+            y = Math.Clamp(yInt, 0, World.Heightmap.Height - 1);
+            Vector3 pos3 = new(x, y, (float)World.Heightmap[x, y]);
             // Adjust bounding box
             zLower = Math.Min(zLower, pos3.Z);
             zUpper = Math.Max(zUpper, pos3.Z);
 
             // Corner 4 of 1x1 rectangle
-            x = Util.Clamp<int>(xInt+1, 0, World.Heightmap.Width - 1);
-            y = Util.Clamp<int>(yInt, 0, World.Heightmap.Height - 1);
-            Vector3 pos4 = new Vector3(x, y, (float)World.Heightmap[x, y]);
+            x = Math.Clamp(xInt+1, 0, World.Heightmap.Width - 1);
+            y = Math.Clamp(yInt, 0, World.Heightmap.Height - 1);
+            Vector3 pos4 = new(x, y, (float)World.Heightmap[x, y]);
             // Adjust bounding box
             zLower = Math.Min(zLower, pos4.Z);
             zUpper = Math.Max(zUpper, pos4.Z);
 
             // Add triangle 1
-            Tri triangle1 = new Tri
+            Tri triangle1 = new()
             {
                 p1 = pos1,
                 p2 = pos2,
@@ -16634,7 +17450,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             triangles.Add(triangle1);
 
             // Add triangle 2
-            Tri triangle2 = new Tri
+            Tri triangle2 = new()
             {
                 p1 = pos3,
                 p2 = pos4,
@@ -16646,19 +17462,25 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         /// <summary>
         /// Helper to get link number for a UUID.
         /// </summary>
-        private int UUID2LinkNumber(SceneObjectPart part, UUID id)
+        private static int UUID2LinkNumber(SceneObjectPart part, UUID id)
         {
             SceneObjectGroup group = part.ParentGroup;
-            if (group != null)
+            if (group is not null)
             {
-                // Parse every link for UUID
-                int linkCount = group.PrimCount + group.GetSittingAvatarsCount();
-                for (int link = linkCount; link > 0; link--)
+                SceneObjectPart sop = group.GetPart(id);
+                if(sop is not null)
+                    return sop.LinkNum;
+
+                if(group.GetSittingAvatarsCount() > 0)
                 {
-                    ISceneEntity entity = GetLinkEntity(part, link);
-                    // Return link number if UUID match
-                    if (entity != null && entity.UUID == id)
-                        return link;
+                    List<ScenePresence> sps = group.GetSittingAvatars();
+                    int ln = group.PrimCount;
+                    foreach (ScenePresence sp in sps)
+                    {
+                        if(sp.UUID.Equals(id))
+                            return ln;
+                        ++ln;
+                    }
                 }
             }
             // Return link number 0 if no links or UUID matches
@@ -16667,26 +17489,23 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Integer llManageEstateAccess(int action, string avatar)
         {
-            EstateSettings estate = World.RegionInfo.EstateSettings;
-            bool isAccount = false;
-            bool isGroup = false;
+            if (!UUID.TryParse(avatar, out UUID id) || id.IsZero())
+                return 0;
 
+            EstateSettings estate = World.RegionInfo.EstateSettings;
             if (!estate.IsEstateOwner(m_host.OwnerID) || !estate.IsEstateManagerOrOwner(m_host.OwnerID))
                 return 0;
 
-            UUID id = new UUID();
-            if (!UUID.TryParse(avatar, out id))
-                return 0;
-
             UserAccount account = m_userAccountService.GetUserAccount(RegionScopeID, id);
-            isAccount = account != null ? true : false;
+            bool isAccount = account is not null;
+            bool isGroup = false;
             if (!isAccount)
             {
                 IGroupsModule groups = World.RequestModuleInterface<IGroupsModule>();
-                if (groups != null)
+                if (groups is not null)
                 {
                     GroupRecord group = groups.GetGroupRecord(id);
-                    isGroup = group != null ? true : false;
+                    isGroup = group is not null;
                     if (!isGroup)
                         return 0;
                 }
@@ -16718,8 +17537,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     break;
                 case ScriptBaseClass.ESTATE_ACCESS_BANNED_AGENT_ADD:
                     if (!isAccount) return 0;
+                    if(World.Permissions.IsAdministrator(id)) return 0;
                     if (estate.IsBanned(id, World.GetUserFlags(id))) return 1;
-                    EstateBan ban = new EstateBan
+                    EstateBan ban = new()
                     {
                         EstateID = estate.EstateID,
                         BannedUserID = id
@@ -16764,19 +17584,25 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             // This does nothing for LSO scripts in SL
         }
 
+        public void llSetSoundQueueing(int queue)
+        {
+            m_SoundModule?.SetSoundQueueing(m_host.UUID, queue == ScriptBaseClass.TRUE.value);
+        }
+
+        public void llLinkSetSoundQueueing(int linknumber, int queue)
+        {
+            if (m_SoundModule is not null)
+            {
+                foreach (SceneObjectPart sop in GetLinkParts(linknumber))
+                    m_SoundModule.SetSoundQueueing(sop.UUID, queue == ScriptBaseClass.TRUE.value);
+            }
+        }
+
         #region Not Implemented
         //
         // Listing the unimplemented lsl functions here, please move
         // them from this region as they are completed
         //
-
-        public void llSetSoundQueueing(int queue)
-        {
-
-            if (m_SoundModule != null)
-                m_SoundModule.SetSoundQueueing(m_host.UUID, queue == ScriptBaseClass.TRUE.value);
-        }
-
         public void llCollisionSprite(LSL_String impact_sprite)
         {
             // Viewer 2.0 broke this and it's likely LL has no intention
@@ -16785,7 +17611,6 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public void llGodLikeRezObject(string inventory, LSL_Vector pos)
         {
-
             if (!World.Permissions.IsGod(m_host.OwnerID))
                 NotImplemented("llGodLikeRezObject");
 
@@ -16796,7 +17621,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return;
             }
 
-            SceneObjectGroup group = null;
+            SceneObjectGroup group;
 
             try
             {
@@ -16819,7 +17644,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             group.ResetIDs();
 
-            Vector3 llpos = new Vector3((float)pos.x, (float)pos.y, (float)pos.z);
+            Vector3 llpos = new((float)pos.x, (float)pos.y, (float)pos.z);
             World.AddNewSceneObject(group, true, llpos, Quaternion.Identity, Vector3.Zero);
             group.CreateScriptInstances(0, true, World.DefaultScriptEngine, 3);
             group.ScheduleGroupForFullUpdate();
@@ -16833,7 +17658,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     "object_rez", new Object[] {
                     new LSL_String(
                     group.RootPart.UUID.ToString()) },
-                    new DetectParams[0]));
+                    Array.Empty<DetectParams>()));
         }
 
         public LSL_Key llTransferLindenDollars(LSL_Key destination, LSL_Integer amount)
@@ -16859,7 +17684,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     break;
                 }
 
-                if (m_host.OwnerID == m_host.GroupID)
+                if (m_host.OwnerID.Equals(m_host.GroupID))
                 {
                     replydata = "GROUP_OWNED";
                     break;
@@ -16896,26 +17721,26 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 m_ScriptEngine.PostScriptEvent(m_item.ItemID, new EventParams(
                         "transaction_result", new Object[] {
                             new LSL_String(txn.ToString()),
-                            new LSL_Integer(0),
+                            LSL_Integer.Zero,
                             new LSL_String(replydata) },
-                        new DetectParams[0]));
+                        Array.Empty<DetectParams>()));
                 return txn.ToString();
             }
 
             //fire and forget...
-            Action<string> act = eventID =>
+            void act(string eventID)
             {
                 int replycode = 0;
                 try
                 {
                     UserAccount account = m_userAccountService.GetUserAccount(RegionScopeID, toID);
-                    if (account == null)
+                    if (account is null)
                     {
                         replydata = "LINDENDOLLAR_ENTITYDOESNOTEXIST";
                         return;
                     }
 
-                    bool result = money.ObjectGiveMoney( m_host.ParentGroup.RootPart.UUID, m_host.ParentGroup.RootPart.OwnerID,
+                    bool result = money.ObjectGiveMoney(m_host.ParentGroup.RootPart.UUID, m_host.ParentGroup.RootPart.OwnerID,
                                 toID, amount, txn, out string reason);
                     if (result)
                     {
@@ -16932,9 +17757,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             new LSL_String(txn.ToString()),
                             new LSL_Integer(replycode),
                             new LSL_String(replydata) },
-                            new DetectParams[0]));
+                            Array.Empty<DetectParams>()));
                 }
-            };
+            }
 
             m_AsyncCommands.DataserverPlugin.RegisterRequest(m_host.LocalId, m_item.ItemID, act);
             return txn.ToString();
@@ -16956,15 +17781,15 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 while (idx < rules.Length)
                 {
                     ++rulesParsed;
-                    int code = rules.GetLSLIntegerItem(idx++);
+                    int code = rules.GetIntegerItem(idx++);
 
                     int remain = rules.Length - idx;
                     idxStart = idx;
 
                     switch (code)
                     {
-                        case (int)ScriptBaseClass.PRIM_POSITION:
-                        case (int)ScriptBaseClass.PRIM_POS_LOCAL:
+                        case ScriptBaseClass.PRIM_POSITION:
+                        case ScriptBaseClass.PRIM_POS_LOCAL:
                             {
                                 if (remain < 1)
                                     return new LSL_List();
@@ -16976,7 +17801,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                                 {
                                     LSL_Vector sitOffset = (llRot2Up(new LSL_Rotation(av.Rotation.X, av.Rotation.Y, av.Rotation.Z, av.Rotation.W)) * av.Appearance.AvatarHeight * 0.02638f);
 
-                                    v = v + 2 * sitOffset;
+                                    v += 2.0 * sitOffset;
                                 }
 
                                 av.OffsetPosition = new Vector3((float)v.x, (float)v.y, (float)v.z);
@@ -16984,7 +17809,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_ROTATION:
+                        case ScriptBaseClass.PRIM_ROTATION:
                             {
                                 if (remain < 1)
                                     return new LSL_List();
@@ -16997,7 +17822,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_ROT_LOCAL:
+                        case ScriptBaseClass.PRIM_ROT_LOCAL:
                             {
                                 if (remain < 1)
                                     return new LSL_List();
@@ -17011,57 +17836,57 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             break;
 
                         // parse rest doing nothing but number of parameters error check
-                        case (int)ScriptBaseClass.PRIM_SIZE:
-                        case (int)ScriptBaseClass.PRIM_MATERIAL:
-                        case (int)ScriptBaseClass.PRIM_PHANTOM:
-                        case (int)ScriptBaseClass.PRIM_PHYSICS:
-                        case (int)ScriptBaseClass.PRIM_PHYSICS_SHAPE_TYPE:
-                        case (int)ScriptBaseClass.PRIM_TEMP_ON_REZ:
-                        case (int)ScriptBaseClass.PRIM_NAME:
-                        case (int)ScriptBaseClass.PRIM_DESC:
+                        case ScriptBaseClass.PRIM_SIZE:
+                        case ScriptBaseClass.PRIM_MATERIAL:
+                        case ScriptBaseClass.PRIM_PHANTOM:
+                        case ScriptBaseClass.PRIM_PHYSICS:
+                        case ScriptBaseClass.PRIM_PHYSICS_SHAPE_TYPE:
+                        case ScriptBaseClass.PRIM_TEMP_ON_REZ:
+                        case ScriptBaseClass.PRIM_NAME:
+                        case ScriptBaseClass.PRIM_DESC:
                             if (remain < 1)
                                 return new LSL_List();
                             idx++;
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_GLOW:
-                        case (int)ScriptBaseClass.PRIM_FULLBRIGHT:
-                        case (int)ScriptBaseClass.PRIM_TEXGEN:
+                        case ScriptBaseClass.PRIM_GLOW:
+                        case ScriptBaseClass.PRIM_FULLBRIGHT:
+                        case ScriptBaseClass.PRIM_TEXGEN:
                             if (remain < 2)
                                 return new LSL_List();
                             idx += 2;
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_TYPE:
+                        case ScriptBaseClass.PRIM_TYPE:
                             if (remain < 3)
                                 return new LSL_List();
-                            code = (int)rules.GetLSLIntegerItem(idx++);
+                            code = (int)rules.GetIntegerItem(idx++);
                             remain = rules.Length - idx;
                             switch (code)
                             {
-                                case (int)ScriptBaseClass.PRIM_TYPE_BOX:
-                                case (int)ScriptBaseClass.PRIM_TYPE_CYLINDER:
-                                case (int)ScriptBaseClass.PRIM_TYPE_PRISM:
+                                case ScriptBaseClass.PRIM_TYPE_BOX:
+                                case ScriptBaseClass.PRIM_TYPE_CYLINDER:
+                                case ScriptBaseClass.PRIM_TYPE_PRISM:
                                     if (remain < 6)
                                         return new LSL_List();
                                     idx += 6;
                                     break;
 
-                                case (int)ScriptBaseClass.PRIM_TYPE_SPHERE:
+                                case ScriptBaseClass.PRIM_TYPE_SPHERE:
                                     if (remain < 5)
                                         return new LSL_List();
                                     idx += 5;
                                     break;
 
-                                case (int)ScriptBaseClass.PRIM_TYPE_TORUS:
-                                case (int)ScriptBaseClass.PRIM_TYPE_TUBE:
-                                case (int)ScriptBaseClass.PRIM_TYPE_RING:
+                                case ScriptBaseClass.PRIM_TYPE_TORUS:
+                                case ScriptBaseClass.PRIM_TYPE_TUBE:
+                                case ScriptBaseClass.PRIM_TYPE_RING:
                                     if (remain < 11)
                                         return new LSL_List();
                                     idx += 11;
                                     break;
 
-                                case (int)ScriptBaseClass.PRIM_TYPE_SCULPT:
+                                case ScriptBaseClass.PRIM_TYPE_SCULPT:
                                     if (remain < 2)
                                         return new LSL_List();
                                     idx += 2;
@@ -17069,32 +17894,32 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                             }
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_COLOR:
-                        case (int)ScriptBaseClass.PRIM_TEXT:
-                        case (int)ScriptBaseClass.PRIM_BUMP_SHINY:
-                        case (int)ScriptBaseClass.PRIM_OMEGA:
-                        case (int)ScriptBaseClass.PRIM_SIT_TARGET:
+                        case ScriptBaseClass.PRIM_COLOR:
+                        case ScriptBaseClass.PRIM_TEXT:
+                        case ScriptBaseClass.PRIM_BUMP_SHINY:
+                        case ScriptBaseClass.PRIM_OMEGA:
+                        case ScriptBaseClass.PRIM_SIT_TARGET:
                             if (remain < 3)
                                 return new LSL_List();
                             idx += 3;
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_TEXTURE:
-                        case (int)ScriptBaseClass.PRIM_POINT_LIGHT:
-                        case (int)ScriptBaseClass.PRIM_PHYSICS_MATERIAL:
+                        case ScriptBaseClass.PRIM_TEXTURE:
+                        case ScriptBaseClass.PRIM_POINT_LIGHT:
+                        case ScriptBaseClass.PRIM_PHYSICS_MATERIAL:
                             if (remain < 5)
                                 return new LSL_List();
                             idx += 5;
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_FLEXIBLE:
+                        case ScriptBaseClass.PRIM_FLEXIBLE:
                             if (remain < 7)
                                 return new LSL_List();
 
                             idx += 7;
                             break;
 
-                        case (int)ScriptBaseClass.PRIM_LINK_TARGET:
+                        case ScriptBaseClass.PRIM_LINK_TARGET:
                             if (remain < 3) // setting to 3 on the basis that parsing any usage of PRIM_LINK_TARGET that has nothing following it is pointless.
                                 return new LSL_List();
 
@@ -17127,28 +17952,28 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             int idx = 0;
             while (idx < rules.Length)
             {
-                int code = (int)rules.GetLSLIntegerItem(idx++);
+                int code = rules.GetIntegerItem(idx++);
                 int remain = rules.Length - idx;
 
                 switch (code)
                 {
-                    case (int)ScriptBaseClass.PRIM_MATERIAL:
+                    case ScriptBaseClass.PRIM_MATERIAL:
                         res.Add(new LSL_Integer((int)SOPMaterialData.SopMaterial.Flesh));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_PHYSICS:
-                            res.Add(new LSL_Integer(0));
+                    case ScriptBaseClass.PRIM_PHYSICS:
+                            res.Add(LSL_Integer.Zero);
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TEMP_ON_REZ:
-                            res.Add(new LSL_Integer(0));
+                    case ScriptBaseClass.PRIM_TEMP_ON_REZ:
+                            res.Add(LSL_Integer.Zero);
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_PHANTOM:
-                            res.Add(new LSL_Integer(0));
+                    case ScriptBaseClass.PRIM_PHANTOM:
+                            res.Add(LSL_Integer.Zero);
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_POSITION:
+                    case ScriptBaseClass.PRIM_POSITION:
                         Vector3 pos;
 
                         if (sitPart.ParentGroup.RootPart != null)
@@ -17170,17 +17995,17 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         res.Add(new LSL_Vector(pos.X,pos.Y,pos.Z));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_SIZE:
+                    case ScriptBaseClass.PRIM_SIZE:
                         Vector3 s = avatar.Appearance.AvatarSize;
                         res.Add(new LSL_Vector(s.X, s.Y, s.Z));
 
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_ROTATION:
+                    case ScriptBaseClass.PRIM_ROTATION:
                         res.Add(new LSL_Rotation(avatar.GetWorldRotation()));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TYPE:
+                    case ScriptBaseClass.PRIM_TYPE:
                         res.Add(new LSL_Integer(ScriptBaseClass.PRIM_TYPE_BOX));
                         res.Add(new LSL_Integer(ScriptBaseClass.PRIM_HOLE_DEFAULT));
                         res.Add(new LSL_Vector(0f,1.0f,0f));
@@ -17190,11 +18015,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         res.Add(new LSL_Vector(0, 0, 0));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TEXTURE:
+                    case ScriptBaseClass.PRIM_TEXTURE:
                         if (remain < 1)
                             return new LSL_List();
 
-                        int face = (int)rules.GetLSLIntegerItem(idx++);
+                        int face = rules.GetIntegerItem(idx++);
                         if (face == ScriptBaseClass.ALL_SIDES)
                         {
                             for (face = 0; face < 21; face++)
@@ -17217,11 +18042,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_COLOR:
+                    case ScriptBaseClass.PRIM_COLOR:
                         if (remain < 1)
                             return new LSL_List();
 
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
 
                         if (face == ScriptBaseClass.ALL_SIDES)
                         {
@@ -17238,10 +18063,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_BUMP_SHINY:
+                    case ScriptBaseClass.PRIM_BUMP_SHINY:
                         if (remain < 1)
                             return new LSL_List();
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
 
                         if (face == ScriptBaseClass.ALL_SIDES)
                         {
@@ -17258,10 +18083,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_FULLBRIGHT:
+                    case ScriptBaseClass.PRIM_FULLBRIGHT:
                         if (remain < 1)
                             return new LSL_List();
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
 
                         if (face == ScriptBaseClass.ALL_SIDES)
                         {
@@ -17276,9 +18101,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_FLEXIBLE:
-                        res.Add(new LSL_Integer(0));
-                        res.Add(new LSL_Integer(0));// softness
+                    case ScriptBaseClass.PRIM_FLEXIBLE:
+                        res.Add(LSL_Integer.Zero);
+                        res.Add(LSL_Integer.Zero);// softness
                         res.Add(new LSL_Float(0.0f));   // gravity
                         res.Add(new LSL_Float(0.0f));      // friction
                         res.Add(new LSL_Float(0.0f));      // wind
@@ -17286,11 +18111,11 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         res.Add(new LSL_Vector(0f,0f,0f));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TEXGEN:
+                    case ScriptBaseClass.PRIM_TEXGEN:
                         // (PRIM_TEXGEN_DEFAULT, PRIM_TEXGEN_PLANAR)
                         if (remain < 1)
                             return new LSL_List();
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
 
                         if (face == ScriptBaseClass.ALL_SIDES)
                         {
@@ -17305,18 +18130,25 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_POINT_LIGHT:
-                        res.Add(new LSL_Integer(0));
-                        res.Add(new LSL_Vector(0f,0f,0f));
+                    case ScriptBaseClass.PRIM_POINT_LIGHT:
+                        res.Add(LSL_Integer.Zero);
+                        res.Add(new LSL_Vector(0f, 0f, 0f));
                         res.Add(new LSL_Float(0f)); // intensity
                         res.Add(new LSL_Float(0f));    // radius
                         res.Add(new LSL_Float(0f));   // falloff
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_GLOW:
+                    case ScriptBaseClass.PRIM_REFLECTION_PROBE:
+                        res.Add(LSL_Integer.Zero);
+                        res.Add(new LSL_Float(0f)); // ambiance
+                        res.Add(new LSL_Float(0f)); // clip
+                        res.Add(new LSL_Float(0f)); // flags
+                        break;
+
+                    case ScriptBaseClass.PRIM_GLOW:
                         if (remain < 1)
                             return new LSL_List();
-                        face = (int)rules.GetLSLIntegerItem(idx++);
+                        face = rules.GetIntegerItem(idx++);
 
                         if (face == ScriptBaseClass.ALL_SIDES)
                         {
@@ -17327,30 +18159,30 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         }
                         else
                         {
-                                res.Add(new LSL_Float(0f));
+                            res.Add(new LSL_Float(0f));
                         }
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_TEXT:
+                    case ScriptBaseClass.PRIM_TEXT:
                         res.Add(new LSL_String(""));
                         res.Add(new LSL_Vector(0f,0f,0f));
                         res.Add(new LSL_Float(1.0f));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_NAME:
+                    case ScriptBaseClass.PRIM_NAME:
                         res.Add(new LSL_String(avatar.Name));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_DESC:
+                    case ScriptBaseClass.PRIM_DESC:
                         res.Add(new LSL_String(""));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_ROT_LOCAL:
+                    case ScriptBaseClass.PRIM_ROT_LOCAL:
                         Quaternion lrot = avatar.Rotation;
                         res.Add(new LSL_Rotation(lrot.X, lrot.Y, lrot.Z, lrot.W));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_POS_LOCAL:
+                    case ScriptBaseClass.PRIM_POS_LOCAL:
                         Vector3 lpos = avatar.OffsetPosition;
 
                         if(!avatar.LegacySitOffsets)
@@ -17362,7 +18194,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         res.Add(new LSL_Vector(lpos.X,lpos.Y,lpos.Z));
                         break;
 
-                    case (int)ScriptBaseClass.PRIM_LINK_TARGET:
+                    case ScriptBaseClass.PRIM_LINK_TARGET:
                         if (remain < 3) // setting to 3 on the basis that parsing any usage of PRIM_LINK_TARGET that has nothing following it is pointless.
                             return new LSL_List();
 
@@ -17475,22 +18307,22 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
 
             ScenePresence presence = World.GetScenePresence(m_item.PermsGranter);
-            if (presence == null)
-                return String.Empty;
+            if (presence is null)
+                return LSL_String.Empty;
 
             if (m_item.PermsGranter.IsZero())
             {
                 llShout(ScriptBaseClass.DEBUG_CHANNEL, "No permission to override animations");
-                return String.Empty;
+                return LSL_String.Empty;
             }
 
             if ((m_item.PermsMask & (ScriptBaseClass.PERMISSION_OVERRIDE_ANIMATIONS | ScriptBaseClass.PERMISSION_TRIGGER_ANIMATION)) == 0)
             {
                 llShout(ScriptBaseClass.DEBUG_CHANNEL, "No permission to override animations");
-                return String.Empty;
+                return LSL_String.Empty;
             }
 
-            string state = String.Empty;
+            string state = string.Empty;
 
             foreach (KeyValuePair<string, string> kvp in MovementAnimationsForLSL)
             {
@@ -17503,26 +18335,25 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
             if (state.Length == 0)
             {
-                return String.Empty;
+                return LSL_String.Empty;
             }
 
-            UUID animID = presence.GetAnimationOverride(state);
-            if (animID.IsZero())
+            if (!presence.TryGetAnimationOverride(state, out UUID animID) || animID.IsZero())
                 return animState;
 
             foreach (KeyValuePair<string, UUID> kvp in DefaultAvatarAnimations.AnimsUUIDbyName)
             {
-                if (kvp.Value == animID)
+                if (kvp.Value.Equals(animID))
                     return kvp.Key.ToLower();
             }
 
             foreach (TaskInventoryItem item in m_host.Inventory.GetInventoryItems())
             {
-                if (item.AssetID == animID)
+                if (item.AssetID.Equals(animID))
                     return item.Name;
             }
 
-            return String.Empty;
+            return LSL_String.Empty;
         }
 
         public LSL_Integer llGetDayLength()
@@ -17601,18 +18432,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Rotation llGetSunRotation()
         {
-
-            if (m_envModule == null)
-                return Quaternion.Identity;
+            if (m_envModule is null)
+                return LSL_Rotation.Identity;
 
             return m_envModule.GetSunRot(m_host.GetWorldPosition());
         }
 
         public LSL_Rotation llGetRegionSunRotation()
         {
-
-            if (m_envModule == null)
-                return Quaternion.Identity;
+            if (m_envModule is null)
+                return LSL_Rotation.Identity;
 
             float z = m_host.GetWorldPosition().Z;
             return m_envModule.GetRegionSunRot(z);
@@ -17620,18 +18449,16 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
         public LSL_Rotation llGetMoonRotation()
         {
-
-            if (m_envModule == null)
-                return Quaternion.Identity;
+            if (m_envModule is null)
+                return LSL_Rotation.Identity;
 
             return m_envModule.GetMoonRot(m_host.GetWorldPosition());
         }
 
         public LSL_Rotation llGetRegionMoonRotation()
         {
-
-            if (m_envModule == null)
-                return Quaternion.Identity;
+            if (m_envModule is null)
+                return LSL_Rotation.Identity;
 
             float z = m_host.GetWorldPosition().Z;
             return m_envModule.GetRegionMoonRot(z);
@@ -17648,10 +18475,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 return new LSL_List();
             char first = ((string)json)[0];
 
-            if(first != '[' && first !='{') 
+            if(first != '[' && first !='{')
             {
                 // we already have a single element
-                LSL_List l = new LSL_List();
+                LSL_List l = new();
                 l.Add(json);
                 return l;
             }
@@ -17661,28 +18488,28 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 jsdata = LitJson.JsonMapper.ToObject(json);
             }
-            catch (Exception e)
+            catch //(Exception e)
             {
-                string m = e.Message; // debug point
+                //string m = e.Message; // debug point
                 return json;
             }
             try
             {
                 return JsonParseTop(jsdata);
             }
-            catch   (Exception e)
+            catch //(Exception e)
             {
-                string m = e.Message; // debug point
+                //string m = e.Message; // debug point
                 return (LSL_String)ScriptBaseClass.JSON_INVALID;
             }
         }
 
-        private LSL_List JsonParseTop(LitJson.JsonData  elem)
+        private static LSL_List JsonParseTop(LitJson.JsonData  elem)
         {
-            LSL_List retl = new LSL_List();
-            if(elem == null)
+            LSL_List retl = new();
+            if(elem is null)
                 retl.Add((LSL_String)ScriptBaseClass.JSON_NULL);
-                
+
             LitJson.JsonType elemType = elem.GetJsonType();
             switch (elemType)
             {
@@ -17718,9 +18545,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
         }
 
-        private object JsonParseTopNodes(LitJson.JsonData  elem)
+        private static object JsonParseTopNodes(LitJson.JsonData  elem)
         {
-            if(elem == null)
+            if(elem is null)
                 return ((LSL_String)ScriptBaseClass.JSON_NULL);
 
             LitJson.JsonType elemType = elem.GetJsonType();
@@ -17749,36 +18576,36 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         {
             try
             {
-                StringBuilder sb = new StringBuilder();
+                StringBuilder sb = new();
                 if (type == ScriptBaseClass.JSON_ARRAY)
                 {
-                    sb.Append("[");
+                    sb.Append('[');
                     int i= 0;
                     foreach (object o in values.Data)
                     {
                         sb.Append(ListToJson(o));
                         if((i++) < values.Data.Length - 1)
-                            sb.Append(",");
+                            sb.Append(',');
                     }
-                    sb.Append("]");
-                    return (LSL_String)sb.ToString();;
+                    sb.Append(']');
+                    return (LSL_String)sb.ToString();
                 }
                 else if (type == ScriptBaseClass.JSON_OBJECT)
                 {
-                    sb.Append("{");
+                    sb.Append('{');
                     for (int i = 0; i < values.Data.Length; i += 2)
                     {
-                        if (!(values.Data[i] is LSL_String))
+                        if (values.Data[i] is not LSL_String LSL_StringVal)
                             return ScriptBaseClass.JSON_INVALID;
-                        string key = ((LSL_String)values.Data[i]).m_string;
+                        string key = LSL_StringVal.m_string;
                         key = EscapeForJSON(key, true);
                         sb.Append(key);
-                        sb.Append(":");
+                        sb.Append(':');
                         sb.Append(ListToJson(values.Data[i+1]));
                         if(i < values.Data.Length - 2)
-                            sb.Append(",");
+                            sb.Append(',');
                     }
-                    sb.Append("}");
+                    sb.Append('}');
                     return (LSL_String)sb.ToString();
                 }
                 return ScriptBaseClass.JSON_INVALID;
@@ -17789,86 +18616,89 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
         }
 
-        private string ListToJson(object o)
+        private static string ListToJson(object o)
         {
-            if (o is LSL_Float || o is double)
+            if (o is double od)
             {
-                double float_val;
-                if (o is double)
-                    float_val = ((double)o);
-                else
-                    float_val = ((LSL_Float)o).value;
-
-                if(double.IsInfinity(float_val))
+                 if(double.IsInfinity(od))
                     return  "\"Inf\"";
-                if(double.IsNaN(float_val))
+                if(double.IsNaN(od))
                     return  "\"NaN\"";
-               
-                return ((LSL_Float)float_val).ToString();
-            }
-            if (o is LSL_Integer || o is int)
-            {
-                int i;
-                if (o is int)
-                    i = ((int)o);
-                else
-                    i = ((LSL_Integer)o).value;
-                return i.ToString();
-            }
-            if (o is LSL_Rotation)
-            {
-                StringBuilder sb = new StringBuilder(128);
-                sb.Append("\"");
-                LSL_Rotation r = (LSL_Rotation)o;
-                sb.Append(r.ToString());
-                sb.Append("\"");
-                return sb.ToString();
-            }
-            if (o is LSL_Vector)
-            {
-                StringBuilder sb = new StringBuilder(128);
-                sb.Append("\"");
-                LSL_Vector v = (LSL_Vector)o;
-                sb.Append(v.ToString());
-                sb.Append("\"");
-                return sb.ToString();
-            }
-            if (o is LSL_String || o is string)
-            {
-                string str;
-                if (o is string)
-                    str = ((string)o);
-                else
-                    str = ((LSL_String)o).m_string;
 
-                if(str == ScriptBaseClass.JSON_TRUE || str == "true")
-                    return "true";
-                if(str == ScriptBaseClass.JSON_FALSE ||str == "false")
-                    return "false";
-                if(str == ScriptBaseClass.JSON_NULL || str == "null")
-                    return "null";
-                str.Trim();
-                if(str.Length == 0)
+                return od.ToString();
+            }
+            if (o is LSL_Float olf)
+            {
+                 if (double.IsInfinity(olf.value))
+                    return "\"Inf\"";
+                if (double.IsNaN(olf.value))
+                    return "\"NaN\"";
+
+                return olf.value.ToString();
+            }
+            if (o is LSL_Integer LSL_Integero)
+            {
+                return LSL_Integero.value.ToString();
+            }
+            if(o is int into)
+            {
+                return into.ToString();
+            }
+            if (o is LSL_Rotation LSL_Rotationo)
+            {
+                return $"\"{LSL_Rotationo}\"";
+            }
+            if (o is LSL_Vector LSL_Vectoro)
+            {
+                return $"\"{LSL_Vectoro}\"";
+            }
+            if (o is string str)
+            {
+                str = str.Trim();
+                if (str.Length == 0)
                     return "\"\"";
                 if (str[0] == '{')
                     return str;
                 if (str[0] == '[')
                     return str;
+                if (str.Equals(ScriptBaseClass.JSON_TRUE) || str.Equals("true"))
+                    return "true";
+                if(str.Equals(ScriptBaseClass.JSON_FALSE) || str.Equals("false"))
+                    return "false";
+                if(str.Equals(ScriptBaseClass.JSON_NULL) || str.Equals("null"))
+                    return "null";
                 return EscapeForJSON(str, true);
+            }
+            if (o is LSL_String olstr)
+            {
+                string lstr = olstr.m_string.Trim();
+                if (lstr.Length == 0)
+                    return "\"\"";
+                if (lstr[0] == '{')
+                    return lstr;
+                if (lstr[0] == '[')
+                    return lstr;
+                if (lstr.Equals(ScriptBaseClass.JSON_TRUE) || lstr.Equals( "true"))
+                    return "true";
+                if (lstr.Equals(ScriptBaseClass.JSON_FALSE) || lstr.Equals("false"))
+                    return "false";
+                if (lstr.Equals(ScriptBaseClass.JSON_NULL) || lstr.Equals( "null"))
+                    return "null";
+                return EscapeForJSON(lstr, true);
             }
             throw new IndexOutOfRangeException();
         }
 
-        private string EscapeForJSON(string s, bool AddOuter)
+        private static string EscapeForJSON(string s, bool AddOuter)
         {
             int i;
             char c;
             String t;
             int len = s.Length;
 
-            StringBuilder sb = new StringBuilder(len + 64);
+            StringBuilder sb = new(len + 64);
             if(AddOuter)
-                sb.Append("\"");
+                sb.Append('\"');
 
             for (i = 0; i < len; i++)
             {
@@ -17900,7 +18730,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         if (c < ' ')
                         {
                             t = "000" + String.Format("{0:X}", c);
-                            sb.Append("\\u" + t.Substring(t.Length - 4));
+                            sb.Append("\\u");
+                            sb.Append(t.AsSpan(t.Length - 4));
                         }
                         else
                         {
@@ -17910,7 +18741,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 }
             }
             if(AddOuter)
-                sb.Append("\"");
+                sb.Append('\"');
             return sb.ToString();
         }
 
@@ -17921,7 +18752,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             try
             {
                 if(noSpecifiers)
-                    specifiers.Add(new LSL_Integer(0));
+                    specifiers.Add(LSL_Integer.Zero);
 
                 if(!String.IsNullOrEmpty(json))
                     workData = LitJson.JsonMapper.ToObject(json);
@@ -17931,9 +18762,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     workData.SetJsonType(LitJson.JsonType.Array);
                 }
             }
-            catch (Exception e)
+            catch //(Exception e)
             {
-                string m = e.Message; // debug point
+                //string m = e.Message; // debug point
                 return ScriptBaseClass.JSON_INVALID;
             }
             try
@@ -17942,9 +18773,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 if(replace != null)
                     workData = replace;
             }
-            catch (Exception e)
+            catch //(Exception e)
             {
-                string m = e.Message; // debug point
+                //string m = e.Message; // debug point
                 return ScriptBaseClass.JSON_INVALID;
             }
 
@@ -17952,12 +18783,12 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 string r = LitJson.JsonMapper.ToJson(workData);
                 if(noSpecifiers)
-                    r = r.Substring(1,r.Length -2); // strip leading and trailing brakets
+                    r = r[1..^1]; // strip leading and trailing brakets
                 return r;
             }
-            catch (Exception e)
+            catch //(Exception e)
             {
-                string m = e.Message; // debug point
+                //string m = e.Message; // debug point
             }
             return ScriptBaseClass.JSON_INVALID;
         }
@@ -17965,10 +18796,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         private LitJson.JsonData JsonSetSpecific(LitJson.JsonData elem, LSL_List specifiers, int level, LSL_String val)
         {
             object spec = specifiers.Data[level];
-            if(spec is LSL_String)
-                spec = ((LSL_String)spec).m_string;
-            else if (spec is LSL_Integer)
-                spec = ((LSL_Integer)spec).value;
+            if(spec is LSL_String LSL_Stringspec)
+                spec = LSL_Stringspec.m_string;
+            else if (spec is LSL_Integer LSL_Integerspec)
+                spec = LSL_Integerspec.value;
 
             if(!(spec is string || spec is int))
                 throw new IndexOutOfRangeException();
@@ -17981,9 +18812,8 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             LitJson.JsonType elemType = elem.GetJsonType();
             if (elemType == LitJson.JsonType.Array)
             {
-                if (spec is int)
+                if (spec is int v)
                 {
-                    int v = (int)spec;
                     int c = elem.Count;
                     if(v < 0 || (v != 0 && v > c))
                         throw new IndexOutOfRangeException();
@@ -17995,14 +18825,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                         value = elem[v];
                     }
                 }
-                else if (spec is string)
+                else if (spec is string stringspec)
                 {
-                    if((string)spec == ScriptBaseClass.JSON_APPEND)
+                    if(stringspec == ScriptBaseClass.JSON_APPEND)
                         elem.Add(JsonBuildRestOfSpec(specifiers, level + 1, val));
                     else if(elem.Count < 2)
                     {
                         // our initial guess of array was wrong
-                        LitJson.JsonData newdata = new LitJson.JsonData();
+                        LitJson.JsonData newdata = new();
                         newdata.SetJsonType(LitJson.JsonType.Object);
                         IOrderedDictionary no = newdata as IOrderedDictionary;
                         no.Add((string)spec,JsonBuildRestOfSpec(specifiers, level + 1, val));
@@ -18012,10 +18842,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
             else if (elemType == LitJson.JsonType.Object)
             {
-                if (spec is string)
+                if (spec is string key)
                 {
                     IOrderedDictionary e = elem as IOrderedDictionary;
-                    string key = (string)spec;
                     if(e.Contains(key))
                     {
                         hasvalue = true;
@@ -18024,14 +18853,14 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     else
                         e.Add(key, JsonBuildRestOfSpec(specifiers, level + 1, val));
                 }
-                else if(spec is int && (int)spec == 0)
+                else if(spec is int intspec && intspec == 0)
                 {
                     //we are replacing a object by a array
-                    LitJson.JsonData newData = new LitJson.JsonData();
+                    LitJson.JsonData newData = new();
                     newData.SetJsonType(LitJson.JsonType.Array);
                     newData.Add(JsonBuildRestOfSpec(specifiers, level + 1, val));
                     return newData;
-                }              
+                }
             }
             else
             {
@@ -18044,28 +18873,28 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 if (level < speclen)
                 {
                     LitJson.JsonData replace = JsonSetSpecific(value, specifiers, level + 1, val);
-                    if(replace != null)
+                    if(replace is not null)
                     {
                         if(elemType == LitJson.JsonType.Array)
                         {
-                            if(spec is int)
-                                elem[(int)spec] = replace;
-                            else if( spec is string)
+                            if(spec is int intspec)
+                                elem[intspec] = replace;
+                            else if( spec is string stringspec)
                             {
-                                LitJson.JsonData newdata = new LitJson.JsonData();
+                                LitJson.JsonData newdata = new();
                                 newdata.SetJsonType(LitJson.JsonType.Object);
                                 IOrderedDictionary no = newdata as IOrderedDictionary;
-                                no.Add((string)spec, replace);
+                                no.Add(stringspec, replace);
                                 return newdata;
                             }
                         }
                         else if(elemType == LitJson.JsonType.Object)
                         {
-                            if(spec is string)
-                                elem[(string)spec] = replace;
-                            else if(spec is int && (int)spec == 0)
+                            if(spec is string stringspec)
+                                elem[stringspec] = replace;
+                            else if(spec is int intspec && intspec == 0)
                             {
-                                LitJson.JsonData newdata = new LitJson.JsonData();
+                                LitJson.JsonData newdata = new();
                                 newdata.SetJsonType(LitJson.JsonType.Array);
                                 newdata.Add(replace);
                                 return newdata;
@@ -18080,24 +18909,24 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                     {
                         if(elemType == LitJson.JsonType.Array)
                         {
-                            if(spec is int)
+                            if(spec is int intspec)
                             {
                                 IList el = elem as IList;
-                                el.RemoveAt((int)spec);
+                                el.RemoveAt(intspec);
                             }
                         }
                         else if(elemType == LitJson.JsonType.Object)
                         {
-                            if(spec is string)
+                            if(spec is string stringspec)
                             {
                                 IOrderedDictionary eo = elem as IOrderedDictionary;
-                                eo.Remove((string) spec);
+                                eo.Remove(stringspec);
                             }
                         }
                         return null;
                     }
 
-                    LitJson.JsonData newval = null;
+                    LitJson.JsonData newval;
                     if(val == null || val == ScriptBaseClass.JSON_NULL || val == "null")
                         newval = null;
                     else if(val == ScriptBaseClass.JSON_TRUE || val == "true")
@@ -18123,24 +18952,24 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
 
                     if(elemType == LitJson.JsonType.Array)
                     {
-                        if(spec is int)
-                            elem[(int)spec] = newval;
-                        else if( spec is string)
+                        if(spec is int intspec)
+                            elem[intspec] = newval;
+                        else if( spec is string stringspec)
                         {
-                            LitJson.JsonData newdata = new LitJson.JsonData();
+                            LitJson.JsonData newdata = new();
                             newdata.SetJsonType(LitJson.JsonType.Object);
                             IOrderedDictionary no = newdata as IOrderedDictionary;
-                            no.Add((string)spec,newval);
+                            no.Add(stringspec,newval);
                             return newdata;
                         }
                     }
                     else if(elemType == LitJson.JsonType.Object)
                     {
-                        if(spec is string)
-                            elem[(string)spec] = newval;
-                        else if(spec is int && (int)spec == 0)
+                        if(spec is string stringspec)
+                            elem[stringspec] = newval;
+                        else if(spec is int intspec && intspec == 0)
                         {
-                            LitJson.JsonData newdata = new LitJson.JsonData();
+                            LitJson.JsonData newdata = new();
                             newdata.SetJsonType(LitJson.JsonType.Array);
                             newdata.Add(newval);
                             return newdata;
@@ -18189,27 +19018,27 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
                 throw new IndexOutOfRangeException();
             }
 
-            if(spec is LSL_String)
-                spec = ((LSL_String)spec).m_string;
-            else if (spec is LSL_Integer)
-                spec = ((LSL_Integer)spec).value;
+            if(spec is LSL_String LSL_Stringspec)
+                spec = LSL_Stringspec.m_string;
+            else if (spec is LSL_Integer LSL_Integerspec)
+                spec = LSL_Integerspec.value;
 
             if (spec is int ||
-                (spec is string && ((string)spec) == ScriptBaseClass.JSON_APPEND) )
+                (spec is string stringspec && stringspec == ScriptBaseClass.JSON_APPEND) )
             {
-                if(spec is int && (int)spec != 0)
+                if(spec is int intspec && intspec != 0)
                     throw new IndexOutOfRangeException();
-                LitJson.JsonData newdata = new LitJson.JsonData();
+                LitJson.JsonData newdata = new();
                 newdata.SetJsonType(LitJson.JsonType.Array);
                 newdata.Add(JsonBuildRestOfSpec(specifiers, level + 1, val));
                 return newdata;
             }
-            else if (spec is string)
+            else if (spec is string sspec)
             {
-                LitJson.JsonData newdata = new LitJson.JsonData();
+                LitJson.JsonData newdata = new();
                 newdata.SetJsonType(LitJson.JsonType.Object);
                 IOrderedDictionary no = newdata as IOrderedDictionary;
-                no.Add((string)spec,JsonBuildRestOfSpec(specifiers, level + 1, val));
+                no.Add(sspec,JsonBuildRestOfSpec(specifiers, level + 1, val));
                 return newdata;
             }
             throw new IndexOutOfRangeException();
@@ -18241,10 +19070,10 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
             else if (elem.GetJsonType() == LitJson.JsonType.Object)
             {
-                if (spec is LSL_String)
+                if (spec is LSL_String LSL_Stringspec)
                 {
                     IOrderedDictionary e = elem as IOrderedDictionary;
-                    string key = (LSL_String)spec;
+                    string key = LSL_Stringspec.m_string;
                     if(e.Contains(key))
                     {
                         haveVal = true;
@@ -18296,13 +19125,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 jsonData = LitJson.JsonMapper.ToObject(json);
             }
-            catch (Exception e)
+            catch //(Exception e)
             {
-                string m = e.Message; // debug point
+                //string m = e.Message; // debug point
                 return ScriptBaseClass.JSON_INVALID;
             }
 
-            LitJson.JsonData elem = null;
+            LitJson.JsonData elem;
             if(specifiers.Length == 0)
                 elem = jsonData;
             else
@@ -18313,9 +19142,9 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return JsonElementToString(elem);
         }
 
-        private LSL_String JsonElementToString(LitJson.JsonData elem)
+        private static LSL_String JsonElementToString(LitJson.JsonData elem)
         {
-            if(elem == null)
+            if(elem is null)
                 return ScriptBaseClass.JSON_NULL;
 
             LitJson.JsonType elemType = elem.GetJsonType();
@@ -18369,13 +19198,13 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             {
                 jsonData = LitJson.JsonMapper.ToObject(json);
             }
-            catch (Exception e)
+            catch //(Exception e)
             {
-                string m = e.Message; // debug point
+                //string m = e.Message; // debug point
                 return ScriptBaseClass.JSON_INVALID;
             }
 
-            LitJson.JsonData elem = null;
+            LitJson.JsonData elem;
             if(specifiers.Length == 0)
                 elem = jsonData;
             else
@@ -18419,7 +19248,7 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
         public LSL_String llChar(LSL_Integer unicode)
         {
             if(unicode == 0)
-                return string.Empty;
+                return LSL_String.Empty;
             try
             {
                 return Char.ConvertFromUtf32(unicode);
@@ -18513,11 +19342,761 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             }
             return hash;
         }
+
+        public LSL_String llReplaceSubString(LSL_String src, LSL_String pattern, LSL_String replacement, int count)
+        {
+            RegexOptions RegexOptions;
+            if (count < 0)
+            {
+                RegexOptions = RegexOptions.CultureInvariant | RegexOptions.RightToLeft;
+                count = -count;
+            }
+            else
+            {
+                RegexOptions = RegexOptions.CultureInvariant;
+                if (count == 0)
+                    count = -1;
+            }
+
+            try
+            {
+                if (string.IsNullOrEmpty(src.m_string))
+                    return src;
+
+                if (string.IsNullOrEmpty(pattern.m_string))
+                    return src;
+
+                Regex rx = new(pattern, RegexOptions, TimeSpan.FromMilliseconds(10));
+                if (replacement == null)
+                    return rx.Replace(src.m_string, string.Empty, count);
+
+                return rx.Replace(src.m_string, replacement.m_string, count);
+            }
+            catch
+            {
+                return src;
+            }
+        }
+
+        public LSL_Vector llLinear2sRGB(LSL_Vector src)
+        {
+            return new LSL_Vector(Util.LinearTosRGB((float)src.x), Util.LinearTosRGB((float)src.y), Util.LinearTosRGB((float)src.z));
+        }
+
+        public LSL_Vector llsRGB2Linear(LSL_Vector src)
+        {
+            return new LSL_Vector(Util.sRGBtoLinear((float)src.x), Util.sRGBtoLinear((float)src.y), Util.sRGBtoLinear((float)src.z));
+        }
+
+        public LSL_Integer llLinksetDataAvailable()
+        {
+            if (m_host.ParentGroup.LinksetData is null)
+                return m_linksetDataLimit;
+
+            return new LSL_Integer(m_host.ParentGroup.LinksetData.Free());
+        }
+
+        public LSL_Integer llLinksetDataCountKeys()
+        {
+            if (m_host.ParentGroup.LinksetData is null)
+                return 0;
+
+            return new LSL_Integer(m_host.ParentGroup.LinksetData.Count());
+        }
+
+        public LSL_String llLinksetDataRead(LSL_String name)
+        {
+            if (m_host.ParentGroup.LinksetData is null || string.IsNullOrEmpty(name.m_string))
+                return new LSL_String(string.Empty);
+
+            return new LSL_String(m_host.ParentGroup.LinksetData.Get(name.m_string));
+        }
+
+        public LSL_String llLinksetDataReadProtected(LSL_String name, LSL_String pass)
+        {
+            if (m_host.ParentGroup.LinksetData is null || string.IsNullOrEmpty(name.m_string))
+                return new LSL_String(string.Empty);
+
+            return new LSL_String(m_host.ParentGroup.LinksetData.Get(name.m_string, pass.m_string));
+        }
+
+        public LSL_Integer llLinksetDataDelete(LSL_String name)
+        {
+            if (string.IsNullOrEmpty(name.m_string))
+                return ScriptBaseClass.LINKSETDATA_ENOKEY;
+            if (m_host.ParentGroup.LinksetData is null)
+                return ScriptBaseClass.LINKSETDATA_NOTFOUND;
+
+            int ret = m_host.ParentGroup.LinksetData.Remove(name.m_string);
+            if (ret == 0)
+            {
+                m_ScriptEngine.PostObjectLinksetDataEvent(m_host.LocalId, ScriptBaseClass.LINKSETDATA_DELETE, name.m_string, string.Empty);
+                m_host.ParentGroup.HasGroupChanged = true;
+            }
+            return ret;
+        }
+
+        public LSL_Integer llLinksetDataDeleteProtected(LSL_String name, LSL_String pass)
+        {
+            if (string.IsNullOrEmpty(name.m_string))
+                return ScriptBaseClass.LINKSETDATA_ENOKEY;
+            if (m_host.ParentGroup.LinksetData is null)
+                return ScriptBaseClass.LINKSETDATA_NOTFOUND;
+
+            int ret = m_host.ParentGroup.LinksetData.Remove(name.m_string, pass.m_string);
+            if (ret == 0)
+            {
+                m_ScriptEngine.PostObjectLinksetDataEvent(m_host.LocalId, ScriptBaseClass.LINKSETDATA_DELETE, name.m_string, string.Empty);
+                m_host.ParentGroup.HasGroupChanged = true;
+            }
+            return ret;
+        }
+
+        public void llLinksetDataReset()
+        {
+            if (m_host.ParentGroup.LinksetData is null)
+                return;
+
+            bool changed = m_host.ParentGroup.LinksetData.Count() > 0;
+            m_host.ParentGroup.LinksetData = null;
+
+            if(changed)
+            {
+                m_ScriptEngine.PostObjectLinksetDataEvent(m_host.LocalId, ScriptBaseClass.LINKSETDATA_RESET, string.Empty, string.Empty);
+                m_host.ParentGroup.HasGroupChanged = true;
+            }
+        }
+
+        public LSL_Integer llLinksetDataWrite(LSL_String name, LSL_String value)
+        {
+            if (string.IsNullOrEmpty(name.m_string))
+                return ScriptBaseClass.LINKSETDATA_ENOKEY;
+
+            int ret;
+            if (string.IsNullOrEmpty(value.m_string))
+            {
+                if (m_host.ParentGroup.LinksetData is null)
+                    return ScriptBaseClass.LINKSETDATA_NOTFOUND;
+
+                ret = m_host.ParentGroup.LinksetData.Remove(name.m_string);
+                if (ret == 0)
+                {
+                    m_ScriptEngine.PostObjectLinksetDataEvent(m_host.LocalId, ScriptBaseClass.LINKSETDATA_DELETE, name.m_string, string.Empty);
+                    m_host.ParentGroup.HasGroupChanged = true;
+                }
+                return ret;
+            }
+
+            m_host.ParentGroup.LinksetData ??= new(m_linksetDataLimit);
+            ret = m_host.ParentGroup.LinksetData.AddOrUpdate(name.m_string, value.m_string);
+            if (ret == 0)
+            {
+                m_ScriptEngine.PostObjectLinksetDataEvent(m_host.LocalId, ScriptBaseClass.LINKSETDATA_UPDATE, name.m_string, value.m_string);
+                m_host.ParentGroup.HasGroupChanged = true;
+            }
+            return ret;
+        }
+
+        public LSL_Integer llLinksetDataWriteProtected(LSL_String name, LSL_String value, LSL_String pass)
+        {
+            if (string.IsNullOrEmpty(name.m_string))
+                return ScriptBaseClass.LINKSETDATA_ENOKEY;
+
+            int ret;
+            if (string.IsNullOrEmpty(value.m_string))
+            {
+                if (m_host.ParentGroup.LinksetData is null)
+                    return ScriptBaseClass.LINKSETDATA_NOTFOUND;
+
+                ret = m_host.ParentGroup.LinksetData.Remove(name.m_string, pass.m_string);
+                if (ret == 0)
+                {
+                    m_ScriptEngine.PostObjectLinksetDataEvent(m_host.LocalId, ScriptBaseClass.LINKSETDATA_DELETE, name.m_string, string.Empty);
+                    m_host.ParentGroup.HasGroupChanged = true;
+                }
+                return ret;
+            }
+
+            m_host.ParentGroup.LinksetData ??= new(m_linksetDataLimit);
+            ret = m_host.ParentGroup.LinksetData.AddOrUpdate(name.m_string, value.m_string, pass.m_string);
+            if (ret == 0)
+            {
+                m_ScriptEngine.PostObjectLinksetDataEvent(m_host.LocalId, ScriptBaseClass.LINKSETDATA_UPDATE, name.m_string, string.Empty);
+                m_host.ParentGroup.HasGroupChanged = true;
+            }
+            return ret;
+        }
+
+        public LSL_List llLinksetDataDeleteFound(LSL_String pattern, LSL_String pass)
+        {
+            if (string.IsNullOrEmpty(pattern.m_string) || m_host.ParentGroup.LinksetData is null)
+                return new LSL_List(new object[] { LSL_Integer.Zero, LSL_Integer.Zero});
+
+            string[] deleted = m_host.ParentGroup.LinksetData.RemoveByPattern(pattern.m_string, pass.m_string, out int notDeleted);
+            int deletedCount = deleted.Length;
+            if(deleted.Length > 0)
+            {
+                string deletedList = string.Join(",", deleted);
+                m_ScriptEngine.PostObjectLinksetDataEvent(m_host.LocalId, ScriptBaseClass.LINKSETDATA_MULTIDELETE, deletedList, string.Empty);
+                m_host.ParentGroup.HasGroupChanged = true;
+            }
+            return new LSL_List(new object[] { new LSL_Integer(deleted.Length), new LSL_Integer(notDeleted) });
+        }
+
+        public LSL_Integer llLinksetDataCountFound(LSL_String pattern)
+        {
+            if (string.IsNullOrEmpty(pattern.m_string) || m_host.ParentGroup.LinksetData is null)
+                return LSL_Integer.Zero;
+
+            return m_host.ParentGroup.LinksetData.CountByPattern(pattern.m_string);
+        }
+
+        public LSL_List llLinksetDataListKeys(LSL_Integer start, LSL_Integer count)
+        {
+            if (m_host.ParentGroup.LinksetData is null)
+                return new LSL_List();
+
+            return new LSL_List(m_host.ParentGroup.LinksetData.ListKeys(start, count));
+        }
+
+        public LSL_List llLinksetDataFindKeys(LSL_String pattern, LSL_Integer start, LSL_Integer count)
+        {
+            if (string.IsNullOrEmpty(pattern.m_string) || m_host.ParentGroup.LinksetData is null)
+                return new LSL_List();
+
+            return new LSL_List(m_host.ParentGroup.LinksetData.ListKeysByPatttern(pattern.m_string, start, count));
+        }
+
+        public LSL_Integer llIsFriend(LSL_Key agent_id)
+        {
+            SceneObjectGroup parentsog = m_host.ParentGroup;
+            if (parentsog is null || parentsog.IsDeleted)
+                return 0;
+
+            if (parentsog.OwnerID.Equals(parentsog.GroupID))
+                return llSameGroup(agent_id);
+
+            if (!UUID.TryParse(agent_id, out UUID agent) || agent.IsZero())
+                return 0;
+
+            IFriendsModule fm = World.RequestModuleInterface<IFriendsModule>();
+            if(fm is null)
+                return 0;
+
+            if (World.TryGetSceneRootPresence(agent, out _))
+                return fm.IsFriend(agent, parentsog.OwnerID) ? 1 : 0;
+
+            if (World.TryGetSceneRootPresence(parentsog.OwnerID, out _))
+                return fm.IsFriend(parentsog.OwnerID, agent) ? 1 : 0;
+
+            return 0;
+        }
+
+        public LSL_Integer llDerezObject(LSL_Key objectUUID, LSL_Integer flag)
+        {
+            if (!UUID.TryParse(objectUUID, out UUID objUUID))
+                return LSL_Integer.Zero;
+
+            if (objUUID.IsZero())
+                return LSL_Integer.Zero;
+
+            SceneObjectGroup sceneOG = World.GetSceneObjectGroup(objUUID);
+
+            if (sceneOG is null || sceneOG.IsDeleted || sceneOG.IsAttachment)
+                return LSL_Integer.Zero;
+
+            if (sceneOG.OwnerID.NotEqual(m_host.OwnerID))
+                return LSL_Integer.Zero;
+
+            // restrict to objects rezzed by host
+            if (sceneOG.RezzerID.NotEqual(m_host.ParentGroup.UUID))
+                return LSL_Integer.Zero;
+
+            if (sceneOG.UUID.Equals(m_host.ParentGroup.UUID))
+                return LSL_Integer.Zero;
+
+            if (flag.value == 0)
+                World.DeleteSceneObject(sceneOG, false);
+            else
+                sceneOG.RootPart.AddFlag(PrimFlags.TemporaryOnRez);
+
+            return LSL_Integer.One;
+        }
+
+        public LSL_Integer llGetLinkSitFlags(LSL_Integer linknum)
+        {
+            SceneObjectPart part = linknum == ScriptBaseClass.LINK_THIS ? m_host : m_host.ParentGroup.GetLinkNumPart(linknum);
+            if (part is not null)
+            {
+                int flags = ScriptBaseClass.SIT_FLAG_OPENSIMFORCED;
+                if(part.IsSitTargetSet)
+                    flags |= 0x01;
+                return new LSL_Integer(flags);
+            }
+            return LSL_Integer.Zero;
+        }
+
+        public void llSetLinkSitFlags(LSL_Integer linknum, LSL_Integer flags)
+        {
+            // does nothing since we do not have any of the flags
+            /*
+            SceneObjectPart part = linknum == ScriptBaseClass.LINK_THIS ? m_host : m_host.ParentGroup.GetLinkNumPart(linknum);
+            if (part is not null)
+            {
+            }
+            */
+        }
+
+        public LSL_String llComputeHash(LSL_String message, LSL_String algo)
+        {
+            switch (algo)
+            {
+                case "md5":
+                    using (MD5 md5 = MD5.Create())
+                    {
+                        byte[] hashedBytes = md5.ComputeHash(Encoding.UTF8.GetBytes(message));
+                        return Util.bytesToLowcaseHexString(hashedBytes);
+                    }
+                case "md5_sha1":
+                    using (MD5 md5 = MD5.Create())
+                    using (SHA1 sha1 = SHA1.Create())
+                    {
+                        byte[] inputBytes = Encoding.UTF8.GetBytes(message);
+                        byte[] md5Hash = md5.ComputeHash(inputBytes);
+                        byte[] sha1Hash = sha1.ComputeHash(inputBytes);
+
+                        byte[] combinedHash = new byte[md5Hash.Length + sha1Hash.Length];
+                        Buffer.BlockCopy(md5Hash, 0, combinedHash, 0, md5Hash.Length);
+                        Buffer.BlockCopy(sha1Hash, 0, combinedHash, md5Hash.Length, sha1Hash.Length);
+                        return BitConverter.ToString(combinedHash).Replace("-", "").ToLower();
+                    }
+                case "sha1":
+                    using (SHA1 sha1 = SHA1.Create())
+                    {
+                        byte[] hashedBytes = sha1.ComputeHash(Encoding.UTF8.GetBytes(message));
+                        return Util.bytesToLowcaseHexString(hashedBytes);
+                    }
+                case "sha224":
+                    using (SHA224 sha224 = SHA224.Create())
+                    {
+                        byte[] hashedBytes = sha224.ComputeHash(Encoding.UTF8.GetBytes(message));
+                        return Util.bytesToLowcaseHexString(hashedBytes);
+                    }
+                case "sha256":
+                    using (SHA256 sha1 = SHA256.Create())
+                    {
+                        byte[] hashedBytes = sha1.ComputeHash(Encoding.UTF8.GetBytes(message));
+                        return Util.bytesToLowcaseHexString(hashedBytes);
+                    }
+                case "sha384":
+                    using (SHA384 sha1 = SHA384.Create())
+                    {
+                        byte[] hashedBytes = sha1.ComputeHash(Encoding.UTF8.GetBytes(message));
+                        return Util.bytesToLowcaseHexString(hashedBytes);
+                    }
+                case "sha512":
+                    using (SHA512 sha1 = SHA512.Create())
+                    {
+                        byte[] hashedBytes = sha1.ComputeHash(Encoding.UTF8.GetBytes(message));
+                        return Util.bytesToLowcaseHexString(hashedBytes);
+                    }
+                default:
+                    break;
+            }
+            return new LSL_String();
+        }
+
+        public LSL_String llGetRenderMaterial(LSL_Integer lface )
+        {
+            return GetMaterial(m_host, lface.value);
+        }
+
+        protected static LSL_String GetMaterial(SceneObjectPart part, int face)
+        {
+            if (part.Shape.RenderMaterials is null ||
+                    part.Shape.RenderMaterials.entries is null ||
+                    part.Shape.RenderMaterials.entries.Length == 0)
+                return ScriptBaseClass.NULL_KEY;
+
+            if (face == ScriptBaseClass.ALL_SIDES)
+                face = 0;
+            else if (face < 0)
+                return ScriptBaseClass.NULL_KEY;
+            else if (face >= GetNumberOfSides(part))
+                return ScriptBaseClass.NULL_KEY;
+
+            UUID asset = UUID.Zero;
+            bool found = false;
+            foreach(Primitive.RenderMaterials.RenderMaterialEntry re in part.Shape.RenderMaterials.entries)
+            {
+                if(re.te_index == face)
+                {
+                    asset = re.id;
+                    found = true;
+                    break;
+                }
+            }
+
+            if(!found)
+                 return ScriptBaseClass.NULL_KEY;
+
+            lock (part.TaskInventory)
+            {
+                part.TaskInventory.LockItemsForRead(true);
+                try
+                { 
+                    foreach (KeyValuePair<UUID, TaskInventoryItem> inv in part.TaskInventory)
+                    {
+                        if (inv.Value.Type == (int)AssetType.Material && inv.Value.AssetID.Equals(asset))
+                            return inv.Value.Name.ToString();
+                    }
+                }
+                finally { part.TaskInventory.LockItemsForRead(false); }
+            }
+
+            if((part.ParentGroup.EffectiveOwnerPerms & (uint)PermissionMask.All) != (uint)PermissionMask.All)
+                return ScriptBaseClass.NULL_KEY;
+
+            return asset.ToString();
+        }
+
+        public LSL_Integer llIsLinkGLTFMaterial(LSL_Integer linknum, LSL_Integer lface)
+        {
+            SceneObjectPart part;
+            if (linknum == ScriptBaseClass.LINK_ROOT)
+                part = m_host.ParentGroup.RootPart;
+            else if (linknum == ScriptBaseClass.LINK_THIS)
+                part = m_host;
+            else
+                part = m_host.ParentGroup.GetLinkNumPart(linknum);
+            if(part is null)
+                return 0;
+
+            if (part.Shape.RenderMaterials is null ||
+                    part.Shape.RenderMaterials.entries is null ||
+                    part.Shape.RenderMaterials.entries.Length == 0)
+                return 0;
+
+            int face = lface.value;
+            if (face == ScriptBaseClass.ALL_SIDES)
+            {
+                int nsides = GetNumberOfSides(part);
+                bool[] pbr = new bool[nsides];
+                foreach(Primitive.RenderMaterials.RenderMaterialEntry re in part.Shape.RenderMaterials.entries)
+                {
+                    if(re.te_index > 0 && re.te_index < pbr.Length && re.id.IsNotZero())
+                        pbr[re.te_index] = true;
+                }
+                foreach(bool b in pbr)
+                {
+                    if (!b)
+                        return 0;
+                }
+                return 1;
+            }
+
+            if (face < 0)
+                return 0;
+            else if (face >= GetNumberOfSides(part))
+                return 0;
+            foreach(Primitive.RenderMaterials.RenderMaterialEntry re in part.Shape.RenderMaterials.entries)
+            {
+                if(re.te_index == face)
+                    return re.id.IsZero() ? 0 : 1;
+            }
+            return 0;
+        }
+
+        public void llSetRenderMaterial(LSL_String materialstr, LSL_Integer lsl_face)
+        {
+            if(m_materialsModule is null)
+                return;
+
+            if(string.IsNullOrEmpty(materialstr.m_string))
+            { 
+                Error("llSetRenderMaterial", "material \"\" not found");
+                return;
+            }
+
+            int face = lsl_face.value;
+            bool changed;
+
+            if(UUID.ZeroString.Equals(materialstr.m_string, StringComparison.OrdinalIgnoreCase))
+            {
+                if(m_host.Shape.RenderMaterials is null || m_host.Shape.RenderMaterials.entries is null || m_host.Shape.RenderMaterials.entries.Length == 0)
+                    return;
+
+                changed = m_materialsModule.CleanMaterialOverrides(ref m_host.Shape.RenderMaterials.overrides, face);
+                if(face == ScriptBaseClass.ALL_SIDES)
+                {
+                    m_host.Shape.RenderMaterials.entries = null;
+                    changed = true;
+                }
+                else
+                    changed |= m_materialsModule.RemoveMaterialEntry(ref m_host.Shape.RenderMaterials.entries, face);
+
+                if(changed)
+                { 
+                    m_host.ParentGroup.HasGroupChanged = true;
+                    m_host.ScheduleUpdate(PrimUpdateFlags.MaterialOvr | PrimUpdateFlags.FullUpdate);
+                    m_host.TriggerScriptChangedEvent(Changed.MATERIAL);
+                }
+                return;
+            }
+
+            UUID matID = ScriptUtils.GetAssetIdFromItemName(m_host, materialstr.m_string, (int)AssetType.Material);
+            if (matID.IsZero())
+            {
+                if (!UUID.TryParse(materialstr.m_string, out matID) || matID.IsZero())
+                { 
+                    Error("llSetRenderMaterial", $"material \"{materialstr.m_string}\" not found");
+                    return;
+                }
+            }
+
+            int nsides = GetNumberOfSides(m_host);
+            if(face >= nsides)
+                return;
+
+            m_host.Shape.RenderMaterials ??= new();
+            m_host.Shape.RenderMaterials.entries ??= new Primitive.RenderMaterials.RenderMaterialEntry[1];
+
+            changed = m_materialsModule.CleanMaterialOverrides(ref m_host.Shape.RenderMaterials.overrides, face);
+            if(face == ScriptBaseClass.ALL_SIDES)
+            {
+                if(m_host.Shape.RenderMaterials.entries is null || m_host.Shape.RenderMaterials.entries.Length != nsides)
+                {
+                    m_host.Shape.RenderMaterials.entries = new Primitive.RenderMaterials.RenderMaterialEntry[nsides];
+                    for (int i = 0; i < m_host.Shape.RenderMaterials.entries.Length; i++)
+                    {
+                        m_host.Shape.RenderMaterials.entries[i] = new()
+                        {
+                            te_index = (byte)i,
+                            id = matID
+                        };
+                    }
+                    changed = true;
+                }
+                else
+                {
+                    for (int i = 0; i < m_host.Shape.RenderMaterials.entries.Length; i++)
+                    {
+                        if(matID.NotEqual(m_host.Shape.RenderMaterials.entries[i].id))
+                        { 
+                            changed = true;
+                            m_host.Shape.RenderMaterials.entries[i].id = matID;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                int indx = 0;
+                for( ; indx < m_host.Shape.RenderMaterials.entries.Length; indx++)
+                {
+                    if (m_host.Shape.RenderMaterials.entries[indx].te_index == face)
+                    {
+                        if(matID.NotEqual(m_host.Shape.RenderMaterials.entries[indx].id))
+                        { 
+                            changed = true;
+                            m_host.Shape.RenderMaterials.entries[indx].id = matID;
+                        }
+                        break;
+                    }
+                }
+                if(indx == m_host.Shape.RenderMaterials.entries.Length)
+                {
+                    Array.Resize(ref m_host.Shape.RenderMaterials.entries, m_host.Shape.RenderMaterials.entries.Length + 1);
+
+                    m_host.Shape.RenderMaterials.entries[indx] = new()
+                    {
+                        te_index = (byte)face,
+                        id = matID
+                    };
+                    changed = true;
+                }
+            }
+            if(changed)
+            { 
+                m_host.ParentGroup.HasGroupChanged = true;
+                m_host.ScheduleUpdate(PrimUpdateFlags.MaterialOvr | PrimUpdateFlags.FullUpdate);
+                m_host.TriggerScriptChangedEvent(Changed.MATERIAL);
+            }
+        }
+
+        public LSL_Vector llWorldPosToHUD(LSL_Vector wp)
+        {
+            if(!m_host.ParentGroup.IsAttachment)
+                return LSL_Vector.Zero;
+
+            uint atp = m_host.ParentGroup.AttachmentPoint;
+            if(atp < (uint)AttachmentPoint.HUDCenter2 || atp > (uint)AttachmentPoint.HUDBottomRight)
+                return LSL_Vector.Zero;
+
+            if (m_item.PermsGranter.NotEqual(m_host.OwnerID) ||
+                (m_item.PermsMask & ScriptBaseClass.PERMISSION_TRACK_CAMERA) == 0)
+            {
+                Error("llGetCameraPos", "No permissions to track the camera");
+                return LSL_Vector.Zero;
+            }
+
+            ScenePresence sp = World.GetScenePresence(m_host.OwnerID);
+            if(sp is null)
+                return LSL_Vector.Zero;
+
+            int h = sp.ControllingClient.viewHeight;
+            float aspect = h > 0 ?(float)sp.ControllingClient.viewWidth / h : 1f;
+
+            Vector3 totarget = (Vector3)wp - sp.CameraPosition;
+            float at = totarget.Dot(sp.CameraAtAxis);
+            float left = totarget.Dot(sp.CameraLeftAxis);
+            float up = totarget.Dot(sp.CameraUpAxis);
+
+            float fov = at * MathF.Tan((float)sp.ControllingClient.FOV * 0.5f);
+            if(fov > 0)
+            {
+                fov = 0.45f / fov;
+                left *= fov;
+                up *= fov;
+            }
+
+            switch(atp)
+            {
+                case (uint)AttachmentPoint.HUDTop:
+                    up -= 0.5f;
+                    break;
+                case (uint)AttachmentPoint.HUDTopLeft:
+                    up -= 0.5f;
+                    left -= 0.5f * aspect;
+                    break;
+                case (uint)AttachmentPoint.HUDTopRight:
+                    up -= 0.5f;
+                    left += 0.5f * aspect;
+                    break;
+                case (uint)AttachmentPoint.HUDBottom:
+                    up += 0.5f;
+                    break;
+                case (uint)AttachmentPoint.HUDBottomLeft:
+                    up += 0.5f;
+                    left -= 0.5f * aspect;
+                    break;
+                case (uint)AttachmentPoint.HUDBottomRight:
+                    up += 0.5f;
+                    left += 0.5f * aspect;
+                    break;
+                default:
+                    break;
+            }
+            return new(at > 0 ? 1 : -1, left, up);
+        }
+
+        static string HMAC_SHA224(string key, string message)
+        {
+            const int blockSize = 64;
+            byte[] keyBytes = Encoding.UTF8.GetBytes(key);
+
+            if (keyBytes.Length > blockSize)
+            {
+                using (SHA224 sha224 = SHA224.Create())
+                {
+                    byte[] hashedBytes = sha224.ComputeHash(keyBytes);
+                }
+            }
+
+            if (keyBytes.Length < blockSize)
+            {
+                byte[] tmp = new byte[blockSize];
+                Array.Copy(keyBytes, tmp, keyBytes.Length);
+                keyBytes = tmp;
+            }
+
+            byte[] o_key_pad = new byte[blockSize];
+            byte[] i_key_pad = new byte[blockSize];
+
+            for (int i = 0; i < blockSize; i++)
+            {
+                o_key_pad[i] = (byte)(keyBytes[i] ^ 0x5c);
+                i_key_pad[i] = (byte)(keyBytes[i] ^ 0x36);
+            }
+
+            byte[] messageBytes = Encoding.UTF8.GetBytes(message);
+
+            byte[] inner = new byte[i_key_pad.Length + messageBytes.Length];
+            Array.Copy(i_key_pad, 0, inner, 0, i_key_pad.Length);
+            Array.Copy(messageBytes, 0, inner, i_key_pad.Length, messageBytes.Length);
+
+            byte[] innerHash;
+
+            using (SHA224 sha224 = SHA224.Create())
+            {
+                innerHash = sha224.ComputeHash(inner);
+            }
+
+            byte[] outer = new byte[o_key_pad.Length + innerHash.Length];
+            Array.Copy(o_key_pad, 0, outer, 0, o_key_pad.Length);
+            Array.Copy(innerHash, 0, outer, o_key_pad.Length, innerHash.Length);
+
+            using (SHA224 sha224 = SHA224.Create())
+            {
+                return Util.bytesToLowcaseHexString(sha224.ComputeHash(outer));
+            }
+        }
+
+        public LSL_String llHMAC(LSL_String private_key, LSL_String message, LSL_String algo)
+        {
+            if (private_key.Length < 1 || message.Length < 1)
+                return new LSL_String();
+
+            try
+            {
+                HMAC hasher;
+                switch (algo)
+                {
+                    case "md5":
+                        hasher = new HMACMD5(Encoding.UTF8.GetBytes(private_key));
+                        break;
+                    case "sha1":
+                        hasher = new HMACSHA1(Encoding.UTF8.GetBytes(private_key));
+                        break;
+                    case "sha224":
+                        return HMAC_SHA224(private_key, message);
+
+                    case "sha256":
+                        hasher = new HMACSHA256(Encoding.UTF8.GetBytes(private_key));
+                        break;
+                    case "sha384":
+                        hasher = new HMACSHA384(Encoding.UTF8.GetBytes(private_key));
+                        break;
+                    case "sha512":
+                        hasher = new HMACSHA512(Encoding.UTF8.GetBytes(private_key));
+                        break;
+                    default:
+                        return new LSL_String();
+                }
+
+                byte[] hashBytes;
+                try
+                {
+                    hashBytes = hasher.ComputeHash(Encoding.UTF8.GetBytes(message));
+                }
+                catch
+                {
+                    return new LSL_String();
+                }
+                finally
+                {
+                    hasher.Dispose();
+                }
+                return new LSL_String(Util.bytesToLowcaseHexString(hashBytes));
+            }
+            catch { }
+            return new LSL_String();
+        }
     }
 
     public class NotecardCache
     {
-        private static ExpiringCacheOS<UUID, string[]> m_Notecards = new ExpiringCacheOS<UUID, string[]>(30000);
+        private static readonly ExpiringCacheOS<UUID, string[]> m_Notecards = new(30000);
 
         public static void Cache(UUID assetID, byte[] text)
         {
@@ -18556,6 +20135,18 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             return "";
         }
 
+        public static string GetllLine(UUID assetID, int lineNumber, int maxLength)
+        {
+            if (m_Notecards.TryGetValue(assetID, 30000, out string[] text))
+            {
+                if (lineNumber >= text.Length)
+                    return "\n\n\n";
+
+                return text[lineNumber].Length < maxLength ? text[lineNumber] : text[lineNumber][..maxLength];
+            }
+            return ScriptBaseClass.NAK;
+        }
+
         /// <summary>
         /// Get a notecard line.
         /// </summary>
@@ -18573,10 +20164,135 @@ namespace OpenSim.Region.ScriptEngine.Shared.Api
             string line = GetLine(assetID, lineNumber);
 
             if (line.Length > maxLength)
-                return line.Substring(0, maxLength);
+                return line[..maxLength];
 
             return line;
         }
 
+    }
+
+    // C# doesn't have a native way to do this so instead of adding a library this will do
+    public class SHA224 : HashAlgorithm, IDisposable
+    {
+        private byte[] stream;
+
+        public SHA224()
+        {
+            HashSizeValue = 224;
+        }
+
+        public override void Initialize()
+        {
+            stream = new byte[224];
+        }
+
+        public static new SHA224 Create()
+        {
+            return new SHA224();
+        }
+
+        public new void Dispose()
+        {
+            base.Dispose();
+        }
+
+        private static byte[] ComputeHashInternal(byte[] data)
+        {
+            uint[] K = {
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+            0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+            0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+            };
+
+            uint[] H = {
+            0xc1059ed8, 0x367cd507, 0x3070dd17, 0xf70e5939,
+            0xffc00b31, 0x68581511, 0x64f98fa7, 0xbefa4fa4
+            };
+
+            ulong bitLength = (ulong)data.Length * 8;
+            int paddedLength = ((data.Length + 9 + 63) / 64) * 64;
+            byte[] padded = new byte[paddedLength];
+            Array.Copy(data, padded, data.Length);
+            padded[data.Length] = 0x80;
+
+            for (int i = 0; i < 8; i++)
+                padded[padded.Length - 8 + i] = (byte)((bitLength >> ((7 - i) * 8)) & 0xFF);
+
+            for (int chunk = 0; chunk < padded.Length / 64; chunk++)
+            {
+                uint[] W = new uint[64];
+
+                for (int i = 0; i < 16; i++)
+                {
+                    W[i] = (uint)(padded[chunk * 64 + i * 4] << 24) |
+                           (uint)(padded[chunk * 64 + i * 4 + 1] << 16) |
+                           (uint)(padded[chunk * 64 + i * 4 + 2] << 8) |
+                           (uint)(padded[chunk * 64 + i * 4 + 3]);
+                }
+
+                for (int i = 16; i < 64; i++)
+                {
+                    uint s0 = (W[i - 15] >> 7 | W[i - 15] << 25) ^ (W[i - 15] >> 18 | W[i - 15] << 14) ^ (W[i - 15] >> 3);
+                    uint s1 = (W[i - 2] >> 17 | W[i - 2] << 15) ^ (W[i - 2] >> 19 | W[i - 2] << 13) ^ (W[i - 2] >> 10);
+                    W[i] = W[i - 16] + s0 + W[i - 7] + s1;
+                }
+
+                uint a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+
+                for (int i = 0; i < 64; i++)
+                {
+                    uint S1 = (e >> 6 | e << 26) ^ (e >> 11 | e << 21) ^ (e >> 25 | e << 7);
+                    uint ch = (e & f) ^ (~e & g);
+                    uint temp1 = h + S1 + ch + K[i] + W[i];
+                    uint S0 = (a >> 2 | a << 30) ^ (a >> 13 | a << 19) ^ (a >> 22 | a << 10);
+                    uint maj = (a & b) ^ (a & c) ^ (b & c);
+                    uint temp2 = S0 + maj;
+
+                    h = g;
+                    g = f;
+                    f = e;
+                    e = d + temp1;
+                    d = c;
+                    c = b;
+                    b = a;
+                    a = temp1 + temp2;
+                }
+
+                H[0] += a;
+                H[1] += b;
+                H[2] += c;
+                H[3] += d;
+                H[4] += e;
+                H[5] += f;
+                H[6] += g;
+                H[7] += h;
+            }
+
+            byte[] result = new byte[28];
+            for (int i = 0; i < 7; i++)
+            {
+                result[i * 4 + 0] = (byte)((H[i] >> 24) & 0xFF);
+                result[i * 4 + 1] = (byte)((H[i] >> 16) & 0xFF);
+                result[i * 4 + 2] = (byte)((H[i] >> 8) & 0xFF);
+                result[i * 4 + 3] = (byte)(H[i] & 0xFF);
+            }
+
+            return result;
+        }
+
+        protected override void HashCore(byte[] array, int ibStart, int cbSize)
+        {
+            stream = array;
+        }
+
+        protected override byte[] HashFinal()
+        {
+            return ComputeHashInternal(stream);
+        }
     }
 }

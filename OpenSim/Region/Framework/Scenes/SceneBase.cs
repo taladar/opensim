@@ -28,12 +28,12 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using OpenMetaverse;
 using log4net;
 using Nini.Config;
 using OpenSim.Framework;
-using OpenSim.Framework.Console;
 
 using OpenSim.Region.Framework.Interfaces;
 using GridRegion = OpenSim.Services.Interfaces.GridRegion;
@@ -56,10 +56,21 @@ namespace OpenSim.Region.Framework.Scenes
 
         #region Fields
 
-        public string Name { get { return RegionInfo.RegionName; } }
+        public string Name
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return RegionInfo.RegionName; }
+        }
+
+        public UUID ID
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return RegionInfo.RegionID; }
+        }
 
         public IConfigSource Config
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return GetConfig(); }
         }
 
@@ -73,33 +84,34 @@ namespace OpenSim.Region.Framework.Scenes
         /// </value>
         public Dictionary<string, IRegionModuleBase> RegionModules
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_regionModules; }
         }
-        private Dictionary<string, IRegionModuleBase> m_regionModules = new Dictionary<string, IRegionModuleBase>();
+        private Dictionary<string, IRegionModuleBase> m_regionModules = [];
 
         /// <value>
         /// The module interfaces available from this scene.
         /// </value>
-        protected Dictionary<Type, List<object>> ModuleInterfaces = new Dictionary<Type, List<object>>();
+        protected Dictionary<Type, List<object>> ModuleInterfaces = [];
 
         /// <summary>
         /// These two objects hold the information about any formats used
         /// by modules that hold agent specific data.
         /// </summary>
         protected List<UUID> FormatsOffered = new List<UUID>();
-        protected Dictionary<object, List<UUID>> FormatsWanted = new Dictionary<object, List<UUID>>();
+        protected Dictionary<object, List<UUID>> FormatsWanted = [];
 
-        protected Dictionary<string, object> ModuleAPIMethods = new Dictionary<string, object>();
+        protected Dictionary<string, object> ModuleAPIMethods = [];
 
         /// <value>
         /// The module commanders available from this scene
         /// </value>
-        protected Dictionary<string, ICommander> m_moduleCommanders = new Dictionary<string, ICommander>();
+        protected Dictionary<string, ICommander> m_moduleCommanders = [];
 
         /// <value>
         /// Registered classes that are capable of creating entities.
         /// </value>
-        protected Dictionary<PCode, IEntityCreator> m_entityCreators = new Dictionary<PCode, IEntityCreator>();
+        protected Dictionary<PCode, IEntityCreator> m_entityCreators = [];
 
         /// <summary>
         /// The last allocated local prim id.  When a new local id is requested, the next number in the sequence is
@@ -108,10 +120,11 @@ namespace OpenSim.Region.Framework.Scenes
         protected int m_lastAllocatedLocalId = 720000;
         protected int m_lastAllocatedIntId = 7200;
 
-        protected readonly ClientManager m_clientManager = new ClientManager();
+        protected readonly ClientManager m_clientManager = new();
 
         public bool LoginsEnabled
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 return m_loginsEnabled;
@@ -130,6 +143,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public bool Ready
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 return m_ready;
@@ -219,10 +233,7 @@ namespace OpenSim.Region.Framework.Scenes
         {
             // RemoteClient.SendLayerData(Heightmap.GetFloatsSerialised());
             ITerrainModule terrModule = RequestModuleInterface<ITerrainModule>();
-            if (terrModule != null)
-            {
-                terrModule.PushTerrain(RemoteClient);
-            }
+            terrModule?.PushTerrain(RemoteClient);
         }
 
         #endregion
@@ -235,14 +246,12 @@ namespace OpenSim.Region.Framework.Scenes
 
         public bool TryGetScenePresence(UUID agentID, out object scenePresence)
         {
-            scenePresence = null;
-            ScenePresence sp = null;
-            if (TryGetScenePresence(agentID, out sp))
+            if (TryGetScenePresence(agentID, out ScenePresence sp))
             {
                 scenePresence = sp;
                 return true;
             }
-
+            scenePresence = null;
             return false;
         }
 
@@ -501,11 +510,10 @@ namespace OpenSim.Region.Framework.Scenes
         /// <returns>null if there is no registered module implementing that interface</returns>
         public T RequestModuleInterface<T>()
         {
-            if (ModuleInterfaces.ContainsKey(typeof(T)) &&
-                    (ModuleInterfaces[typeof(T)].Count > 0))
-                return (T)ModuleInterfaces[typeof(T)][0];
-            else
-                return default(T);
+            if (ModuleInterfaces.TryGetValue(typeof(T), out List<object> mio ) && mio.Count > 0)
+                return (T)mio[0];
+
+            return default;
         }
 
         /// <summary>
@@ -574,11 +582,7 @@ namespace OpenSim.Region.Framework.Scenes
         /// <param name="callback"></param>
         public void AddCommand(IRegionModuleBase module, string command, string shorthelp, string longhelp, string descriptivehelp, CommandDelegate callback)
         {
-            string moduleName = "";
-
-            if (module != null)
-                moduleName = module.Name;
-
+            string moduleName = (module is not null) ? module.Name : string.Empty;
             AddCommand(moduleName, module, command, shorthelp, longhelp, descriptivehelp, callback);
         }
 
@@ -598,14 +602,10 @@ namespace OpenSim.Region.Framework.Scenes
             string category, IRegionModuleBase module, string command,
             string shorthelp, string longhelp, string descriptivehelp, CommandDelegate callback)
         {
-            if (MainConsole.Instance == null)
+            if (MainConsole.Instance is null)
                 return;
 
-            bool shared = false;
-
-            if (module != null)
-                shared = module is ISharedRegionModule;
-
+            bool shared = module is not null && module is ISharedRegionModule;
             MainConsole.Instance.Commands.AddCommand(
                 category, shared, command, shorthelp, longhelp, descriptivehelp, callback);
         }
@@ -626,10 +626,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public void Restart()
         {
-            // This has to be here to fire the event
-            restart handlerPhysicsCrash = OnRestart;
-            if (handlerPhysicsCrash != null)
-                handlerPhysicsCrash(RegionInfo);
+            OnRestart?.Invoke(RegionInfo);
         }
 
         public abstract bool CheckClient(UUID agentID, System.Net.IPEndPoint ep);

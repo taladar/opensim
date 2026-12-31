@@ -58,9 +58,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
                 | GroupPowers.Accountable
                 | GroupPowers.JoinChat
                 | GroupPowers.AllowVoiceChat
-                | GroupPowers.ReceiveNotices
-                | GroupPowers.StartProposal
-                | GroupPowers.VoteOnProposal;
+                | GroupPowers.ReceiveNotices;
 
         // Would this be cleaner as (GroupPowers)ulong.MaxValue?
         public const GroupPowers DefaultOwnerPowers
@@ -98,6 +96,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
                 | GroupPowers.LandRelease
                 | GroupPowers.LandSetSale
                 | GroupPowers.ModerateChat
+                | GroupPowers.PostLinks
                 | GroupPowers.ObjectManipulate
                 | GroupPowers.ObjectSetForSale
                 | GroupPowers.ReceiveNotices
@@ -108,6 +107,12 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
                 | GroupPowers.RoleProperties
                 | GroupPowers.SendNotices
                 | GroupPowers.SetLandingPoint
+                | GroupPowers.StartProposal
+                | GroupPowers.VoteOnProposal
+                | GroupPowers.ExperienceAdmin
+                | GroupPowers.ExperienceCreator
+                | GroupPowers.GroupBanAccess
+                | GroupPowers.HostEvent
                 | GroupPowers.StartProposal
                 | GroupPowers.VoteOnProposal;
 
@@ -517,7 +522,7 @@ namespace OpenSim.Region.OptionalModules.Avatar.XmlRpcGroups
                 foreach (Hashtable groupFind in results.Values)
                 {
                     DirGroupsReplyData data = new DirGroupsReplyData();
-                    data.groupID = new UUID((string)groupFind["GroupID"]); ;
+                    data.groupID = new UUID((string)groupFind["GroupID"]);
                     data.groupName = (string)groupFind["Name"];
                     data.members = int.Parse((string)groupFind["Members"]);
                     // data.searchOrder = order;
@@ -1171,10 +1176,10 @@ namespace Nwc.XmlRpc
                         {
                             resp = (XmlRpcResponse)_deserializer.Deserialize(inputXml);
                         }
-                        catch (Exception e)
+                        catch
                         {
                             RequestResponse = inputXml;
-                            throw e;
+                            throw;
                         }
                     }
                 }

@@ -356,7 +356,7 @@ namespace OpenSim.Region.OptionalModules.World.MoneyModule
                     client.SendAlertMessage(e.Message + " ");
                 }
 
-                client.SendMoneyBalance(TransactionID, true, new byte[0], returnfunds, 0, UUID.Zero, false, UUID.Zero, false, 0, String.Empty);
+                client.SendMoneyBalance(TransactionID, true, Array.Empty<byte>(), returnfunds, 0, UUID.Zero, false, UUID.Zero, false, 0, String.Empty);
             }
             else
             {
@@ -668,7 +668,7 @@ namespace OpenSim.Region.OptionalModules.World.MoneyModule
             {
                 foreach (Scene rs in m_scenes.Values)
                 {
-                    if (rs.RegionInfo.originRegionID == RegionID)
+                    if (rs.RegionInfo.RegionID.Equals(RegionID))
                     {
                         return rs;
                     }
@@ -724,19 +724,25 @@ namespace OpenSim.Region.OptionalModules.World.MoneyModule
 
         private void ValidateLandBuy(Object osender, EventManager.LandBuyArgs e)
         {
-
+            // SellEnabled = false refuses sales for a price, as it does for objects; free transfers always pass.
+            if (!m_sellEnabled && e.parcelPrice > 0)
+                return;
 
             lock (e)
             {
                 e.economyValidated = true;
             }
-
-
         }
 
         private void processLandBuy(Object osender, EventManager.LandBuyArgs e)
         {
-
+            // This module keeps no money, so a purchase it validated is paid. The land module hands the parcel over only
+            // when amountDebited covers the price (LandManagementModule.EventManagerOnLandBuy).
+            lock (e)
+            {
+                if (e.economyValidated)
+                    e.amountDebited = e.parcelPrice;
+            }
         }
 
         /// <summary>

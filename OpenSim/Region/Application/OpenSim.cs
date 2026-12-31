@@ -79,6 +79,7 @@ namespace OpenSim
         private string m_timedScript = "disabled";
         private int m_timeInterval = 1200;
         private System.Timers.Timer m_scriptTimer;
+        private static readonly string[] selecteRootRegionParams = ["change", "region", "root"];
 
         public OpenSim(IConfigSource configSource) : base(configSource)
         {
@@ -105,7 +106,10 @@ namespace OpenSim
                     m_consoleType= startupConfig.GetString("console", String.Empty);
 
                 if (networkConfig != null)
+                {
                     m_consolePort = (uint)networkConfig.GetInt("console_port", 0);
+                    NetworkXffUtil.Initialize(networkConfig);
+                }
 
                 m_timedScript = startupConfig.GetString("timer_Script", "disabled");
                 if (m_timedScript != "disabled")
@@ -185,9 +189,9 @@ namespace OpenSim
             MainServer.Instance.AddSimpleStreamHandler(new SimRobotsHandler());
             MainServer.Instance.AddSimpleStreamHandler(new IndexPHPHandler(MainServer.Instance));
 
-            if (managedStatsURI != String.Empty)
+            if (!string.IsNullOrEmpty(managedStatsURI))
             {
-                string urlBase = String.Format("/{0}/", managedStatsURI);
+                string urlBase = $"/{managedStatsURI}/";
                 StatsManager.StatsPassword = managedStatsPassword;
                 MainServer.Instance.AddHTTPHandler(urlBase, StatsManager.HandleStatsRequest);
                 m_log.InfoFormat("[OPENSIM] Enabling remote managed stats fetch. URL = {0}", urlBase);
@@ -198,9 +202,9 @@ namespace OpenSim
             if (mi != null)
             {
                 if (m_consolePort == 0)
-                    mi.Invoke(m_console, new object[] { m_httpServer });
+                    mi.Invoke(m_console, [m_httpServer]);
                 else
-                    mi.Invoke(m_console, new object[] { MainServer.GetHttpServer(m_consolePort, m_networkServersInfo.HttpListenerAddress) });
+                    mi.Invoke(m_console, [MainServer.GetHttpServer(m_consolePort, m_networkServersInfo.HttpListenerAddress)]);
             }
 
             // Hook up to the watchdog timer
@@ -213,7 +217,7 @@ namespace OpenSim
                 ChangeSelectedRegion("region",
                                      new string[] {"change", "region", SceneManager.Scenes[0].RegionInfo.RegionName});
             else
-                ChangeSelectedRegion("region", new string[] {"change", "region", "root"});
+                ChangeSelectedRegion("region", selecteRootRegionParams);
 
             //Run Startup Commands
             if (String.IsNullOrEmpty(m_startupCommandsFile))
@@ -299,6 +303,10 @@ namespace OpenSim
                                             + "  --mergeReplaceObjects if scene as a object with same id, replace it\n"
                                             + "       without this option, skip loading that object\n"
                                             + "--skip-assets will load the OAR but ignore the assets it contains.\n"
+                                            + "--force-assets will load the OAR and try to upload the assets it contains.\n"
+                                            + "       it will REPLACE those assets on local region cache\n"
+                                            + "       it will also try to upload them to service, but that only work if they are not present"
+                                            + "       Avoid using this except for some recovery attempts"
                                             + "--default-user will use this user for any objects with an owner whose UUID is not found in the grid.\n"
                                             + "--no-objects suppresses the addition of any objects (good for loading only the terrain).\n"
                                             + "--rotation specified rotation to be applied to the oar. Specified in degrees.\n"
@@ -313,7 +321,7 @@ namespace OpenSim
                                             + "1: Rotation (around the incoming OARs region center)\n"
                                             + "2: Cropping (a bounding cube with origin and size)\n"
                                             + "3: Displacement (setting offset coordinates within the destination region)",
-                                          LoadOar); ;
+                                          LoadOar);
 
             m_console.Commands.AddCommand("Archiving", false, "save oar",
                                           //"save oar [-v|--version=<N>] [-p|--profile=<url>] [<OAR path>]",
@@ -520,8 +528,8 @@ namespace OpenSim
             {
                 RegionInfo regionInfo = presence.Scene.RegionInfo;
 
-                if (presence.Firstname.ToLower().Equals(mainParams[2].ToLower()) &&
-                    presence.Lastname.ToLower().Equals(mainParams[3].ToLower()))
+                if (presence.Firstname.Equals(mainParams[2], StringComparison.OrdinalIgnoreCase) &&
+                    presence.Lastname.Equals(mainParams[3],StringComparison.OrdinalIgnoreCase))
                 {
                     MainConsole.Instance.Output(
                             "Kicking user: {0,-16} {1,-16} {2,-37} in region: {3,-16}",
@@ -559,13 +567,12 @@ namespace OpenSim
         {
             if (File.Exists(fileName))
             {
-                using(StreamReader readFile = File.OpenText(fileName))
+                using StreamReader readFile = File.OpenText(fileName);
+
+                string currentLine;
+                while ((currentLine = readFile.ReadLine()) != null)
                 {
-                    string currentLine;
-                    while ((currentLine = readFile.ReadLine()) != null)
-                    {
-                        m_log.Info("[!]" + currentLine);
-                    }
+                    m_log.Info("[!]" + currentLine);
                 }
             }
         }
@@ -611,7 +618,7 @@ namespace OpenSim
                 return;
             }
 
-            float angle = (float)(Convert.ToSingle(args[2]) / 180.0 * Math.PI);
+            float angle = Convert.ToSingle(args[2]) / 180.0f * MathF.PI;
             OpenMetaverse.Quaternion rot = OpenMetaverse.Quaternion.CreateFromAxisAngle(0, 0, 1, angle);
 
             if (args.Length > 4)
@@ -803,8 +810,7 @@ namespace OpenSim
                 case "remove-region":
                     string regRemoveName = CombineParams(cmdparams, 0);
 
-                    Scene removeScene;
-                    if (SceneManager.TryGetScene(regRemoveName, out removeScene))
+                    if (SceneManager.TryGetScene(regRemoveName, out Scene removeScene))
                         RemoveRegion(removeScene, false);
                     else
                         MainConsole.Instance.Output("No region with that name");
@@ -813,8 +819,7 @@ namespace OpenSim
                 case "delete-region":
                     string regDeleteName = CombineParams(cmdparams, 0);
 
-                    Scene killScene;
-                    if (SceneManager.TryGetScene(regDeleteName, out killScene))
+                    if (SceneManager.TryGetScene(regDeleteName, out Scene killScene))
                         RemoveRegion(killScene, true);
                     else
                         MainConsole.Instance.Output("no region with that name");
@@ -1070,11 +1075,10 @@ namespace OpenSim
             SceneManager.ForEachScene(
                 s =>
                 {
-                    ICollection<AgentCircuitData> circuits = s.AuthenticateHandler.GetAgentCircuits().Values;
-                    int n = circuits.Count;
+                    Dictionary<UUID, AgentCircuitData> circuits = s.AuthenticateHandler.GetAgentCircuits();
 
-                    MainConsole.Instance.Output("- Circuits in region {0}: {1}", s.Name, n);
-                    if(n > 0)
+                    MainConsole.Instance.Output($"- Circuits in region {s.Name}: {circuits.Count}");
+                    if(circuits.Count > 0)
                     {
                         ConsoleDisplayTable cdt = new ConsoleDisplayTable();
                         cdt.AddColumn("Avatar name", 24);
@@ -1084,7 +1088,7 @@ namespace OpenSim
                         cdt.AddColumn("Viewer Name", 24);
                         cdt.AddColumn("Svc Urls", 8);
 
-                        foreach (AgentCircuitData aCircuit in circuits)
+                        foreach (AgentCircuitData aCircuit in circuits.Values)
                             cdt.AddRow(
                             aCircuit.Name,
                             aCircuit.child ? "child" : "root",
@@ -1287,7 +1291,7 @@ namespace OpenSim
 
         protected void CreateEstateCommand(string module, string[] args)
         {
-            string response = null;
+            string response;
             if (args.Length == 2)
             {
                 response = "No user specified.";
@@ -1408,7 +1412,7 @@ namespace OpenSim
 
         protected void SetEstateNameCommand(string module, string[] args)
         {
-            string response = null;
+            string response;
 
             Scene scene = SceneManager.CurrentOrFirstScene;
             IEstateModule estateModule = scene.RequestModuleInterface<IEstateModule>();

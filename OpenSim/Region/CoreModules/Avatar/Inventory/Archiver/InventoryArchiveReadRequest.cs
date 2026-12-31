@@ -55,7 +55,7 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
         /// The maximum major version of archive that we can read.  Minor versions shouldn't need a max number since version
         /// bumps here should be compatible.
         /// </summary>
-        public static int MAX_MAJOR_VERSION = 1;
+        public static readonly int MAX_MAJOR_VERSION = 1;
 
         protected TarArchiveReader archive;
 
@@ -207,13 +207,12 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
                 m_rootDestinationFolder = folderCandidates[0];
                 archive = new TarArchiveReader(m_loadStream);
                 byte[] data;
-                TarArchiveReader.TarEntryType entryType;
 
-                while ((data = archive.ReadEntry(out filePath, out entryType)) != null)
+                while ((data = archive.ReadEntry(out filePath, out TarArchiveReader.TarEntryType entryType)) != null)
                 {
                     if (filePath == ArchiveConstants.CONTROL_FILE_PATH)
                     {
-                        LoadControlFile(filePath, data);
+                        LoadControlFile(data);
                     }
                     else if (filePath.StartsWith(ArchiveConstants.ASSETS_PATH))
                     {
@@ -233,16 +232,14 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
                     m_successfulAssetRestores, m_failedAssetRestores);
 
                 //Alicia: When this is called by LibraryModule or Tests, m_module will be null as event is not required
-                if(m_module != null)
-                    m_module.TriggerInventoryArchiveLoaded(m_id, true, m_userInfo, m_invPath, m_loadStream, reportedException, m_successfulItemRestores);
+                m_module?.TriggerInventoryArchiveLoaded(m_id, true, m_userInfo, m_invPath, m_loadStream, reportedException, m_successfulItemRestores);
 
                 return m_loadedNodes;
             }
             catch(Exception Ex)
             {
                 // Trigger saved event with failed result and exception data
-                if (m_module != null)
-                    m_module.TriggerInventoryArchiveLoaded(m_id, false, m_userInfo, m_invPath, m_loadStream, Ex, 0);
+                m_module?.TriggerInventoryArchiveLoaded(m_id, false, m_userInfo, m_invPath, m_loadStream, Ex, 0);
 
                 return m_loadedNodes;
             }
@@ -326,11 +323,11 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
             {
 //                m_log.DebugFormat("[INVENTORY ARCHIVER]: Trying to resolve destination folder {0}", archivePath);
 
-                if (resolvedFolders.ContainsKey(archivePath))
+                if (resolvedFolders.TryGetValue(archivePath, out InventoryFolderBase resolved))
                 {
 //                    m_log.DebugFormat(
 //                        "[INVENTORY ARCHIVER]: Found previously created folder from archive path {0}", archivePath);
-                    return resolvedFolders[archivePath];
+                    return resolved;
                 }
                 else
                 {
@@ -352,7 +349,7 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
                     }
 
                     // Don't include the last slash so find the penultimate one
-                    int penultimateSlashIndex = archivePath.LastIndexOf("/", archivePath.Length - 2);
+                    int penultimateSlashIndex = archivePath.LastIndexOf('/', archivePath.Length - 2);
 
                     if (penultimateSlashIndex >= 0)
                     {
@@ -398,28 +395,27 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
             Dictionary <string, InventoryFolderBase> resolvedFolders,
             Dictionary<UUID, InventoryNodeBase> loadedNodes)
         {
-            string[] rawDirsToCreate = iarPathToReplicate.Split(new char[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            string[] rawDirsToCreate = iarPathToReplicate.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
             for (int i = 0; i < rawDirsToCreate.Length; i++)
             {
 //                m_log.DebugFormat("[INVENTORY ARCHIVER]: Creating folder {0} from IAR", rawDirsToCreate[i]);
 
-                if (!rawDirsToCreate[i].Contains(ArchiveConstants.INVENTORY_NODE_NAME_COMPONENT_SEPARATOR))
-                    continue;
-
                 int identicalNameIdentifierIndex
                     = rawDirsToCreate[i].LastIndexOf(
                         ArchiveConstants.INVENTORY_NODE_NAME_COMPONENT_SEPARATOR);
+                if(identicalNameIdentifierIndex < 0)
+                    continue;
 
                 string newFolderName = rawDirsToCreate[i].Remove(identicalNameIdentifierIndex);
 
                 newFolderName = InventoryArchiveUtils.UnescapeArchivePath(newFolderName);
                 UUID newFolderId = UUID.Random();
+                short foldertype = destFolder is not null && destFolder.Type == (short)FolderType.MyOutfits ? (short)FolderType.Outfit : (short)FolderType.None;
 
-                destFolder
-                    = new InventoryFolderBase(
+                destFolder = new InventoryFolderBase(
                         newFolderId, newFolderName, m_userInfo.PrincipalID,
-                        (short)FolderType.None, destFolder.ID, 1);
+                        foldertype, destFolder.ID, 1);
                 m_InventoryService.AddFolder(destFolder);
 
                 // Record that we have now created this folder
@@ -449,7 +445,7 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
             m_itemIDs[oldID] = item.ID;
 
             UUID ospResolvedId = OspResolver.ResolveOspa(item.CreatorId, m_UserAccountService);
-            if (UUID.Zero != ospResolvedId) // The user exists in this grid
+            if (ospResolvedId.IsNotZero()) // The user exists in this grid
             {
 //                m_log.DebugFormat("[INVENTORY ARCHIVER]: Found creator {0} via OSPA resolution", ospResolvedId);
 
@@ -502,10 +498,10 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
         {
             //IRegionSerialiser serialiser = scene.RequestModuleInterface<IRegionSerialiser>();
             // Right now we're nastily obtaining the UUID from the filename
-            string filename = assetPath.Remove(0, ArchiveConstants.ASSETS_PATH.Length);
-            int i = filename.LastIndexOf(ArchiveConstants.ASSET_EXTENSION_SEPARATOR);
+            string filename = assetPath[ArchiveConstants.ASSETS_PATH.Length..];
+            int indx = filename.LastIndexOf(ArchiveConstants.ASSET_EXTENSION_SEPARATOR);
 
-            if (i == -1)
+            if (indx < 32)
             {
                 m_log.ErrorFormat(
                    "[INVENTORY ARCHIVER]: Could not find extension information in asset path {0} since it's missing the separator {1}.  Skipping",
@@ -514,11 +510,8 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
                 return false;
             }
 
-            string extension = filename.Substring(i);
-            string rawUuid = filename.Remove(filename.Length - extension.Length);
-            UUID assetId = new UUID(rawUuid);
-
-            if (!ArchiveConstants.EXTENSION_TO_ASSET_TYPE.ContainsKey(extension))
+            string extension = filename[indx..];
+            if (!ArchiveConstants.EXTENSION_TO_ASSET_TYPE.TryGetValue(extension, out sbyte assetType))
             {
                 m_log.ErrorFormat(
                    "[INVENTORY ARCHIVER]: Tried to dearchive data with path {0} with an unknown type extension {1}",
@@ -526,7 +519,10 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
                 return false;
             }
 
-            sbyte assetType = ArchiveConstants.EXTENSION_TO_ASSET_TYPE[extension];
+            string rawUuid = filename[..indx];
+            if (!UUID.TryParse(rawUuid, out UUID assetId))
+                return false;
+
             if (assetType == (sbyte)AssetType.Unknown)
             {
                 m_log.WarnFormat("[INVENTORY ARCHIVER]: Importing {0} byte asset {1} with unknown type", data.Length, assetId);
@@ -563,8 +559,10 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
 
             //m_log.DebugFormat("[INVENTORY ARCHIVER]: Importing asset {0}, type {1}", uuid, assetType);
 
-            AssetBase asset = new AssetBase(assetId, "From IAR", assetType, UUID.Zero.ToString());
-            asset.Data = data;
+            AssetBase asset = new(assetId, "From IAR", assetType, UUID.ZeroString)
+            {
+                Data = data
+            };
 
             m_AssetService.Store(asset);
 
@@ -576,7 +574,7 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
         /// </summary>
         /// <param name="path"></param>
         /// <param name="data"></param>
-        public void LoadControlFile(string path, byte[] data)
+        public void LoadControlFile(byte[] data)
         {
             XDocument doc = XDocument.Parse(Encoding.ASCII.GetString(data));
             XElement archiveElement = doc.Element("archive");
@@ -620,7 +618,7 @@ namespace OpenSim.Region.CoreModules.Avatar.Inventory.Archiver
 
             // Trim off the file portion if we aren't already dealing with a directory path
             if (TarArchiveReader.TarEntryType.TYPE_DIRECTORY != entryType)
-                path = path.Remove(path.LastIndexOf("/") + 1);
+                path = path.Remove(path.LastIndexOf('/') + 1);
 
             InventoryFolderBase foundFolder
                 = ReplicateArchivePathToUserInventory(

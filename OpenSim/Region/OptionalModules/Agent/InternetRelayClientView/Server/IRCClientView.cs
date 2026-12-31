@@ -57,6 +57,7 @@ namespace OpenSim.Region.OptionalModules.Agent.InternetRelayClientView.Server
         private UUID m_agentID = UUID.Random();
 
         public ISceneAgent SceneAgent { get; set; }
+        public ViewerFlags ViewerFlags { get; private set; } = 0;
 
         public int PingTimeMS { get { return 0; } }
 
@@ -360,16 +361,16 @@ namespace OpenSim.Region.OptionalModules.Agent.InternetRelayClientView.Server
             {
                 if (OnChatFromClient != null)
                 {
-                    OSChatMessage msg = new OSChatMessage();
-                    msg.Sender = this;
-                    msg.Channel = 0;
-                    msg.From = this.Name;
-                    msg.Message = privmsgArgs[1].Replace(":", "");
-                    msg.Position = Vector3.Zero;
-                    msg.Scene = m_scene;
-                    msg.SenderObject = null;
-                    msg.SenderUUID = this.AgentId;
-                    msg.Type = ChatTypeEnum.Say;
+                    OSChatMessage msg = new OSChatMessage
+                    {
+                        Sender = this,
+                        Channel = 0,
+                        From = Name,
+                        Message = privmsgArgs[1].Replace(":", ""),
+                        Scene = m_scene,
+                        SenderUUID = this.AgentId,
+                        Type = ChatTypeEnum.Say
+                    };
 
                     OnChatFromClient(this, msg);
                 }
@@ -525,7 +526,9 @@ namespace OpenSim.Region.OptionalModules.Agent.InternetRelayClientView.Server
         }
 
         public float StartFar { get; set; }
-
+        public float FOV { get; set; } = 1.25f;
+        public int viewHeight { get; set; } = 480;
+        public int viewWidth { get; set; } = 640;
         public bool TryGet<T>(out T iface)
         {
             iface = default(T);
@@ -661,7 +664,7 @@ namespace OpenSim.Region.OptionalModules.Agent.InternetRelayClientView.Server
 
         public uint CircuitCode
         {
-            get { return (uint)Util.RandomClass.Next(0,int.MaxValue); }
+            get { return (uint)Random.Shared.Next(0,int.MaxValue); }
         }
 
         public IPEndPoint RemoteEndPoint
@@ -1025,19 +1028,12 @@ namespace OpenSim.Region.OptionalModules.Agent.InternetRelayClientView.Server
         {
         }
 
-        public void SendCloudData(int version, float[] cloudCover)
-        {
-
-        }
-
         public void MoveAgentIntoRegion(RegionInfo regInfo, Vector3 pos, Vector3 look)
         {
-
         }
 
         public void InformClientOfNeighbour(ulong neighbourHandle, IPEndPoint neighbourExternalEndPoint)
         {
-
         }
 
         public AgentCircuitData RequestClientInfo()
@@ -1474,7 +1470,7 @@ namespace OpenSim.Region.OptionalModules.Agent.InternetRelayClientView.Server
         }
         public byte[] GetThrottlesPacked(float multiplier)
         {
-            return new byte[0];
+            return Array.Empty<byte>();
         }
 
 #pragma warning disable 0067
@@ -1538,7 +1534,7 @@ namespace OpenSim.Region.OptionalModules.Agent.InternetRelayClientView.Server
 
         }
 
-        public void SendScriptTeleportRequest(string objName, string simName, Vector3 pos, Vector3 lookAt)
+        public void SendScriptTeleportRequest(string objName, string simName, Vector3 pos, int options)
         {
 
         }
@@ -1669,7 +1665,7 @@ namespace OpenSim.Region.OptionalModules.Agent.InternetRelayClientView.Server
 
         }
 
-        public void SendPickInfoReply(UUID pickID, UUID creatorID, bool topPick, UUID parcelID, string name, string desc, UUID snapshotID, string user, string originalName, string simName, Vector3 posGlobal, int sortOrder, bool enabled)
+        public void SendPickInfoReply(UUID pickID, UUID creatorID, bool topPick, UUID parcelID, string name, string desc, UUID snapshotID, string user, string originalName, string simName, Vector3d posGlobal, int sortOrder, bool enabled)
         {
 
         }

@@ -43,28 +43,22 @@ namespace OpenSim.Capabilities.Handlers
         public FetchInventory2ServerConnector(IConfigSource config, IHttpServer server, string configName)
             : base(config, server, configName)
         {
-            if (configName != String.Empty)
+            if (!string.IsNullOrEmpty(configName))
                 m_ConfigName = configName;
 
-            IConfig serverConfig = config.Configs[m_ConfigName];
-            if (serverConfig == null)
-                throw new Exception(String.Format("No section '{0}' in config file", m_ConfigName));
-
-            string invService = serverConfig.GetString("InventoryService", String.Empty);
+            IConfig serverConfig = config.Configs[m_ConfigName] ?? throw new Exception($"No section '{m_ConfigName}' in config file");
+            string invService = serverConfig.GetString("InventoryService", string.Empty);
 
             if (invService.Length == 0)
                 throw new Exception("No InventoryService in config file");
 
-            Object[] args = new Object[] { config };
-            m_InventoryService = ServerUtils.LoadPlugin<IInventoryService>(invService, args);
+            m_InventoryService = ServerUtils.LoadPlugin<IInventoryService>(invService, [config]);
 
             if (m_InventoryService == null)
-                throw new Exception(String.Format("Failed to load InventoryService from {0}; config is {1}", invService, m_ConfigName));
+                throw new Exception($"Failed to load InventoryService from {invService}; config is {m_ConfigName}");
 
-            FetchInventory2Handler fiHandler = new FetchInventory2Handler(m_InventoryService, UUID.Zero);
-            IRequestHandler reqHandler
-                = new RestStreamHandler(
-                    "POST", "/CAPS/FetchInventory/", fiHandler.FetchInventoryRequest, "FetchInventory", null);
+            FetchInventory2Handler fiHandler = new(m_InventoryService, UUID.Zero);
+            IRequestHandler reqHandler = new RestStreamHandler("POST", "/CAPS/FetchInventory/", fiHandler.FetchInventoryRequest, "FetchInventory", null);
             server.AddStreamHandler(reqHandler);
         }
     }

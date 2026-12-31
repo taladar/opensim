@@ -60,8 +60,7 @@ namespace OpenSim.Region.ClientStack.Linden
     [Extension(Path = "/OpenSim/RegionModules", NodeName = "RegionModule", Id = "SimulatorFeaturesModule")]
     public class SimulatorFeaturesModule : INonSharedRegionModule, ISimulatorFeaturesModule
     {
-        private static readonly ILog m_log =
-            LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
+        private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         public event SimulatorFeaturesRequestDelegate OnSimulatorFeaturesRequest;
 
@@ -70,13 +69,13 @@ namespace OpenSim.Region.ClientStack.Linden
         /// <summary>
         /// Simulator features
         /// </summary>
-        private OSDMap m_features = new OSDMap();
+        private readonly OSDMap m_features = new();
 
         private bool m_ExportSupported = false;
 
-        private bool m_doScriptSyntax;
+        private bool m_doScriptSyntax = true;
 
-        static private object m_scriptSyntaxLock = new object();
+        static private readonly object m_scriptSyntaxLock = new();
         static private UUID m_scriptSyntaxID = UUID.Zero;
         static private byte[] m_scriptSyntaxXML = null;
 
@@ -85,7 +84,6 @@ namespace OpenSim.Region.ClientStack.Linden
         public void Initialise(IConfigSource source)
         {
             IConfig config = source.Configs["SimulatorFeatures"];
-            m_doScriptSyntax = true;
             if (config != null)
             {
                 m_ExportSupported = config.GetBoolean("ExportSupported", m_ExportSupported);
@@ -135,40 +133,46 @@ namespace OpenSim.Region.ClientStack.Linden
         {
             lock (m_features)
             {
-                m_features["MeshRezEnabled"] = true;
-                m_features["MeshUploadEnabled"] = true;
-                m_features["MeshXferEnabled"] = true;
+                m_features["AnimatedObjects"] = new OSDMap()
+                {
+                    ["AnimatedObjectMaxTris"] = OSD.FromInteger(150000),
+                    ["MaxAgentAnimatedObjectAttachments"] = OSD.FromInteger(Constants.MaxAgentAnimatedObjectAttachments)
+                };
 
                 m_features["BakesOnMeshEnabled"] = true;
-
-                m_features["PhysicsMaterialsEnabled"] = true;
-                OSDMap typesMap = new OSDMap();
-                typesMap["convex"] = true;
-                typesMap["none"] = true;
-                typesMap["prim"] = true;
-                m_features["PhysicsShapeTypes"] = typesMap;
 
                 if(m_doScriptSyntax && !m_scriptSyntaxID.IsZero())
                     m_features["LSLSyntaxId"] = OSD.FromUUID(m_scriptSyntaxID);
 
-                OSDMap meshAnim = new OSDMap();
-                meshAnim["AnimatedObjectMaxTris"] = OSD.FromInteger(150000);
-                meshAnim["MaxAgentAnimatedObjectAttachments"] = OSD.FromInteger(2);
-                m_features["AnimatedObjects"] = meshAnim;
-
                 m_features["MaxAgentAttachments"] = OSD.FromInteger(Constants.MaxAgentAttachments);
+                m_features["MaxAgentGroups"] = OSD.FromInteger(Constants.MaxAgentGroups);
                 m_features["MaxAgentGroupsBasic"] = OSD.FromInteger(Constants.MaxAgentGroups);
                 m_features["MaxAgentGroupsPremium"] = OSD.FromInteger(Constants.MaxAgentGroups);
 
-                // Extra information for viewers that want to use it
-                // TODO: Take these out of here into their respective modules, like map-server-url
-                OSDMap extrasMap;
-                if(m_features.ContainsKey("OpenSimExtras"))
+                m_features["MaxEstateAccessIds"] = OSD.FromInteger(Constants.MaxEstateAccessIds);
+                m_features["MaxEstateManagers"] = OSD.FromInteger(Constants.MaxEstateManagers);
+
+                m_features["MaxTextureResolution"] = OSD.FromInteger(Constants.MaxTextureResolution);
+
+                m_features["MaxProfilePicks"] = OSD.FromInteger(Constants.MaxProfilePicks);
+
+                m_features["MeshRezEnabled"] = true;
+                m_features["MeshUploadEnabled"] = true;
+                m_features["MeshXferEnabled"] = true;
+
+                m_features["MirrorsEnabled"] = true;
+
+                m_features["PhysicsMaterialsEnabled"] = true;
+
+                m_features["PhysicsShapeTypes"] = new OSDMap()
                 {
-                    extrasMap = (OSDMap)m_features["OpenSimExtras"];
-                }
-                else
-                    extrasMap = new OSDMap();
+                    ["convex"] = true,
+                    ["none"] = true,
+                    ["prim"] = true
+                };
+
+                // Extra information for viewers that want to use it
+                OSDMap extrasMap = m_features.TryGetValue("OpenSimExtras", out OSD oe) ? oe as OSDMap : new OSDMap();
 
                 extrasMap["AvatarSkeleton"] = true;
                 extrasMap["AnimationSet"] = true;
@@ -180,8 +184,8 @@ namespace OpenSim.Region.ClientStack.Linden
 
                 if (m_ExportSupported)
                     extrasMap["ExportSupported"] = true;
-                if (extrasMap.Count > 0)
-                    m_features["OpenSimExtras"] = extrasMap;
+
+                m_features["OpenSimExtras"] = extrasMap;
             }
         }
 
@@ -191,7 +195,7 @@ namespace OpenSim.Region.ClientStack.Linden
                 new SimpleStreamHandler("/" + UUID.Random(),
                     delegate (IOSHttpRequest request, IOSHttpResponse response)
                     {
-                        HandleSimulatorFeaturesRequest(request, response, agentID);
+                        HandleSimulatorFeaturesRequest(request, response, caps);
                     }));
 
             if (m_doScriptSyntax && !m_scriptSyntaxID.IsZero() && m_scriptSyntaxXML != null)
@@ -217,9 +221,9 @@ namespace OpenSim.Region.ClientStack.Linden
                 else
                 {
                     extrasMap = new OSDMap();
+                    m_features["OpenSimExtras"] = extrasMap;
                 }
                 extrasMap[name] = value;
-                m_features["OpenSimExtras"] = extrasMap;
             }
         }
 
@@ -240,12 +244,19 @@ namespace OpenSim.Region.ClientStack.Linden
             value = null;
             lock (m_features)
             {
-                if (!m_features.TryGetValue("OpenSimExtras", out OSD extra))
-                    return false;
-                if(!(extra is OSDMap))
-                    return false;
-                return (extra as OSDMap).TryGetValue(name, out value);
+                if (m_features.TryGetValue("OpenSimExtras", out OSD extra) && extra is OSDMap exm)
+                    return exm.TryGetValue(name, out value);
             }
+            return false;
+        }
+        public bool OpenSimExtraFeatureContains(string name)
+        {
+            lock (m_features)
+            {
+                if (m_features.TryGetValue("OpenSimExtras", out OSD extra) && extra is OSDMap exm)
+                    return exm.ContainsKey(name);
+            }
+            return false;
         }
 
         public OSDMap GetFeatures()
@@ -259,14 +270,14 @@ namespace OpenSim.Region.ClientStack.Linden
             // This isn't the cheapest way of doing this but the rate
             // of occurrence is low (on sim entry only) and it's a sure
             // way to get a true deep copy.
-            OSD copy = OSDParser.DeserializeLLSDXml(OSDParser.SerializeLLSDXmlString(m_features));
+            OSD copy = OSDParser.DeserializeLLSDXml(OSDParser.SerializeLLSDXmlToBytes(m_features));
 
             return (OSDMap)copy;
         }
 
-        private void HandleSimulatorFeaturesRequest(IOSHttpRequest request, IOSHttpResponse response, UUID agentID)
+        private void HandleSimulatorFeaturesRequest(IOSHttpRequest request, IOSHttpResponse response, Caps caps)
         {
-            //            m_log.DebugFormat("[SIMULATOR FEATURES MODULE]: SimulatorFeatures request");
+            // m_log.DebugFormat("[SIMULATOR FEATURES MODULE]: SimulatorFeatures request");
 
             if (request.HttpMethod != "GET")
             {
@@ -274,24 +285,35 @@ namespace OpenSim.Region.ClientStack.Linden
                 return;
             }
 
-            ScenePresence sp = m_scene.GetScenePresence(agentID);
-            if (sp == null)
-            {
-                response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
-                response.AddHeader("Retry-After", "5");
-                return;
-            }
-
             OSDMap copy = DeepCopy();
 
-            // Let's add the agentID to the destination guide, if it is expecting that.
-            if (copy.ContainsKey("OpenSimExtras") && ((OSDMap)(copy["OpenSimExtras"])).ContainsKey("destination-guide-url"))
-                ((OSDMap)copy["OpenSimExtras"])["destination-guide-url"] = Replace(((OSDMap)copy["OpenSimExtras"])["destination-guide-url"], "[USERID]", agentID.ToString());
+            if ((caps.Flags & Caps.CapsFlags.TPBR) != 0)
+            {
+                copy["PBRMaterialSwatchEnabled"] = true;
+                copy["PBRTerrainEnabled"] = true;
+            }
 
-            OnSimulatorFeaturesRequest?.Invoke(agentID, ref copy);
+            // Let's add the agentID to the destination guide, if it is expecting that.
+            if(copy.TryGetValue("OpenSimExtras", out OSD oe))
+            {
+                if(((OSDMap)oe).TryGetValue("destination-guide-url", out OSD dgl))
+                {
+                    ((OSDMap)oe)["destination-guide-url"] = Replace(dgl.AsString(), "[USERID]", caps.AgentID.ToString());
+                }
+            }
+
+            if(OnSimulatorFeaturesRequest != null)
+            {
+                foreach(SimulatorFeaturesRequestDelegate sd in OnSimulatorFeaturesRequest.GetInvocationList())
+                try
+                {
+                    sd?.Invoke(caps.AgentID, ref copy);
+                }
+                catch { }
+            }
 
             //Send back data
-            response.RawBuffer = Util.UTF8.GetBytes(OSDParser.SerializeLLSDXmlString(copy));
+            response.RawBuffer = OSDParser.SerializeLLSDXmlToBytes(copy);
             response.StatusCode = (int)HttpStatusCode.OK;
         }
 
@@ -325,13 +347,7 @@ namespace OpenSim.Region.ClientStack.Linden
             GridInfo ginfo = scene.SceneGridInfo;
             lock (m_features)
             {
-                OSDMap extrasMap;
-                if (m_features.TryGetValue("OpenSimExtras", out OSD extra))
-                    extrasMap = extra as OSDMap;
-                else
-                {
-                    extrasMap = new OSDMap();
-                }
+                OSDMap extrasMap = m_features.TryGetOSDMap("OpenSimExtras", out OSDMap extra) ? extra : new OSDMap();
 
                 foreach (string key in extraFeatures.Keys)
                 {
@@ -358,20 +374,20 @@ namespace OpenSim.Region.ClientStack.Linden
                         case "destination-guide-url":
                             ginfo.DestinationGuideURL = val;
                             break;
-                        /* keep this local to avoid issues with diferent modules
                         case "currency-base-uri":
-                            ginfo.EconomyURL = val;
+                            // keep this local to avoid issues with diferent modules
+                            // ginfo.EconomyURL = val;
                             break;
-                        */
                         default:
-                            extrasMap[key] = val;
                             if (key == "ExportSupported")
                             {
-                                bool.TryParse(val, out m_ExportSupported);
+                                _ = bool.TryParse(val, out m_ExportSupported);
+                                extrasMap[key] = m_ExportSupported;
                             }
+                            else
+                                extrasMap[key] = val;
                             break;
                     }
-
                 }
                 m_features["OpenSimExtras"] = extrasMap;
             }
@@ -399,23 +415,21 @@ namespace OpenSim.Region.ClientStack.Linden
                 {
                     using (StreamReader sr = File.OpenText("ScriptSyntax.xml"))
                     {
-                        StringBuilder sb = new StringBuilder(400*1024);
-
-                        string s="";
+                        StringBuilder sb = new(400*1024);
                         char[] trimc = new char[] {' ','\t', '\n', '\r'};
 
-                        s = sr.ReadLine();
-                        if(s == null)
+                        string s = sr.ReadLine();
+                        if(s is null)
                             return;
                         s = s.Trim(trimc);
-                        UUID id;
-                        if(!UUID.TryParse(s,out id))
+
+                        if(!UUID.TryParse(s, out UUID id))
                             return;
 
-                        while ((s = sr.ReadLine()) != null)
+                        while ((s = sr.ReadLine()) is not null)
                         {
                             s = s.Trim(trimc);
-                            if (String.IsNullOrEmpty(s) || s.StartsWith("<!--"))
+                            if (string.IsNullOrEmpty(s) || s.StartsWith("<!--"))
                                 continue;
                             sb.Append(s);
                         }

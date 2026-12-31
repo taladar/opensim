@@ -41,6 +41,7 @@ using OpenSim.Region.Framework.Scenes;
 using GridRegion = OpenSim.Services.Interfaces.GridRegion;
 using PresenceInfo = OpenSim.Services.Interfaces.PresenceInfo;
 using OpenSim.Services.Interfaces;
+using System.Net.Http;
 
 namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
 {
@@ -50,9 +51,9 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
         private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         private bool m_Enabled = false;
-        protected string m_MessageKey = String.Empty;
+        protected string m_MessageKey = string.Empty;
         protected List<Scene> m_Scenes = new List<Scene>();
-        protected Dictionary<UUID, UUID> m_UserRegionMap = new Dictionary<UUID, UUID>();
+        protected Dictionary<UUID, UUID> m_UserRegionMap = new();
 
         public event UndeliveredMessage OnUndeliveredMessage;
 
@@ -63,8 +64,7 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
         {
             get
             {
-                if (m_PresenceService == null)
-                    m_PresenceService = m_Scenes[0].RequestModuleInterface<IPresenceService>();
+                m_PresenceService ??= m_Scenes[0].RequestModuleInterface<IPresenceService>();
                 return m_PresenceService;
             }
         }
@@ -79,7 +79,7 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
                     return;
                 }
 
-                m_MessageKey = cnf.GetString("MessageKey", String.Empty);
+                m_MessageKey = cnf.GetString("MessageKey", string.Empty);
             }
             m_log.Debug("[MESSAGE TRANSFER]: Module enabled");
             m_Enabled = true;
@@ -137,7 +137,7 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
             get { return null; }
         }
 
-        public virtual void SendInstantMessage(GridInstantMessage im, MessageResultNotification result)
+        public virtual void SendInstantMessage(GridInstantMessage im, MessageResultNotification result, bool ToRootOnly = false)
         {
             UUID toAgentID = new UUID(im.toAgentID);
             if (toAgentID.IsZero())
@@ -164,14 +164,13 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
                     }
                 }
             }
-            if (achildsp != null)
+            if (!ToRootOnly && achildsp != null)
             {
                 // m_log.DebugFormat("[HG INSTANT MESSAGE]: Delivering IM to child agent {0} {1}", sp.Name, toAgentID);
                 achildsp.ControllingClient.SendInstantMessage(im);
                 result(true);
                 return;
             }
-
             //m_log.DebugFormat("[INSTANT MESSAGE]: Delivering IM to {0} via XMLRPC", im.toAgentID);
 
             SendGridInstantMessageViaXMLRPC(im, result);
@@ -179,6 +178,13 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
 
         public virtual void HandleUndeliverableMessage(GridInstantMessage im, MessageResultNotification result)
         {
+            // Don't save this warning as an offline IM
+            if (AiAvatarWarning.IsWarning(im))
+            {
+                result(false);
+                return;
+            }
+
             UndeliveredMessage handlerUndeliveredMessage = OnUndeliveredMessage;
 
             // If this event has handlers, then an IM from an agent will be
@@ -225,7 +231,7 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
                 uint ParentEstateID=0;
                 Vector3 Position = Vector3.Zero;
                 UUID RegionID = UUID.Zero ;
-                byte[] binaryBucket = new byte[0];
+                byte[] binaryBucket = Array.Empty<byte>();
 
                 float pos_x = 0;
                 float pos_y = 0;
@@ -367,7 +373,7 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
                     string requestData3 = (string)requestData["binary_bucket"];
                     if (string.IsNullOrEmpty(requestData3))
                     {
-                        binaryBucket = new byte[0];
+                        binaryBucket = Array.Empty<byte>();
                     }
                     else
                     {
@@ -597,9 +603,11 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
             ArrayList SendParams = new ArrayList();
             SendParams.Add(xmlrpcdata);
             XmlRpcRequest GridReq = new XmlRpcRequest("grid_instant_message", SendParams);
+            HttpClient hclient = null;
             try
             {
-                XmlRpcResponse GridResp = GridReq.Send(reginfo.ServerURI, 3000);
+                hclient = WebUtil.GetNewGlobalHttpClient(10000);
+                XmlRpcResponse GridResp = GridReq.Send(reginfo.ServerURI, hclient);
                 Hashtable responseData = (Hashtable)GridResp.Value;
                 if (responseData.ContainsKey("success"))
                 {
@@ -617,9 +625,13 @@ namespace OpenSim.Region.CoreModules.Avatar.InstantMessage
                     return false;
                 }
             }
-            catch (WebException e)
+            catch (Exception e)
             {
                 m_log.ErrorFormat("[GRID INSTANT MESSAGE]: Error sending message to {0} : {1}",  reginfo.ServerURI.ToString(), e.Message);
+            }
+            finally
+            {
+                hclient?.Dispose();
             }
 
             return false;

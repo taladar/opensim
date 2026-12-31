@@ -41,8 +41,8 @@ namespace OpenSim.Framework.AssetLoader.Filesystem
 {
     public class AssetLoaderFileSystem : IAssetLoader
     {
-        private static readonly UUID LIBRARY_OWNER_ID = new UUID("11111111-1111-0000-0000-000100bba000");
-        private static readonly string LIBRARY_OWNER_IDstr = "11111111-1111-0000-0000-000100bba000";
+        private const string LIBRARY_OWNER_IDstr = "11111111-1111-0000-0000-000100bba000";
+        private static readonly UUID LIBRARY_OWNER_ID = new UUID(LIBRARY_OWNER_IDstr);
 
         private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
@@ -58,6 +58,7 @@ namespace OpenSim.Framework.AssetLoader.Filesystem
             }
             else
             {
+                asset.Data = Array.Empty<byte>();
                 m_log.InfoFormat("[ASSETS]: Instantiated: [{0}]", name);
             }
 
@@ -77,9 +78,8 @@ namespace OpenSim.Framework.AssetLoader.Filesystem
             if (fInfo.Exists)
             {
                 FileStream fStream = new FileStream(path, FileMode.Open, FileAccess.Read);
-                byte[] idata = new byte[numBytes];
                 BinaryReader br = new BinaryReader(fStream);
-                idata = br.ReadBytes((int)numBytes);
+                byte[] idata = br.ReadBytes((int)numBytes);
                 br.Close();
                 fStream.Close();
                 info.Data = idata;
@@ -145,9 +145,13 @@ namespace OpenSim.Framework.AssetLoader.Filesystem
                         string assetIdStr = source.Configs[i].GetString("assetID", UUID.Random().ToString());
                         string name = source.Configs[i].GetString("name", String.Empty);
                         sbyte type = (sbyte)source.Configs[i].GetInt("assetType", 0);
-                        string assetPath = Path.Combine(dir, source.Configs[i].GetString("fileName", String.Empty));
 
-                        AssetBase newAsset = CreateAsset(assetIdStr, name, assetPath, type);
+                        string assetPath =  source.Configs[i].GetString("fileName", String.Empty);
+                        AssetBase newAsset;
+                        if (string.IsNullOrEmpty(assetPath))
+                            newAsset = CreateAsset(assetIdStr, name, null, type);
+                        else
+                            newAsset = CreateAsset(assetIdStr, name, Path.Combine(dir, assetPath), type);
 
                         newAsset.Type = type;
                         assets.Add(newAsset);

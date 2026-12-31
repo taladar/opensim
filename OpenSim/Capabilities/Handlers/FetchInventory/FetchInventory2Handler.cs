@@ -27,7 +27,6 @@
 
 using System.Net;
 using System.Reflection;
-using System.Text;
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
 using OpenSim.Framework;
@@ -68,10 +67,11 @@ namespace OpenSim.Capabilities.Handlers
                 itemIDs[i++] = osdItemId["item_id"].AsUUID();
             }
 
-            InventoryItemBase[] items = null;
+            InventoryItemBase[] items;
 
             if (m_agentID.IsZero())
             {
+                i = 0;
                 items = new InventoryItemBase[itemsRequested.Count];
                 foreach (UUID id in itemIDs)
                     items[i++] = m_inventoryService.GetItem(UUID.Zero, id);
@@ -89,7 +89,7 @@ namespace OpenSim.Capabilities.Handlers
             else
                 LLSDxmlEncode2.AddElem("agent_id", m_agentID, lsl);
 
-            if(items == null || items.Length == 0)
+            if(items is null || items.Length == 0)
             {
                 LLSDxmlEncode2.AddEmptyArray("items", lsl);
             }
@@ -98,8 +98,7 @@ namespace OpenSim.Capabilities.Handlers
                 LLSDxmlEncode2.AddArray("items", lsl);
                 foreach (InventoryItemBase item in items)
                 {
-                    if (item != null)
-                        item.ToLLSDxml(lsl, 0xff);
+                    item?.ToLLSDxml(lsl, 0xff);
                 }
                 LLSDxmlEncode2.AddEndArray(lsl);
             }            
@@ -151,8 +150,7 @@ namespace OpenSim.Capabilities.Handlers
                 LLSDxmlEncode2.AddArray("items", lsl);
                 foreach (InventoryItemBase item in items)
                 {
-                    if (item != null)
-                        item.ToLLSDxml(lsl, 0xff);
+                    item?.ToLLSDxml(lsl, 0xff);
                 }
                 LLSDxmlEncode2.AddEndArray(lsl);
             }

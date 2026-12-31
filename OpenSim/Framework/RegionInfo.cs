@@ -28,10 +28,10 @@
 using System;
 using System.Collections.Generic;
 using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
 using System.Xml;
 using System.IO;
+using System.Runtime.CompilerServices;
 using log4net;
 using Nini.Config;
 using OpenMetaverse;
@@ -46,21 +46,15 @@ namespace OpenSim.Framework
         private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
         private static readonly string LogHeader = "[REGION INFO]";
 
-        public bool commFailTF = false;
         public ConfigurationMember configMember;
-        public string DataStore = String.Empty;
 
-        public string RegionFile = String.Empty;
+        public string RegionFile = string.Empty;
         public bool isSandbox = false;
         public bool Persistent = true;
 
         private EstateSettings m_estateSettings;
         private RegionSettings m_regionSettings;
-        // private IConfigSource m_configSource = null;
 
-        public UUID originRegionID = UUID.Zero;
-        public string proxyUrl = "";
-        public int ProxyOffset = 0;
         public string regionSecret = UUID.Random().ToString();
 
         public string osSecret;
@@ -215,13 +209,10 @@ namespace OpenSim.Framework
 
         public EstateSettings EstateSettings
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                if (m_estateSettings == null)
-                {
-                    m_estateSettings = new EstateSettings();
-                }
-
+                m_estateSettings ??= new EstateSettings();
                 return m_estateSettings;
             }
 
@@ -230,13 +221,10 @@ namespace OpenSim.Framework
 
         public RegionSettings RegionSettings
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                if (m_regionSettings == null)
-                {
-                    m_regionSettings = new RegionSettings();
-                }
-
+                m_regionSettings ??= new RegionSettings();
                 return m_regionSettings;
             }
 
@@ -245,41 +233,49 @@ namespace OpenSim.Framework
 
         public float NonphysPrimMin
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_nonphysPrimMin; }
         }
 
         public int NonphysPrimMax
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_nonphysPrimMax; }
         }
 
         public float PhysPrimMin
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_physPrimMin; }
         }
 
         public int PhysPrimMax
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_physPrimMax; }
         }
 
         public bool ClampPrimSize
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_clampPrimSize; }
         }
 
         public int ObjectCapacity
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_objectCapacity; }
         }
 
         public int MaxPrimsPerUser
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_maxPrimsPerUser; }
         }
 
         public int LinksetCapacity
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_linksetCapacity; }
         }
 
@@ -325,7 +321,7 @@ namespace OpenSim.Framework
                 }
             }
             set {
-                if ( value.EndsWith("/") ) {
+                if ( value.EndsWith('/') ) {
                     m_serverURI = value;
                 } else {
                     m_serverURI = value + '/';
@@ -345,7 +341,7 @@ namespace OpenSim.Framework
             set { m_remotingPort = value; }
         }
 
-        
+
         /// <value>
         /// This accessor can throw all the exceptions that Dns.GetHostAddresses can throw.
         ///
@@ -407,6 +403,14 @@ namespace OpenSim.Framework
         public ulong RegionHandle
         {
             get { return Util.UIntsToLong(WorldLocX, WorldLocY); }
+        }
+
+        //for legacy modules only
+        [Obsolete]
+        public UUID originRegionID
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return RegionID; }
         }
 
         public void SetEndPoint(string ipaddr, int port)
@@ -499,8 +503,6 @@ namespace OpenSim.Framework
                 config.Set("RegionUUID", regionUUID);
             }
 
-            originRegionID = RegionID; // What IS this?! (Needed for RegionCombinerModule?)
-
             // Location
             //
             allKeys.Remove("Location");
@@ -511,7 +513,7 @@ namespace OpenSim.Framework
                 config.Set("Location", location);
             }
 
-            string[] locationElements = location.Split(new char[] {','});
+            string[] locationElements = location.Split(Util.SplitCommaArray);
 
             RegionLocX = Convert.ToUInt32(locationElements[0]);
             RegionLocY = Convert.ToUInt32(locationElements[1]);
@@ -683,41 +685,47 @@ namespace OpenSim.Framework
         private void DoDefaultLandingSanityChecks()
         {
             // Sanity Check Default Landing
-            float buffer_zone = 5f;
-
             bool ValuesCapped = false;
 
             // Minimum Positions
-            if (DefaultLandingPoint.X < buffer_zone)
+            if (DefaultLandingPoint.X < Constants.DefaultLandingBorderBuffer)
             {
-                DefaultLandingPoint.X = buffer_zone;
+                DefaultLandingPoint.X = Constants.DefaultLandingBorderBuffer;
                 ValuesCapped = true;
             }
 
-            if (DefaultLandingPoint.Y < buffer_zone)
+            if (DefaultLandingPoint.Y < Constants.DefaultLandingBorderBuffer)
             {
-                DefaultLandingPoint.Y = buffer_zone;
+                DefaultLandingPoint.Y = Constants.DefaultLandingBorderBuffer;
                 ValuesCapped = true;
             }
 
             // Maximum Positions
-            if (DefaultLandingPoint.X > RegionSizeX - buffer_zone)
+            if (DefaultLandingPoint.X > RegionSizeX - Constants.DefaultLandingBorderBuffer)
             {
-                DefaultLandingPoint.X = RegionSizeX - buffer_zone;
+                DefaultLandingPoint.X = RegionSizeX - Constants.DefaultLandingBorderBuffer;
                 ValuesCapped = true;
             }
 
-            if (DefaultLandingPoint.Y > RegionSizeY - buffer_zone)
+            if (DefaultLandingPoint.Y > RegionSizeY - Constants.DefaultLandingBorderBuffer)
             {
-                DefaultLandingPoint.Y = RegionSizeY - buffer_zone;
+                DefaultLandingPoint.Y = RegionSizeY - Constants.DefaultLandingBorderBuffer;
                 ValuesCapped = true;
             }
 
             // Height
-            if (DefaultLandingPoint.Z < 0f)
-                DefaultLandingPoint.Z = 0f;
+            if (DefaultLandingPoint.Z < Constants.MinSimulationHeight)
+            {
+                DefaultLandingPoint.Z = Constants.MinSimulationHeight;
+                ValuesCapped = true;
+            }
+            else if (DefaultLandingPoint.Z > Constants.MaxSimulationHeight)
+            { 
+                DefaultLandingPoint.Z = Constants.MaxSimulationHeight;
+                ValuesCapped = true;
+            }
 
-            if (ValuesCapped == true)
+            if (ValuesCapped)
                 m_log.WarnFormat("[RegionInfo]: The default landing location for {0} has been capped to {1}", RegionName, DefaultLandingPoint);
         }
 
@@ -762,8 +770,8 @@ namespace OpenSim.Framework
                 // There is a practical limit to region size.
                 if (RegionSizeX > Constants.MaximumRegionSize || RegionSizeY > Constants.MaximumRegionSize)
                 {
-                    RegionSizeX = Util.Clamp<uint>(RegionSizeX, Constants.RegionSize, Constants.MaximumRegionSize);
-                    RegionSizeY = Util.Clamp<uint>(RegionSizeY, Constants.RegionSize, Constants.MaximumRegionSize);
+                    RegionSizeX = Math.Clamp(RegionSizeX, Constants.RegionSize, Constants.MaximumRegionSize);
+                    RegionSizeY = Math.Clamp(RegionSizeY, Constants.RegionSize, Constants.MaximumRegionSize);
                     m_log.ErrorFormat("{0} Region dimensions must be less than {1}. Clamping {2}'s size to <{3},{4}>",
                                         LogHeader, Constants.MaximumRegionSize, m_regionName, RegionSizeX, RegionSizeY);
                 }
@@ -786,9 +794,6 @@ namespace OpenSim.Framework
             string location = String.Format("{0},{1}", RegionLocX, RegionLocY);
             config.Set("Location", location);
 
-            if (DataStore != String.Empty)
-                config.Set("Datastore", DataStore);
-
             if (RegionSizeX != Constants.RegionSize || RegionSizeY != Constants.RegionSize)
             {
                 config.Set("SizeX", RegionSizeX);
@@ -803,13 +808,13 @@ namespace OpenSim.Framework
             config.Set("ExternalHostName", m_externalHostName);
 
             if (m_nonphysPrimMin > 0)
-                config.Set("NonphysicalPrimMax", m_nonphysPrimMin);
+                config.Set("NonphysicalPrimMin", m_nonphysPrimMin);
 
             if (m_nonphysPrimMax > 0)
                 config.Set("NonphysicalPrimMax", m_nonphysPrimMax);
 
             if (m_physPrimMin > 0)
-                config.Set("PhysicalPrimMax", m_physPrimMin);
+                config.Set("PhysicalPrimMin", m_physPrimMin);
 
             if (m_physPrimMax > 0)
                 config.Set("PhysicalPrimMax", m_physPrimMax);
@@ -1001,7 +1006,6 @@ namespace OpenSim.Framework
             {
                 case "sim_UUID":
                     RegionID = (UUID) configuration_result;
-                    originRegionID = (UUID) configuration_result;
                     break;
                 case "sim_name":
                     RegionName = (string) configuration_result;
@@ -1020,9 +1024,6 @@ namespace OpenSim.Framework
                     break;
                 case "sim_size_z":
                     RegionSizeZ = (uint) configuration_result;
-                    break;
-                case "datastore":
-                    DataStore = (string) configuration_result;
                     break;
                 case "internal_ip_address":
                     IPAddress address = (IPAddress) configuration_result;
@@ -1090,7 +1091,7 @@ namespace OpenSim.Framework
         {
             OSDMap args = new OSDMap();
             args["region_id"] = OSD.FromUUID(RegionID);
-            if ((RegionName != null) && !RegionName.Equals(""))
+            if (!string.IsNullOrEmpty(RegionName))
                 args["region_name"] = OSD.FromString(RegionName);
             args["external_host_name"] = OSD.FromString(ExternalHostName);
             args["http_port"] = OSD.FromString(HttpPort.ToString());
@@ -1104,11 +1105,9 @@ namespace OpenSim.Framework
 
             args["internal_ep_address"] = OSD.FromString(InternalEndPoint.Address.ToString());
             args["internal_ep_port"] = OSD.FromString(InternalEndPoint.Port.ToString());
-            if ((RemotingAddress != null) && !RemotingAddress.Equals(""))
+            if (!string.IsNullOrEmpty(RemotingAddress))
                 args["remoting_address"] = OSD.FromString(RemotingAddress);
             args["remoting_port"] = OSD.FromString(RemotingPort.ToString());
-            if ((proxyUrl != null) && !proxyUrl.Equals(""))
-                args["proxy_url"] = OSD.FromString(proxyUrl);
             if (RegionType != String.Empty)
                 args["region_type"] = OSD.FromString(RegionType);
 
@@ -1139,12 +1138,13 @@ namespace OpenSim.Framework
                 UInt32.TryParse(args["region_yloc"].AsString(), out locy);
                 RegionLocY = locy;
             }
-            if (args.ContainsKey("region_size_x"))
-                RegionSizeX = (uint)args["region_size_x"].AsInteger();
-            if (args.ContainsKey("region_size_y"))
-                RegionSizeY = (uint)args["region_size_y"].AsInteger();
-            if (args.ContainsKey("region_size_z"))
-                RegionSizeZ = (uint)args["region_size_z"].AsInteger();
+            OSD osdtmp;
+            if (args.TryGetValue("region_size_x", out osdtmp))
+                RegionSizeX = (uint)osdtmp.AsInteger();
+            if (args.TryGetValue("region_size_y", out osdtmp))
+                RegionSizeY = (uint)osdtmp.AsInteger();
+            if (args.TryGetValue("region_size_z", out osdtmp))
+                RegionSizeZ = (uint)osdtmp.AsInteger();
 
             IPAddress ip_addr = null;
             if (args["internal_ep_address"] != null)
@@ -1161,8 +1161,6 @@ namespace OpenSim.Framework
                 RemotingAddress = args["remoting_address"].AsString();
             if (args["remoting_port"] != null)
                 UInt32.TryParse(args["remoting_port"].AsString(), out m_remotingPort);
-            if (args["proxy_url"] != null)
-                proxyUrl = args["proxy_url"].AsString();
             if (args["region_type"] != null)
                 m_regionType = args["region_type"].AsString();
         }

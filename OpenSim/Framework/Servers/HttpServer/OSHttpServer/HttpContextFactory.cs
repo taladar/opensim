@@ -15,7 +15,7 @@ namespace OSHttpServer
     /// </summary>
     public class HttpContextFactory : IHttpContextFactory
     {
-        private readonly ConcurrentDictionary<int, HttpClientContext> m_activeContexts = new ConcurrentDictionary<int, HttpClientContext>();
+        private readonly ConcurrentDictionary<int, HttpClientContext> m_activeContexts = new();
         private readonly ILogWriter m_logWriter;
 
         /// <summary>
@@ -61,12 +61,11 @@ namespace OSHttpServer
 
         private void OnFreeContext(object sender, DisconnectedEventArgs e)
         {
-            var imp = sender as HttpClientContext;
-            if (imp == null || imp.contextID < 0)
-                return;
-
-            m_activeContexts.TryRemove(imp.contextID, out HttpClientContext dummy);
-            imp.Close();
+            if (sender is HttpClientContext imp && imp.contextID >= 0)
+            {
+                m_activeContexts.TryRemove(imp.contextID, out _);
+                imp.Close();
+            }
         }
 
 

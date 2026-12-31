@@ -34,22 +34,18 @@ using System.IO;
 using System.Net;
 using System.Threading;
 using System.Reflection;
-using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using System.Text;
-using System.Web;
 
 using OpenMetaverse;
 using OpenMetaverse.StructuredData;
-using Nini.Config;
 using log4net;
 
 using OpenSim.Framework;
 using OpenSim.Framework.Capabilities;
-using OpenSim.Region.Framework;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.Framework.Scenes.Serialization;
-using OpenSim.Framework.Servers;
 using OpenSim.Framework.Servers.HttpServer;
 using OpenSim.Services.Interfaces;
 
@@ -85,14 +81,14 @@ namespace OpenSim.Region.ClientStack.Linden
 
     public partial class BunchOfCaps
     {
-        private static readonly ILog m_log =
-            LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
+        private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         private Scene m_Scene;
         private UUID m_AgentID;
         private UUID m_scopeID;
         private Caps m_HostCapsObj;
         private ModelCost m_ModelCost;
+        private BunchOfCapsConfigOptions ConfigOptions;
 
         // private static readonly string m_remoteParcelRequestPath = "0009/";// This is in the LandManagementModule.
 
@@ -103,29 +99,10 @@ namespace OpenSim.Region.ClientStack.Linden
         public ItemUpdatedCallback ItemUpdatedCall = null;
         public TaskScriptUpdatedCallback TaskScriptUpdatedCall = null;
         public GetClientDelegate GetClient = null;
-
-        private bool m_persistBakedTextures = false;
+        
         private IAssetService m_assetService;
         private bool m_dumpAssetsToFile = false;
         private string m_regionName;
-
-        private int m_levelUpload = 0;
-
-        private bool m_enableFreeTestUpload = false; // allows "TEST-" prefix hack
-        private bool m_ForceFreeTestUpload = false; // forces all uploads to be test
-
-        private bool m_enableModelUploadTextureToInventory = true; // place uploaded textures also in inventory
-                                                                    // may not be visible till relog
-
-        private bool m_RestrictFreeTestUploadPerms = false; // reduces also the permitions. Needs a creator defined!!
-        private UUID m_testAssetsCreatorID = UUID.Zero;
-
-        private float m_PrimScaleMin = 0.001f;
-
-        private bool m_AllowCapHomeLocation = true;
-        private bool m_AllowCapGroupMemberData = true;
-        private bool m_AllowCapLandResources = true;
-        private bool m_AllowCapAttachmentResources = true;
 
         private IUserManagement m_UserManager;
         private IUserAccountService m_userAccountService;
@@ -140,91 +117,26 @@ namespace OpenSim.Region.ClientStack.Linden
         }
         private FileAgentInventoryState m_FileAgentInventoryState = FileAgentInventoryState.idle;
 
-        public BunchOfCaps(Scene scene, UUID agentID, Caps caps)
+        public BunchOfCaps(Scene scene, UUID agentID, Caps caps, BunchOfCapsConfigOptions configOptions)
         {
             m_Scene = scene;
             m_AgentID = agentID;
             m_HostCapsObj = caps;
+            ConfigOptions = configOptions;
 
-            // create a model upload cost provider
-            m_ModelCost = new ModelCost(scene);
-
-            m_PrimScaleMin = m_ModelCost.PrimScaleMin;
-
-            IConfigSource config = m_Scene.Config;
-            if (config != null)
-            {
-                IConfig sconfig = config.Configs["Startup"];
-                if (sconfig != null)
-                {
-                    m_levelUpload = sconfig.GetInt("LevelUpload", 0);
-                }
-                if (m_levelUpload == 0)
-                {
-                    IConfig pconfig = config.Configs["Permissions"];
-                    if (pconfig != null)
-                    {
-                        m_levelUpload = pconfig.GetInt("LevelUpload", 0);
-                    }
-                }
-
-                IConfig appearanceConfig = config.Configs["Appearance"];
-                if (appearanceConfig != null)
-                {
-                    m_persistBakedTextures = appearanceConfig.GetBoolean("PersistBakedTextures", m_persistBakedTextures);
-                }
-                // economy for model upload
-                IConfig EconomyConfig = config.Configs["Economy"];
-                if (EconomyConfig != null)
-                {
-                    m_ModelCost.Econfig(EconomyConfig);
-
-                    m_enableModelUploadTextureToInventory = EconomyConfig.GetBoolean("MeshModelAllowTextureToInventory", m_enableModelUploadTextureToInventory);
-
-                    m_RestrictFreeTestUploadPerms = EconomyConfig.GetBoolean("m_RestrictFreeTestUploadPerms", m_RestrictFreeTestUploadPerms);
-                    m_enableFreeTestUpload = EconomyConfig.GetBoolean("AllowFreeTestUpload", m_enableFreeTestUpload);
-                    m_ForceFreeTestUpload = EconomyConfig.GetBoolean("ForceFreeTestUpload", m_ForceFreeTestUpload);
-                    string testcreator = EconomyConfig.GetString("TestAssetsCreatorID", "");
-                    if (testcreator != "")
-                    {
-                        UUID id;
-                        UUID.TryParse(testcreator, out id);
-                        if (id != null)
-                            m_testAssetsCreatorID = id;
-                    }
-                }
-
-                IConfig CapsConfig = config.Configs["ClientStack.LindenCaps"];
-                if (CapsConfig != null)
-                {
-                    string homeLocationUrl = CapsConfig.GetString("Cap_HomeLocation", "localhost");
-                    if(homeLocationUrl == String.Empty)
-                        m_AllowCapHomeLocation = false;
-
-                    string GroupMemberDataUrl = CapsConfig.GetString("Cap_GroupMemberData", "localhost");
-                    if(GroupMemberDataUrl == String.Empty)
-                        m_AllowCapGroupMemberData = false;
-
-                    string LandResourcesUrl = CapsConfig.GetString("Cap_LandResources", "localhost");
-                    if (LandResourcesUrl == String.Empty)
-                        m_AllowCapLandResources = false;
-
-                    string AttachmentResourcesUrl = CapsConfig.GetString("Cap_AttachmentResources", "localhost");
-                    if (AttachmentResourcesUrl == String.Empty)
-                        m_AllowCapAttachmentResources = false;
-                }
-            }
+            //cache model upload cost provider
+            m_ModelCost = configOptions.ModelCost;
 
             m_assetService = m_Scene.AssetService;
             m_regionName = m_Scene.RegionInfo.RegionName;
             m_UserManager = m_Scene.RequestModuleInterface<IUserManagement>();
             m_userAccountService = m_Scene.RequestModuleInterface<IUserAccountService>();
             m_moneyModule = m_Scene.RequestModuleInterface<IMoneyModule>();
-            if (m_UserManager == null)
+            if (m_UserManager is null)
                 m_log.Error("[CAPS]: GetDisplayNames disabled because user management component not found");
 
-            UserAccount account = m_userAccountService.GetUserAccount(m_Scene.RegionInfo.ScopeID, m_AgentID);
-            if (account == null) // Hypergrid?
+            UserAccount account = m_userAccountService?.GetUserAccount(m_Scene.RegionInfo.ScopeID, m_AgentID);
+            if (account is null) // Hypergrid?
                 m_scopeID = m_Scene.RegionInfo.ScopeID;
             else
                 m_scopeID = account.ScopeID;
@@ -265,6 +177,9 @@ namespace OpenSim.Region.ClientStack.Linden
         {
             try
             {
+                m_HostCapsObj.RegisterSimpleHandler("CreateTaskInventoryItem",
+                    new SimpleOSDMapHandler("POST", GetNewCapPath(), CreateTaskInventoryItem));
+
                 m_HostCapsObj.RegisterSimpleHandler("GetObjectPhysicsData",
                     new SimpleOSDMapHandler("POST", GetNewCapPath(), GetObjectPhysicsData));
 
@@ -274,33 +189,36 @@ namespace OpenSim.Region.ClientStack.Linden
                 m_HostCapsObj.RegisterSimpleHandler("ResourceCostSelected",
                     new SimpleOSDMapHandler("POST", GetNewCapPath(), ResourceCostSelected));
  
-                if(m_AllowCapHomeLocation)
+                if(ConfigOptions.AllowCapHomeLocation)
                 {
                     m_HostCapsObj.RegisterSimpleHandler("HomeLocation",
                         new SimpleStreamHandler(GetNewCapPath(), HomeLocation));
                 }
 
-                if (m_AllowCapGroupMemberData)
+                if (ConfigOptions.AllowCapGroupMemberData)
                 {
                     m_HostCapsObj.RegisterSimpleHandler("GroupMemberData",
                         new SimpleStreamHandler(GetNewCapPath(), GroupMemberData));
                 }
 
-                if (m_AllowCapLandResources)
+                if (ConfigOptions.AllowCapLandResources)
                 {
                     m_HostCapsObj.RegisterSimpleHandler("LandResources",
                         new SimpleOSDMapHandler("POST", GetNewCapPath(), LandResources));
                 }
 
-                if (m_AllowCapAttachmentResources)
+                if (ConfigOptions.AllowCapAttachmentResources)
                 {
                     m_HostCapsObj.RegisterSimpleHandler("AttachmentResources",
                         new SimpleStreamHandler(GetNewCapPath(), AttachmentResources));
                 }
+
+                m_HostCapsObj.RegisterSimpleHandler("DispatchRegionInfo",
+                    new SimpleOSDMapHandler("POST", GetNewCapPath(), DispatchRegionInfo), true);
             }
             catch (Exception e)
             {
-                m_log.Error("[CAPS]: " + e.ToString());
+                m_log.Error("[CAPS]: Error " + e.Message);
             }
         }
 
@@ -313,7 +231,7 @@ namespace OpenSim.Region.ClientStack.Linden
                         "POST", GetNewCapPath(), NewAgentInventoryRequest, "NewFileAgentInventory", null));
 
                 SimpleOSDMapHandler oreq;
-                if (ItemUpdatedCall != null)
+                if (ItemUpdatedCall is not null)
                 {
                     // first sets the http handler, others only register the cap, using it
                     oreq = new SimpleOSDMapHandler("POST", GetNewCapPath(), UpdateNotecardItemAsset);
@@ -332,20 +250,21 @@ namespace OpenSim.Region.ClientStack.Linden
                     m_HostCapsObj.RegisterSimpleHandler("UpdateSettingsAgentInventory", oreq, true);
                     m_HostCapsObj.RegisterSimpleHandler("UpdateSettingsTaskInventory", oreq, false); // a object inv
 
+                    oreq = new SimpleOSDMapHandler("POST", GetNewCapPath(), UpdateMaterialItemAsset);
+                    m_HostCapsObj.RegisterSimpleHandler("UpdateMaterialAgentInventory", oreq, true);
+                    m_HostCapsObj.RegisterSimpleHandler("UpdateMaterialTaskInventory", oreq, false); // a object inv
+
                     oreq = new SimpleOSDMapHandler("POST", GetNewCapPath(), UpdateGestureItemAsset);
                     m_HostCapsObj.RegisterSimpleHandler("UpdateGestureAgentInventory", oreq, true);
                     m_HostCapsObj.RegisterSimpleHandler("UpdateGestureTaskInventory", oreq, false);
                 }
 
-                if (TaskScriptUpdatedCall != null)
+                if (TaskScriptUpdatedCall is not null)
                 {
                     oreq = new SimpleOSDMapHandler("POST", GetNewCapPath(), UpdateScriptTaskInventory);
                     m_HostCapsObj.RegisterSimpleHandler("UpdateScriptTask", oreq, true);
                     m_HostCapsObj.RegisterSimpleHandler("UpdateScriptTaskInventory", oreq, true); //legacy
                 }
-
-                m_HostCapsObj.RegisterSimpleHandler("UpdateAgentInformation",
-                    new SimpleStreamHandler(GetNewCapPath(), UpdateAgentInformation));
 
                 m_HostCapsObj.RegisterSimpleHandler("CopyInventoryFromNotecard",
                     new SimpleOSDMapHandler("POST", GetNewCapPath(), CopyInventoryFromNotecard));
@@ -363,15 +282,18 @@ namespace OpenSim.Region.ClientStack.Linden
         {
             try
             {
-                if (m_UserManager != null)
+                if (m_UserManager is not null)
                 {
                     m_HostCapsObj.RegisterSimpleHandler("GetDisplayNames",
                         new SimpleStreamHandler(GetNewCapPath(), GetDisplayNames));
                 }
+
+                m_HostCapsObj.RegisterSimpleHandler("RequestTaskInventory",
+                        new SimpleStreamHandler(GetNewCapPath(), procRequestTaskInventory));
             }
             catch (Exception e)
             {
-                m_log.Error("[CAPS]: " + e.ToString());
+                m_log.Error("[CAPS]: Error " + e.Message);
             }
         }
         /// <summary>
@@ -385,9 +307,8 @@ namespace OpenSim.Region.ClientStack.Linden
         /// <returns></returns>
         public void SeedCapRequest(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
         {
-            UUID agentID = m_HostCapsObj.AgentID;
-            m_log.DebugFormat(
-                "[CAPS]: Received SEED caps request in {0} for agent {1}", m_regionName, agentID);
+            m_log.Debug(
+                $"[CAPS]: Received SEED caps request in {m_regionName} for agent {m_HostCapsObj.AgentID}");
 
             if(httpRequest.HttpMethod != "POST" || httpRequest.ContentType != "application/llsd+xml")
             {
@@ -402,11 +323,10 @@ namespace OpenSim.Region.ClientStack.Linden
                 return;
             }
 
-            if (!m_Scene.CheckClient(agentID, httpRequest.RemoteIPEndPoint))
+            if (!m_Scene.CheckClient(m_HostCapsObj.AgentID, httpRequest.RemoteIPEndPoint))
             {
                 m_log.WarnFormat(
-                    "[CAPS]: Unauthorized CAPS client {0} from {1}",
-                    agentID, httpRequest.RemoteIPEndPoint);
+                    $"[CAPS]: Unauthorized CAPS client {m_HostCapsObj.AgentID} from {httpRequest.RemoteIPEndPoint}");
                 httpResponse.StatusCode = (int)HttpStatusCode.Forbidden;
                 return;
             }
@@ -422,24 +342,57 @@ namespace OpenSim.Region.ClientStack.Linden
                 return;
             }
 
-            List<string> validCaps = new List<string>();
+            HashSet<string> validCaps = new();
 
             foreach (OSD c in capsRequested)
             {
                 string cstr = c.AsString();
-                if (cstr.Equals("ObjectAnimation"))
-                    m_HostCapsObj.Flags |= Caps.CapsFlags.ObjectAnim;
-                else if (cstr.Equals("EnvironmentSettings"))
-                    m_HostCapsObj.Flags |= Caps.CapsFlags.WLEnv;
-                else if (cstr.Equals("ExtEnvironment"))
-                    m_HostCapsObj.Flags |= Caps.CapsFlags.AdvEnv;
+                if (string.IsNullOrEmpty(cstr))
+                    continue;
+                switch (cstr)
+                {
+                    case "SEED":
+                        continue;
+                    case "ViewerBenefits":
+                        m_HostCapsObj.Flags |= Caps.CapsFlags.ViewerBenefits;
+                        continue;
+                    case "VTPBR":
+                        if (m_Scene.RegionInfo.RegionSizeX == Constants.RegionSize &&
+                            m_Scene.RegionInfo.RegionSizeY == Constants.RegionSize )
+                        {
+                            m_HostCapsObj.Flags |= Caps.CapsFlags.PBR | Caps.CapsFlags.TPBR;
+                        }
+                        else
+                            m_HostCapsObj.Flags |= Caps.CapsFlags.PBR;
+                        continue;
+                    case "VETPBR":
+                        m_HostCapsObj.Flags |= Caps.CapsFlags.PBR | Caps.CapsFlags.TPBR;
+                        continue;
+                    case "ObjectAnimation":
+                         m_HostCapsObj.Flags |= Caps.CapsFlags.ObjectAnim;
+                        break;
+                    case "EnvironmentSettings":
+                        m_HostCapsObj.Flags |= Caps.CapsFlags.WLEnv;
+                        break;
+                    case "ExtEnvironment":
+                        m_HostCapsObj.Flags |= Caps.CapsFlags.AdvEnv;
+                        break;
+                    case "ModifyMaterialParams": // will not work if a viewer has no edit features
+                        m_HostCapsObj.Flags |= Caps.CapsFlags.PBR;
+                        break;
+                    default:
+                        break;
+                }
                 validCaps.Add(cstr);
             }
 
-            string result = LLSDHelpers.SerialiseLLSDReply(m_HostCapsObj.GetCapsDetails(true, validCaps));
-            httpResponse.RawBuffer = Util.UTF8NBGetbytes(result);
+            osUTF8 sb = LLSDxmlEncode2.Start();
+            LLSDxmlEncode2.AddMap(sb);
+            m_HostCapsObj.GetCapsDetailsLLSDxml(validCaps, sb);
+            LLSDxmlEncode2.AddEndMap(sb);
+
+            httpResponse.RawBuffer = LLSDxmlEncode2.EndToBytes(sb);
             httpResponse.StatusCode = (int)HttpStatusCode.OK;
-            //m_log.DebugFormat("[CAPS] CapsRequest {0}", result);
 
             m_HostCapsObj.Flags |= Caps.CapsFlags.SentSeeds;
         }
@@ -506,9 +459,9 @@ namespace OpenSim.Region.ClientStack.Linden
                 m_Scene.TryGetScenePresence(m_HostCapsObj.AgentID, out avatar);
 
                 // check user level
-                if (avatar != null)
+                if (avatar is not null)
                 {
-                    if (avatar.GodController.UserLevel < m_levelUpload)
+                    if (avatar.GodController.UserLevel < ConfigOptions.levelUpload)
                     {
                         LLSDAssetUploadError resperror = new LLSDAssetUploadError();
                         resperror.message = "Insufficient permissions to upload";
@@ -525,12 +478,12 @@ namespace OpenSim.Region.ClientStack.Linden
                 }
 
                 // check test upload and funds
-                if (client != null)
+                if (client is not null)
                 {
                     IMoneyModule mm = m_Scene.RequestModuleInterface<IMoneyModule>();
 
                     int baseCost = 0;
-                    if (mm != null)
+                    if (mm is not null)
                         baseCost = mm.UploadCharge;
 
                     string warning = String.Empty;
@@ -567,7 +520,7 @@ namespace OpenSim.Region.ClientStack.Linden
                     {
                         // check for test upload
 
-                        if (m_ForceFreeTestUpload) // all are test
+                        if (ConfigOptions.ForceFreeTestUpload) // all are test
                         {
                             if (!(assetName.Length > 5 && assetName.StartsWith("TEST-"))) // has normal name lets change it
                                 assetName = "TEST-" + assetName;
@@ -575,7 +528,7 @@ namespace OpenSim.Region.ClientStack.Linden
                             IsAtestUpload = true;
                         }
 
-                        else if (m_enableFreeTestUpload) // only if prefixed with "TEST-"
+                        else if (ConfigOptions.enableFreeTestUpload) // only if prefixed with "TEST-"
                         {
 
                             IsAtestUpload = (assetName.Length > 5 && assetName.StartsWith("TEST-"));
@@ -603,7 +556,7 @@ namespace OpenSim.Region.ClientStack.Linden
                             }
                         }
                     }
-                    else if (m_enableFreeTestUpload) // only if prefixed with "TEST-"
+                    else if (ConfigOptions.enableFreeTestUpload) // only if prefixed with "TEST-"
                     {
                         IsAtestUpload = (assetName.Length > 5 && assetName.StartsWith("TEST-"));
                         if(IsAtestUpload)
@@ -622,7 +575,7 @@ namespace OpenSim.Region.ClientStack.Linden
             string uploaderPath = GetNewCapPath();
             UUID texturesFolder = UUID.Zero;
 
-            if(!IsAtestUpload && m_enableModelUploadTextureToInventory)
+            if(!IsAtestUpload && ConfigOptions.enableModelUploadTextureToInventory)
                 texturesFolder = llsdRequest.texture_folder_id;
 
             AssetUploader uploader =
@@ -691,12 +644,12 @@ namespace OpenSim.Region.ClientStack.Linden
             UUID owner_id = m_HostCapsObj.AgentID;
             UUID creatorID;
 
-            bool istest = IsAtestUpload && m_enableFreeTestUpload;
+            bool istest = IsAtestUpload && ConfigOptions.enableFreeTestUpload;
 
-            bool restrictPerms = m_RestrictFreeTestUploadPerms && istest;
+            bool restrictPerms = ConfigOptions.RestrictFreeTestUploadPerms && istest;
 
-            if (istest && m_testAssetsCreatorID != UUID.Zero)
-                creatorID = m_testAssetsCreatorID;
+            if (istest && ConfigOptions.testAssetsCreatorID.IsNotZero())
+                creatorID = ConfigOptions.testAssetsCreatorID;
             else
                 creatorID = owner_id;
 
@@ -782,7 +735,7 @@ namespace OpenSim.Region.ClientStack.Linden
                     SceneObjectGroup grp = null;
 
                     // create and store texture assets
-                    bool doTextInv = (!istest && m_enableModelUploadTextureToInventory &&
+                    bool doTextInv = (!istest && ConfigOptions.enableModelUploadTextureToInventory &&
                                     texturesFolder != UUID.Zero);
 
 
@@ -907,6 +860,9 @@ namespace OpenSim.Region.ClientStack.Linden
                     }
 
                     int skipedMeshs = 0;
+                    float primScaleMin = m_ModelCost.PrimScaleMin;
+                    
+                    OSD tmp;
                     // build prims from instances
                     for (int i = 0; i < instance_list.Count; i++)
                     {
@@ -915,78 +871,65 @@ namespace OpenSim.Region.ClientStack.Linden
                         // skip prims that are 2 small
                         Vector3 scale = inner_instance_list["scale"].AsVector3();
 
-                        if (scale.X < m_PrimScaleMin || scale.Y < m_PrimScaleMin || scale.Z < m_PrimScaleMin)
+                        if (scale.X < primScaleMin || scale.Y < primScaleMin || scale.Z < primScaleMin)
                         {
                             skipedMeshs++;
                             continue;
                         }
 
                         OSDArray face_list = (OSDArray)inner_instance_list["face_list"];
-
+                        
                         PrimitiveBaseShape pbs = null;
-                        if (inner_instance_list.ContainsKey("mesh")) // seems to happen always but ...
+                        if (inner_instance_list.TryGetValue("mesh", out tmp)) // seems to happen always but ...
                         {
-                            int meshindx = inner_instance_list["mesh"].AsInteger();
-                            if (meshAssets.Count > meshindx)
+                            int meshindx = tmp.AsInteger();
+                            if (meshindx >= 0 && meshAssets.Count > meshindx)
                             {
                                 if(meshesSides != null && meshesSides.Length > meshindx)
-                                    pbs = PrimitiveBaseShape.CreateMesh(meshesSides[i], meshAssets[meshindx]);
+                                    pbs = PrimitiveBaseShape.CreateMesh(meshesSides[meshindx], meshAssets[meshindx]);
                                 else
                                     pbs = PrimitiveBaseShape.CreateMesh(face_list.Count, meshAssets[meshindx]);
                             }
                         }
-                        if(pbs == null) // fallback
-                            pbs = PrimitiveBaseShape.CreateBox();
 
-                        Primitive.TextureEntry textureEntry
-                            = new Primitive.TextureEntry(Primitive.TextureEntry.WHITE_TEXTURE);
+                        pbs ??= PrimitiveBaseShape.CreateBox(); //fallback
+
+                        Primitive.TextureEntry textureEntry = new(Primitive.TextureEntry.WHITE_TEXTURE);
 
                         for (uint face = 0; face < face_list.Count; face++)
                         {
                             OSDMap faceMap = (OSDMap)face_list[(int)face];
 
                             Primitive.TextureEntryFace f = textureEntry.CreateFace(face); //clone the default
-                            if (faceMap.ContainsKey("fullbright"))
-                                f.Fullbright = faceMap["fullbright"].AsBoolean();
-                            if (faceMap.ContainsKey("diffuse_color"))
-                                f.RGBA = faceMap["diffuse_color"].AsColor4();
 
-                            int textureNum = faceMap["image"].AsInteger();
-                            float imagerot = faceMap["imagerot"].AsInteger();
-                            float offsets = (float)faceMap["offsets"].AsReal();
-                            float offsett = (float)faceMap["offsett"].AsReal();
-                            float scales = (float)faceMap["scales"].AsReal();
-                            float scalet = (float)faceMap["scalet"].AsReal();
+                            if (faceMap.TryGetBool("fullbright", out bool fullbright))
+                                f.Fullbright = fullbright;
 
-                            if (imagerot != 0)
+                            if (faceMap.TryGetColor4("diffuse_color", out Color4 rgba))
+                                f.RGBA = rgba;
+
+                            if(faceMap.TryGetInt("image", out int textureNum) && textureNum >= 0 && textureNum < textures.Count)
+                                f.TextureID = textures[textureNum];
+
+                            if(faceMap.TryGetFloat("imagerot", out float imagerot) && imagerot != 0)
                                 f.Rotation = imagerot;
 
-                            if (offsets != 0)
+                            if(faceMap.TryGetFloat("offsets", out float offsets) && offsets != 0)
                                 f.OffsetU = offsets;
 
-                            if (offsett != 0)
+                            if(faceMap.TryGetFloat("offsett", out float offsett) && offsett != 0)
                                 f.OffsetV = offsett;
 
-                            if (scales != 0)
+                            if(faceMap.TryGetFloat("scales", out float scales) && scales != 0)
                                 f.RepeatU = scales;
 
-                            if (scalet != 0)
+                            if(faceMap.TryGetFloat("scalet", out float scalet) && scalet != 0)
                                 f.RepeatV = scalet;
 
-                            if (textures.Count > textureNum)
-                                f.TextureID = textures[textureNum];
- 
                             textureEntry.FaceTextures[face] = f;
                         }
 
-                        if(face_list.Count > 0)
-                        {
-                            int last = face_list.Count - 1;
-                            // we do need a better te compacting code
-                            textureEntry.DefaultTexture = textureEntry.FaceTextures[last];
-                            textureEntry.FaceTextures[last] = null;
-                            pbs.TextureEntry = textureEntry.GetBytes(last);
-                        }
+                        pbs.TextureEntry = textureEntry.GetBytes(face_list.Count);
 
                         Vector3 position = inner_instance_list["position"].AsVector3();
                         Quaternion rotation = inner_instance_list["rotation"].AsQuaternion();
@@ -1320,14 +1263,14 @@ namespace OpenSim.Region.ClientStack.Linden
 
                 m_Scene.TryGetClient(agentID, out client);
 
-                if (objectID != UUID.Zero)
+                if (!objectID.IsZero())
                 {
                     SceneObjectPart part = m_Scene.GetSceneObjectPart(objectID);
                     if(part == null)
                         throw new Exception("failed to find object with notecard item" + notecardID.ToString());
 
                     TaskInventoryItem taskItem = part.Inventory.GetInventoryItem(notecardID);
-                    if (taskItem == null || taskItem.AssetID == UUID.Zero)
+                    if (taskItem == null || taskItem.AssetID.IsZero())
                         throw new Exception("Failed to find notecard item" + notecardID.ToString());
 
                     if (!m_Scene.Permissions.CanCopyObjectInventory(notecardID, objectID, agentID))
@@ -1352,10 +1295,10 @@ namespace OpenSim.Region.ClientStack.Linden
                         return;
                     }
 
-                    if (notecardID != UUID.Zero)
+                    if (!notecardID.IsZero())
                     {
                         InventoryItemBase noteItem = m_Scene.InventoryService.GetItem(agentID, notecardID);
-                        if (noteItem == null || noteItem.AssetID == UUID.Zero)
+                        if (noteItem == null || noteItem.AssetID.IsZero())
                             throw new Exception("Failed to find notecard item" + notecardID.ToString());
                         noteAssetID = noteItem.AssetID;
                     }
@@ -1385,7 +1328,7 @@ namespace OpenSim.Region.ClientStack.Linden
 
                 // find where to put it
                 InventoryFolderBase folder = null;
-                if (folderID != UUID.Zero)
+                if (!folderID.IsZero())
                     folder = m_Scene.InventoryService.GetFolder(agentID, folderID);
 
                 if (folder == null && Enum.IsDefined(typeof(FolderType), (sbyte)item.AssetType))
@@ -1556,12 +1499,8 @@ namespace OpenSim.Region.ClientStack.Linden
                     if (grp != null)
                     {
                         haveone = true;
-                        float linksetCost;
-                        float linksetPhysCost;
-                        float partCost;
-                        float partPhysCost;
 
-                        grp.GetResourcesCosts(part,out linksetCost,out linksetPhysCost,out partCost,out partPhysCost);
+                        grp.GetResourcesCosts(part, out float linksetCost, out float linksetPhysCost, out float partCost, out float partPhysCost);
 
                         LLSDxmlEncode2.AddMap(uuid.ToString(), lsl);
 
@@ -1948,29 +1887,6 @@ namespace OpenSim.Region.ClientStack.Linden
             httpResponse.StatusCode = (int)HttpStatusCode.OK;
         }
 
-        public void UpdateAgentInformation(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
-        {
-            if (httpRequest.HttpMethod != "POST")
-            {
-                httpResponse.StatusCode = (int)HttpStatusCode.NotFound;
-                return;
-            }
-
-            // this is wrong now ignores request and sends same result for all
-            // we don't store and worse don't use that to filter contents
-
-            // OSDMap req = (OSDMap)OSDParser.DeserializeLLSDXml(request);
-            OSDMap resp = new OSDMap();
-
-            OSDMap accessPrefs = new OSDMap();
-            accessPrefs["max"] = "A";
-
-            resp["access_prefs"] = accessPrefs;
-
-            httpResponse.RawBuffer = OSDParser.SerializeLLSDXmlBytes(resp);
-            httpResponse.StatusCode = (int)HttpStatusCode.OK;
-        }
-
         public bool OSDMapTOVector3(OSDMap map, out Vector3 v)
         {
             v = Vector3.Zero;
@@ -2137,28 +2053,23 @@ namespace OpenSim.Region.ClientStack.Linden
                 return;
             }
 
-            OSDMap resp = new OSDMap();
-
-            bool fail = true;
-            IClientAPI client = null;
-            ScenePresence sp;
-            IGroupsModule m_GroupsModule;
+            OSDMap resp;
             UUID groupID = UUID.Zero;
 
             while(true)
             {
-                m_GroupsModule = m_Scene.RequestModuleInterface<IGroupsModule>();
+                IGroupsModule m_GroupsModule = m_Scene.RequestModuleInterface<IGroupsModule>();
                 if(m_GroupsModule == null)
                     break;
 
-                m_Scene.TryGetScenePresence(m_AgentID, out sp);
+                m_Scene.TryGetScenePresence(m_AgentID, out ScenePresence sp);
                 if(sp == null || sp.IsChildAgent || sp.IsDeleted)
                     break;
                 
                 if(sp.IsInTransit && !sp.IsInLocalTransit)
                     break;
 
-                client = sp.ControllingClient;
+                IClientAPI client = sp.ControllingClient;
 
                 OSDMap req;
                 try
@@ -2172,10 +2083,13 @@ namespace OpenSim.Region.ClientStack.Linden
                 }
 
                 OSD tmp;
-                if(!req.TryGetValue("group_id", out tmp) || !(tmp is OSDUUID))
+                if(!req.TryGetValue("group_id", out tmp) || tmp is not OSDUUID)
                     break;
 
                 groupID = tmp.AsUUID();
+                if(groupID.IsZero())
+                    groupID = sp.ControllingClient.ActiveGroupId;
+
                 if(groupID.IsZero())
                     break;
 
@@ -2189,44 +2103,63 @@ namespace OpenSim.Region.ClientStack.Linden
 
                 int memberCount = members.Count;
 
-                Dictionary<string,int> titles = new Dictionary<string,int>();
-                int i = 0;
-
-                ulong defaultPowers = 0;
-
+                Dictionary<string,int> titles = [];
+                Dictionary<ulong,int> powers = [];
 
                 // build titles array and index
                 roles.Sort(CompareRolesByMembersDesc);
 
-                OSDArray osdtitles = new OSDArray();
+                int i = 0;
+                OSDArray osdtitles = [];
                 foreach(GroupRolesData grd in roles)
                 {
-                    if(grd.Title == null)
-                        continue;
-                    string title = grd.Title;
-                    if(i==0)
-                        defaultPowers = grd.Powers;
+                    ref int powerentry = ref CollectionsMarshal.GetValueRefOrAddDefault(powers, grd.Powers, out bool _);
+                    powerentry++;
 
-                    if(!titles.ContainsKey(title))
+                    if(grd.Title == null)
                     {
-                        titles[title] = i++;
-                        osdtitles.Add(new OSDString(title));
+                        if(!titles.ContainsKey(string.Empty))
+                        {
+                            titles[string.Empty] = i++;
+                            osdtitles.Add(new OSDString(string.Empty));
+                        }
+                    }
+                    else if(!titles.ContainsKey(grd.Title))
+                    {
+                        titles[grd.Title] = i++;
+                        osdtitles.Add(new OSDString(grd.Title));
                     }
                 }
 
                 if(titles.Count == 0)
                     break;
 
-                OSDMap osdmembers = new OSDMap();
+                ulong defaultPowers = 0;
+                int maxPowers = -1;
+                foreach(KeyValuePair<ulong,int> kvp in powers)
+                {
+                    if (kvp.Value > maxPowers)
+                    {
+                        defaultPowers = kvp.Key;
+                        maxPowers = kvp.Value;
+                    }
+                }
+
+                OSDMap osdmembers = [];
                 foreach(GroupMembersData gmd in members)
                 {
-                    OSDMap m = new OSDMap();
+                    OSDMap m = [];
                     if(gmd.OnlineStatus != null && gmd.OnlineStatus != "")
                         m["last_login"] = new OSDString(gmd.OnlineStatus);
                     if(gmd.AgentPowers != defaultPowers)
                         m["powers"] = new OSDString((gmd.AgentPowers).ToString("X"));
-                    if(gmd.Title != null && titles.ContainsKey(gmd.Title) && titles[gmd.Title] != 0)
-                        m["title"] = new OSDInteger(titles[gmd.Title]);
+                    if(gmd.Title != null)
+                    { 
+                        if(titles.TryGetValue(gmd.Title, out int value) && value != 0)
+                            m["title"] = new OSDInteger(value);
+                    }
+                    else if(titles.TryGetValue(string.Empty, out int ovalue) && ovalue != 0)
+                        m["title"] = new OSDInteger(ovalue);
                     if(gmd.IsOwner)
                         m["owner"] = new OSDString("true");
                     if(gmd.Contribution != 0)
@@ -2235,31 +2168,251 @@ namespace OpenSim.Region.ClientStack.Linden
                     osdmembers[(gmd.AgentID).ToString()] = m;
                 }
 
-                OSDMap osddefaults = new OSDMap();
-                osddefaults["default_powers"] = new OSDString(defaultPowers.ToString("X"));
+                OSDMap osddefaults = new()
+                {
+                    ["default_powers"] = new OSDString(defaultPowers.ToString("X"))
+                };
 
-                resp["group_id"] = new OSDUUID(groupID);
-                resp["agent_id"] = new OSDUUID(m_AgentID);
-                resp["member_count"] = new OSDInteger(memberCount);
-                resp["defaults"] = osddefaults;
-                resp["titles"] = osdtitles;
-                resp["members"] = osdmembers;
+                 resp = new OSDMap
+                {
+                    ["group_id"] = new OSDUUID(groupID),
+                    ["agent_id"] = new OSDUUID(m_AgentID),
+                    ["member_count"] = new OSDInteger(memberCount),
+                    ["defaults"] = osddefaults,
+                    ["titles"] = osdtitles,
+                    ["members"] = osdmembers
+                };
 
-                fail = false;
-                break;
+                httpResponse.RawBuffer = Util.UTF8NBGetbytes(OSDParser.SerializeLLSDXmlString(resp));
+                httpResponse.StatusCode = (int)HttpStatusCode.OK;
+                return;
             }
 
-            if(fail)
+            resp = new()
             {
-                resp["group_id"] = new OSDUUID(groupID);
-                resp["agent_id"] = new OSDUUID(m_AgentID);
-                resp["member_count"] = new OSDInteger(0);
-                resp["defaults"] = new OSDMap();
-                resp["titles"] = new OSDArray();
-                resp["members"] = new OSDMap();
+                ["group_id"] = new OSDUUID(groupID),
+                ["agent_id"] = new OSDUUID(m_AgentID),
+                ["member_count"] = new OSDInteger(0),
+                ["defaults"] = new OSDMap(),
+                ["titles"] = new OSDArray(),
+                ["members"] = new OSDMap()
+            };
+            httpResponse.RawBuffer = Util.UTF8NBGetbytes(OSDParser.SerializeLLSDXmlString(resp));
+            httpResponse.StatusCode = (int)HttpStatusCode.OK;
+        }
+
+        private readonly object  CreateTaskInventoryItemLock = new();
+        private double CreateTaskInventoryItemLastTime = Util.GetTimeStampMS();
+        public void CreateTaskInventoryItem(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse, OSDMap req)
+        {
+            if(Monitor.TryEnter(CreateTaskInventoryItemLock))
+            {
+                try
+                {
+                    if(Util.GetTimeStampMS() - CreateTaskInventoryItemLastTime < 250.0)
+                    {
+                        httpResponse.StatusCode = (int)HttpStatusCode.TooManyRequests;
+                        return;
+                    }
+
+                    httpResponse.StatusCode = (int)HttpStatusCode.BadRequest;
+
+                    if (req.Keys.Count == 0)
+                        return;
+
+                    ScenePresence presence = m_Scene.GetScenePresence(m_AgentID);
+                    if (presence is null)
+                        return;
+
+                    if (!req.TryGetInt("asset_type", out int type))
+                        return;
+
+                    if (type != (int)AssetType.LSLText && type != (int)AssetType.Notecard)
+                        return;
+
+                    if (!req.TryGetInt("sub_type", out int sub_type))
+                        return;
+
+                    if (type == (int)AssetType.LSLText && sub_type != 0)
+                        return;
+
+                    if (!req.TryGetString("object_id", out string obj))
+                        return;
+
+                    if(!UUID.TryParse(obj, out UUID sopuuid))
+                        return;
+
+                    if (!req.TryGetOSDMap("permissions", out OSDMap perms))
+                        return;
+
+                    if (!perms.TryGetInt("base", out int basePerms))
+                        return;
+                    if (!perms.TryGetInt("everyone", out int everyonePerms))
+                        return;
+                    if (!perms.TryGetInt("group", out int groupPerms))
+                        return;
+                    if (!perms.TryGetInt("next_owner", out int next_ownerPerms))
+                        return;
+                    if (!perms.TryGetInt("owner", out int ownerPerms))
+                        return;
+
+                    if (!req.TryGetString("description", out string desc))
+                        return;
+
+                    if (!req.TryGetString("name", out string reqname))
+                        return;
+
+                    bool scriptrunning = true;
+                    if(req.TryGetOSDMap("params", out OSDMap dparams))
+                    {
+                        if(type == (int)AssetType.LSLText)
+                        {
+                            if(!dparams.TryGetBool("enabled", out scriptrunning))
+                                scriptrunning = true;
+                        }
+                        else
+                            m_log.Warn("[CreateTaskInventoryItem] request contains unsupported params");
+                    }
+
+                    SceneObjectPart sop = m_Scene.GetSceneObjectPart(sopuuid);
+                    if (sop is null || sop.ParentGroup.IsDeleted)
+                        return;
+
+                    if(!m_Scene.Permissions.CanCreateObjectInventory(type, sopuuid, m_AgentID))
+                        return;
+
+                    if (desc.Length > AssetBase.MAX_ASSET_DESC)
+                        desc = desc[..AssetBase.MAX_ASSET_DESC];
+
+                    string name = sop.Inventory.FindAvailableInventoryName(reqname);
+                    if (name.Length > AssetBase.MAX_ASSET_DESC)
+                    {
+                        if(name.Length == reqname.Length)
+                            name = name[..AssetBase.MAX_ASSET_DESC];
+                        else
+                            return;
+                    }
+
+                    string creatorData = string.Empty;
+                    string homeuri = m_UserManager?.GetUserHomeURL(m_AgentID);
+                    if (homeuri is not null)
+                        creatorData = homeuri + ";" + presence.Firstname + " " + presence.Lastname;
+
+                    TaskInventoryItem taskItem = new()
+                    {
+                        ItemID = UUID.Random(),
+                        OldItemID = UUID.Zero,
+                        ParentPartID = sopuuid,
+                        ParentID = sopuuid,
+                        CreationDate = (uint)Util.UnixTimeSinceEpoch(),
+                        CreatorData = creatorData,
+                        Name = name,
+                        Description = desc,
+                        Type = type,
+                        InvType = type,
+                        Flags = (uint)(0xff & sub_type),
+                        OwnerID = sop.OwnerID,
+                        CreatorID = m_AgentID,
+                        BasePermissions = (uint)basePerms,
+                        CurrentPermissions = (uint)ownerPerms,
+                        EveryonePermissions = (uint)everyonePerms,
+                        GroupPermissions = 0,
+                        NextPermissions = (uint)next_ownerPerms,
+                        GroupID = sop.GroupID,
+                        PermsGranter = UUID.Zero,
+                        PermsMask = 0,
+                        AssetID = UUID.Random(), // must be fix by called functions below
+                        ScriptRunning = scriptrunning
+                    };
+
+                    SceneObjectPart rsop = type switch
+                    {
+                        (int)AssetType.LSLText =>  m_Scene.RezTaskNewScriptForCap(sop, m_AgentID, taskItem),
+                        (int)AssetType.Notecard => m_Scene.RezTaskNewNotecardForCap(sop, m_AgentID, taskItem),
+                        _ => null
+                    };
+
+                    if (rsop is null)
+                        return;
+
+                    OSDMap resp = new()
+                    {
+                        ["success"] = true,
+                        ["object_id"] = rsop.UUID.ToString(),
+                        ["name"] = taskItem.Name,
+                        ["item_id"] = taskItem.ItemID
+                    };
+
+                    httpResponse.ContentType = "application/llsd+xml";
+                    httpResponse.RawBuffer = Util.UTF8NBGetbytes(OSDParser.SerializeLLSDXmlString(resp));
+                    httpResponse.StatusCode = (int)HttpStatusCode.OK;
+
+                    CreateTaskInventoryItemLastTime = Util.GetTimeStampMS();
+                    return;
+                }
+                finally
+                {
+                    Monitor.Exit(CreateTaskInventoryItemLock);
+                }
             }
 
-            httpResponse.RawBuffer = Util.UTF8NBGetbytes(OSDParser.SerializeLLSDXmlString(resp));
+            httpResponse.StatusCode = (int)HttpStatusCode.TooManyRequests;
+        }
+        
+        //private readonly object procRequestTaskInventorylock = new();
+        public void procRequestTaskInventory(IOSHttpRequest httpRequest, IOSHttpResponse httpResponse)
+        {
+            if(httpRequest.HttpMethod != "GET")
+            {
+                httpResponse.StatusCode = (int)HttpStatusCode.NotFound;
+                return;
+            }
+            int queryCount = httpRequest.Query.Count;
+            if( queryCount < 1)
+            {
+                httpResponse.StatusCode = (int)HttpStatusCode.NotFound;
+                return;
+            }
+            if(httpRequest.Query["task_id"] is not string task_id || 
+                !UUID.TryParse(task_id, out UUID sopuuid))
+            {
+                httpResponse.StatusCode = (int)HttpStatusCode.NotFound;
+                return;
+            }
+
+            ScenePresence sp = m_Scene.GetScenePresence(m_AgentID);
+            if(sp is null)
+            {
+                httpResponse.StatusCode = (int)HttpStatusCode.NotFound;
+                return;
+            }
+
+            SceneObjectPart sop = m_Scene.GetSceneObjectPart(sopuuid);
+            if(sop is null || sop.ParentGroup.IsDeleted)
+            {
+                httpResponse.StatusCode = (int)HttpStatusCode.NotFound;
+                return;
+            }
+
+            if (httpRequest.Query["inventory_serial"] is not string inv_serialstr ||
+                    !int.TryParse(inv_serialstr, out int inv_serial))
+                inv_serial = int.MinValue;
+
+            if(inv_serial != int.MinValue && (short)(sop.Inventory.Serial) == (short)inv_serial)
+            {
+                httpResponse.StatusCode = (int)HttpStatusCode.NotModified;
+                return;
+            }
+
+            byte[] data = sop.Inventory.CapsRequestInventoryFile(sp);
+            if(data is null || data.Length < 10)
+            {
+                httpResponse.StatusCode = (int)HttpStatusCode.InternalServerError;
+                return;
+            }
+
+            httpResponse.ContentType = "application/llsd+xml";
+            httpResponse.RawBuffer = data;
             httpResponse.StatusCode = (int)HttpStatusCode.OK;
         }
 
@@ -2288,49 +2441,46 @@ namespace OpenSim.Region.ClientStack.Linden
             NameValueCollection query = httpRequest.QueryString;
             string[] ids = query.GetValues("ids");
 
-            Dictionary<UUID,string> names = m_UserManager.GetKnownUserNames(ids, m_scopeID);
-            osUTF8 lsl = LLSDxmlEncode2.Start(names.Count * 256 + 256);
-            LLSDxmlEncode2.AddMap(lsl);
-            int ct = 0;
-            if(names.Count == 0)
+            osUTF8 lsl;
+            if(ids.Length == 0)
+            {
+                lsl = LLSDxmlEncode2.Start();
+                LLSDxmlEncode2.AddMap(lsl);
                 LLSDxmlEncode2.AddEmptyArray("agents", lsl);
+            }
             else
             {
-                LLSDxmlEncode2.AddArray("agents", lsl);
+                List<UserData> names = m_UserManager.GetKnownUsers(ids, m_scopeID);
+                lsl = LLSDxmlEncode2.Start(names.Count * 256 + 256);
 
-                foreach (KeyValuePair<UUID,string> kvp in names)
+                LLSDxmlEncode2.AddMap(lsl);
+                if (names.Count == 0)
+                    LLSDxmlEncode2.AddEmptyArray("agents", lsl);
+                else
                 {
-                    string[] parts = kvp.Value.Split(new char[] {' '});
-                    string fullname = kvp.Value;
+                    LLSDxmlEncode2.AddArray("agents", lsl);
 
-                    if (string.IsNullOrEmpty(kvp.Value))
+                    foreach (UserData ud in names)
                     {
-                        parts = new string[] {"(hippos)", ""};
-                        fullname = "(hippos)";
+                        // dont tell about unknown users, we can't send them back on Bad either
+                        if (string.IsNullOrEmpty(ud.FirstName) || ud.FirstName.Equals("Unknown"))
+                            continue;
+
+                        string fullname = ud.FirstName + " " + ud.LastName;
+                        LLSDxmlEncode2.AddMap(lsl);
+                        LLSDxmlEncode2.AddElem("username", fullname, lsl);
+                        LLSDxmlEncode2.AddElem("display_name", fullname, lsl);
+                        LLSDxmlEncode2.AddElem("display_name_next_update", DateTime.UtcNow.AddDays(8), lsl);
+                        LLSDxmlEncode2.AddElem("display_name_expires", DateTime.UtcNow.AddMonths(1), lsl);
+                        LLSDxmlEncode2.AddElem("legacy_first_name", ud.FirstName, lsl);
+                        LLSDxmlEncode2.AddElem("legacy_last_name", ud.LastName, lsl);
+                        LLSDxmlEncode2.AddElem("id", ud.Id, lsl);
+                        LLSDxmlEncode2.AddElem("is_display_name_default", true, lsl);
+                        LLSDxmlEncode2.AddEndMap(lsl);
                     }
-
-                    if(kvp.Key.IsZero())
-                        continue;
-
-                // dont tell about unknown users, we can't send them back on Bad either
-                    if(parts[0] == "Unknown")
-                         continue;
-
-                    LLSDxmlEncode2.AddMap(lsl);
-                    LLSDxmlEncode2.AddElem("display_name_next_update", DateTime.UtcNow.AddDays(8), lsl);
-                    LLSDxmlEncode2.AddElem("display_name_expires", DateTime.UtcNow.AddMonths(1), lsl);
-                    LLSDxmlEncode2.AddElem("display_name", fullname, lsl);
-                    LLSDxmlEncode2.AddElem("legacy_first_name", parts[0], lsl);
-                    LLSDxmlEncode2.AddElem("legacy_last_name", parts[1], lsl);
-                    LLSDxmlEncode2.AddElem("username", fullname, lsl);
-                    LLSDxmlEncode2.AddElem("id", kvp.Key, lsl);
-                    LLSDxmlEncode2.AddElem("is_display_name_default", true, lsl);
-                    LLSDxmlEncode2.AddEndMap(lsl);
-                    ct++;
+                    LLSDxmlEncode2.AddEndArray(lsl);
                 }
-                LLSDxmlEncode2.AddEndArray(lsl);
             }
-        
             LLSDxmlEncode2.AddEndMap(lsl);
 
             httpResponse.RawBuffer = LLSDxmlEncode2.EndToNBBytes(lsl);

@@ -46,7 +46,7 @@ namespace OpenSim.Data.PGSQL
         protected string m_ConnectionString;
         protected PGSQLManager m_database; //used for parameter type translation
         protected Dictionary<string, FieldInfo> m_Fields =
-                new Dictionary<string, FieldInfo>();
+                new Dictionary<string, FieldInfo>(StringComparer.OrdinalIgnoreCase);
 
         protected Dictionary<string, string> m_FieldTypes = new Dictionary<string, string>();
 
@@ -101,7 +101,7 @@ namespace OpenSim.Data.PGSQL
 
         private void LoadFieldTypes()
         {
-            m_FieldTypes = new Dictionary<string, string>();
+            m_FieldTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             string query = string.Format(@"select column_name,data_type
                         from INFORMATION_SCHEMA.COLUMNS
@@ -134,10 +134,13 @@ namespace OpenSim.Data.PGSQL
 
             foreach (DataRow row in schemaTable.Rows)
             {
-                if (row["ColumnName"] != null &&
-                        (!m_Fields.ContainsKey(row["ColumnName"].ToString())))
-                    m_ColumnNames.Add(row["ColumnName"].ToString());
+                if (row["ColumnName"] == null)
+                    continue;
 
+                string col = row["ColumnName"].ToString();
+
+                if (!m_Fields.ContainsKey(col))
+                    m_ColumnNames.Add(col);
             }
         }
 
@@ -183,12 +186,12 @@ namespace OpenSim.Data.PGSQL
             using (NpgsqlConnection conn = new NpgsqlConnection(m_ConnectionString))
             using (NpgsqlCommand cmd = new NpgsqlCommand())
             {
-                if ( m_FieldTypes.ContainsKey(field) )
-                    cmd.Parameters.Add(m_database.CreateParameter(field, key, m_FieldTypes[field]));
+                if ( m_FieldTypes.TryGetValue(field, out string ftype) )
+                    cmd.Parameters.Add(m_database.CreateParameter(field, key, ftype));
                 else
                     cmd.Parameters.Add(m_database.CreateParameter(field, key));
 
-                string query = String.Format("SELECT * FROM {0} WHERE \"{1}\" = :{1}", m_Realm, field, field);
+                string query = $"SELECT * FROM {m_Realm} WHERE \"{field}\" = :{field}";
 
                 cmd.Connection = conn;
                 cmd.CommandText = query;
@@ -243,8 +246,8 @@ namespace OpenSim.Data.PGSQL
 
                 for (int i = 0; i < fields.Length; i++)
                 {
-                    if ( m_FieldTypes.ContainsKey(fields[i]) )
-                        cmd.Parameters.Add(m_database.CreateParameter(fields[i], keys[i], m_FieldTypes[fields[i]]));
+                    if ( m_FieldTypes.TryGetValue(fields[i], out string ftype) )
+                        cmd.Parameters.Add(m_database.CreateParameter(fields[i], keys[i], ftype));
                     else
                         cmd.Parameters.Add(m_database.CreateParameter(fields[i], keys[i]));
 
@@ -268,7 +271,7 @@ namespace OpenSim.Data.PGSQL
             List<T> result = new List<T>();
             if (cmd.Connection == null)
             {
-                cmd.Connection = new NpgsqlConnection(m_connectionString);
+                cmd.Connection = new NpgsqlConnection(m_ConnectionString);
             }
             if (cmd.Connection.State == ConnectionState.Closed)
             {
@@ -398,8 +401,9 @@ namespace OpenSim.Data.PGSQL
                     {
                         constraints.Add(new KeyValuePair<string, string>(fi.Name, fi.GetValue(row).ToString() ));
                     }
-                    if (m_FieldTypes.ContainsKey(fi.Name))
-                        cmd.Parameters.Add(m_database.CreateParameter(fi.Name, fi.GetValue(row), m_FieldTypes[fi.Name]));
+
+                    if (m_FieldTypes.TryGetValue(fi.Name, out string ftype))
+                        cmd.Parameters.Add(m_database.CreateParameter(fi.Name, fi.GetValue(row), ftype));
                     else
                         cmd.Parameters.Add(m_database.CreateParameter(fi.Name, fi.GetValue(row)));
                 }
@@ -418,8 +422,8 @@ namespace OpenSim.Data.PGSQL
                         names.Add(kvp.Key);
                         values.Add(":" + kvp.Key);
 
-                        if (m_FieldTypes.ContainsKey(kvp.Key))
-                            cmd.Parameters.Add(m_database.CreateParameter("" + kvp.Key, kvp.Value, m_FieldTypes[kvp.Key]));
+                        if (m_FieldTypes.TryGetValue(kvp.Key, out string ftype))
+                            cmd.Parameters.Add(m_database.CreateParameter("" + kvp.Key, kvp.Value, ftype));
                         else
                             cmd.Parameters.Add(m_database.CreateParameter("" + kvp.Key, kvp.Value));
                     }
@@ -493,8 +497,8 @@ namespace OpenSim.Data.PGSQL
             {
                 for (int i = 0; i < fields.Length; i++)
                 {
-                    if (m_FieldTypes.ContainsKey(fields[i]))
-                        cmd.Parameters.Add(m_database.CreateParameter(fields[i], keys[i], m_FieldTypes[fields[i]]));
+                    if (m_FieldTypes.TryGetValue(fields[i], out string ftype))
+                        cmd.Parameters.Add(m_database.CreateParameter(fields[i], keys[i], ftype));
                     else
                         cmd.Parameters.Add(m_database.CreateParameter(fields[i], keys[i]));
 
@@ -533,7 +537,7 @@ namespace OpenSim.Data.PGSQL
             {
                 for (int i = 0; i < fields.Length; i++)
                 {
-                    cmd.Parameters.AddWithValue(fields[i], keys[i]);
+                    cmd.Parameters.AddWithValue(fields[i], new Guid(keys[i]));
                     terms.Add("\"" + fields[i] + "\" = :" + fields[i]);
                 }
 

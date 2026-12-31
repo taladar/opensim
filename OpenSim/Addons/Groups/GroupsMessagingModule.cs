@@ -258,6 +258,13 @@ namespace OpenSim.Groups
         /// <summary>
         /// Not really needed, but does confirm that the group exists.
         /// </summary>
+        /// <summary>Whether <paramref name="agentID"/> is a member of the group whose roles give "Join group chat".</summary>
+        private bool MayChat(UUID agentID, UUID groupID)
+        {
+            GroupMembershipData membership = m_groupData.GetAgentGroupMembership(UUID.Zero.ToString(), agentID.ToString(), groupID);
+            return membership != null && (membership.GroupPowers & (ulong)GroupPowers.JoinChat) != 0;
+        }
+
         public bool StartGroupChatSession(UUID agentID, UUID groupID)
         {
             if (m_debugEnabled)
@@ -325,7 +332,7 @@ namespace OpenSim.Groups
                 im.RegionID = thisClient.Scene.RegionInfo.RegionID.Guid;
             }
 
-            if ((im.binaryBucket == null) || (im.binaryBucket.Length == 0) || ((im.binaryBucket.Length == 1 && im.binaryBucket[0] == 0)))
+            if (im.binaryBucket is null || im.binaryBucket.Length == 0 || (im.binaryBucket.Length == 1 && im.binaryBucket[0] == 0))
             {
                 ExtendedGroupRecord groupInfo = m_groupData.GetGroupRecord(UUID.Zero.ToString(), groupID, null);
                 if (groupInfo != null)
@@ -362,6 +369,11 @@ namespace OpenSim.Groups
 
                         continue;
                     }
+                }
+                else if ((member.AgentPowers & (ulong)GroupPowers.JoinChat) == 0)
+                {
+                    // group chat reaches only the members whose roles give "Join group chat"
+                    continue;
                 }
                 else if (hasAgentDroppedGroupChatSession(member.AgentID.ToString(), groupID))
                 {
@@ -623,8 +635,7 @@ namespace OpenSim.Groups
                             , OpenMetaverse.Utils.StringToBytes(groupInfo.GroupName)
                             );
 
-                        var update = new GroupChatListAgentUpdateData(AgentID);
-                        var updates = new List<GroupChatListAgentUpdateData> { update };
+                        List<GroupChatListAgentUpdateData> updates = [new GroupChatListAgentUpdateData(AgentID)];
                         eq.ChatterBoxSessionAgentListUpdates(GroupID, new UUID(msg.toAgentID), updates);
                     }
                 }
@@ -654,7 +665,7 @@ namespace OpenSim.Groups
 
                 GroupRecord groupInfo = m_groupData.GetGroupRecord(UUID.Zero.ToString(), GroupID, null);
 
-                if (groupInfo != null)
+                if (groupInfo != null && MayChat(AgentID, GroupID))
                 {
                     AgentInvitedToGroupChatSession(AgentID.ToString(), GroupID);
 
@@ -663,8 +674,7 @@ namespace OpenSim.Groups
                     IEventQueue queue = remoteClient.Scene.RequestModuleInterface<IEventQueue>();
                     if (queue != null)
                     {
-                        var update = new GroupChatListAgentUpdateData(AgentID);
-                        var updates = new List<GroupChatListAgentUpdateData> { update };
+                        List<GroupChatListAgentUpdateData> updates = [new GroupChatListAgentUpdateData(AgentID)];
                         queue.ChatterBoxSessionAgentListUpdates(GroupID, remoteClient.AgentId, updates);
                     }
                 }
@@ -673,11 +683,19 @@ namespace OpenSim.Groups
             // Send a message from locally connected client to a group
             if ((im.dialog == (byte)InstantMessageDialog.SessionSend))
             {
-                UUID GroupID = new UUID(im.imSessionID);
-                UUID AgentID = new UUID(im.fromAgentID);
+                UUID GroupID = new(im.imSessionID);
+                UUID AgentID = new(im.fromAgentID);
 
                 if (m_debugEnabled)
                     m_log.DebugFormat("[Groups.Messaging]: Send message to session for group {0} with session ID {1}", GroupID, im.imSessionID.ToString());
+
+                // Only a member whose roles give "Join group chat" (JoinChat) talks in it.
+                if (!MayChat(AgentID, GroupID))
+                {
+                    if (m_debugEnabled)
+                        m_log.DebugFormat("[Groups.Messaging]: {0} may not join group chat {1}; dropped", AgentID, GroupID);
+                    return;
+                }
 
                 //If this agent is sending a message, then they want to be in the session
                 AgentInvitedToGroupChatSession(AgentID.ToString(), GroupID);

@@ -53,9 +53,7 @@ namespace OpenSim.Services.HypergridService
     /// </summary>
     public class UserAgentService : UserAgentServiceBase, IUserAgentService
     {
-        private static readonly ILog m_log =
-                LogManager.GetLogger(
-                MethodBase.GetCurrentMethod().DeclaringType);
+        private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         // This will need to go into a DB table
         //static Dictionary<UUID, TravelingAgentInfo> m_Database = new Dictionary<UUID, TravelingAgentInfo>();
@@ -80,9 +78,9 @@ namespace OpenSim.Services.HypergridService
 
         protected static bool m_BypassClientVerification;
 
-        private static Dictionary<int, bool> m_ForeignTripsAllowed = new Dictionary<int, bool>();
-        private static Dictionary<int, List<string>> m_TripsAllowedExceptions = new Dictionary<int, List<string>>();
-        private static Dictionary<int, List<string>> m_TripsDisallowedExceptions = new Dictionary<int, List<string>>();
+        private static readonly Dictionary<int, bool> m_ForeignTripsAllowed = new();
+        private static readonly Dictionary<int, List<string>> m_TripsAllowedExceptions = new();
+        private static readonly Dictionary<int, List<string>> m_TripsDisallowedExceptions = new();
 
         public UserAgentService(IConfigSource config) : this(config, null)
         {
@@ -93,7 +91,7 @@ namespace OpenSim.Services.HypergridService
         {
             // Let's set this always, because we don't know the sequence
             // of instantiations
-            if (friendsConnector != null)
+            if (friendsConnector is not null)
                 m_FriendsLocalSimConnector = friendsConnector;
 
             if (!m_Initialized)
@@ -105,22 +103,22 @@ namespace OpenSim.Services.HypergridService
                 m_FriendsSimConnector = new FriendsSimConnector();
 
                 IConfig serverConfig = config.Configs["UserAgentService"];
-                if (serverConfig == null)
-                    throw new Exception(String.Format("No section UserAgentService in config file"));
+                if (serverConfig is null)
+                    throw new Exception("No UserAgentService section in config file");
 
-                string gridService = serverConfig.GetString("GridService", String.Empty);
-                string gridUserService = serverConfig.GetString("GridUserService", String.Empty);
-                string gatekeeperService = serverConfig.GetString("GatekeeperService", String.Empty);
-                string friendsService = serverConfig.GetString("FriendsService", String.Empty);
-                string presenceService = serverConfig.GetString("PresenceService", String.Empty);
-                string userAccountService = serverConfig.GetString("UserAccountService", String.Empty);
+                string gridService = serverConfig.GetString("GridService", string.Empty);
+                string gridUserService = serverConfig.GetString("GridUserService", string.Empty);
+                string gatekeeperService = serverConfig.GetString("GatekeeperService", string.Empty);
+                string friendsService = serverConfig.GetString("FriendsService", string.Empty);
+                string presenceService = serverConfig.GetString("PresenceService", string.Empty);
+                string userAccountService = serverConfig.GetString("UserAccountService", string.Empty);
 
                 m_BypassClientVerification = serverConfig.GetBoolean("BypassClientVerification", false);
 
                 if (gridService.Length == 0 || gridUserService.Length == 0 || gatekeeperService.Length == 0)
-                    throw new Exception(String.Format("Incomplete specifications, UserAgent Service cannot function."));
+                    throw new Exception("Incomplete specifications, UserAgent Service cannot function.");
 
-                Object[] args = new Object[] { config };
+                object[] args = [config];
                 m_GridService = ServerUtils.LoadPlugin<IGridService>(gridService, args);
                 m_GridUserService = ServerUtils.LoadPlugin<IGridUserService>(gridUserService, args);
                 m_GatekeeperConnector = new GatekeeperServiceConnector();
@@ -137,7 +135,7 @@ namespace OpenSim.Services.HypergridService
                 LoadDomainExceptionsFromConfig(serverConfig, "DisallowExcept", m_TripsDisallowedExceptions);
 
                 m_GridName = Util.GetConfigVarFromSections<string>(config, "GatekeeperURI",
-                    new string[] { "Startup", "Hypergrid", "UserAgentService" }, String.Empty);
+                    ["Startup", "Hypergrid", "UserAgentService"], string.Empty);
                 if (string.IsNullOrEmpty(m_GridName)) // Legacy. Remove soon.
                 {
                     m_GridName = serverConfig.GetString("ExternalName", string.Empty);
@@ -151,15 +149,14 @@ namespace OpenSim.Services.HypergridService
                 if (!string.IsNullOrEmpty(m_GridName))
                 {
                     m_GridName = m_GridName.ToLowerInvariant();
-                    if (!m_GridName.EndsWith("/"))
-                        m_GridName = m_GridName + "/";
-                    Uri gateURI;
-                    if(!Uri.TryCreate(m_GridName, UriKind.Absolute, out gateURI))
-                        throw new Exception(String.Format("[UserAgentService] could not parse gatekeeper uri"));
+                    if (!m_GridName.EndsWith('/'))
+                        m_GridName += "/";
+                    if (!Uri.TryCreate(m_GridName, UriKind.Absolute, out Uri gateURI))
+                        throw new Exception("[UserAgentService] could not parse gatekeeper uri");
                     string host = gateURI.DnsSafeHost;
                     IPAddress ip = Util.GetHostFromDNS(host);
-                    if(ip == null)
-                        throw new Exception(String.Format("[UserAgentService] failed to resolve gatekeeper host"));
+                    if(ip is null)
+                        throw new Exception("[UserAgentService] failed to resolve gatekeeper host");
                     m_MyExternalIP = ip.ToString();
                 }
                 // Finally some cleanup
@@ -174,8 +171,7 @@ namespace OpenSim.Services.HypergridService
             {
                 if (keyName.StartsWith(variable + "_Level_"))
                 {
-                    int level = 0;
-                    if (Int32.TryParse(keyName.Replace(variable + "_Level_", ""), out level))
+                    if (Int32.TryParse(keyName.Replace(variable + "_Level_", ""), out int level))
                         m_ForeignTripsAllowed.Add(level, config.GetBoolean(keyName, true));
                 }
             }
@@ -187,15 +183,19 @@ namespace OpenSim.Services.HypergridService
             {
                 if (keyName.StartsWith(variable + "_Level_"))
                 {
-                    int level = 0;
-                    if (Int32.TryParse(keyName.Replace(variable + "_Level_", ""), out level) && !exceptions.ContainsKey(level))
+                    if (Int32.TryParse(keyName.Replace(variable + "_Level_", ""), out int level) && !exceptions.ContainsKey(level))
                     {
                         exceptions.Add(level, new List<string>());
                         string value = config.GetString(keyName, string.Empty);
                         string[] parts = value.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
 
                         foreach (string s in parts)
-                            exceptions[level].Add(s.Trim());
+                        {
+                            string ss = s.Trim();
+                            if(!ss.EndsWith('/'))
+                                ss += '/';
+                            exceptions[level].Add(ss);
+                        }
                     }
                 }
             }
@@ -203,24 +203,26 @@ namespace OpenSim.Services.HypergridService
 
         public GridRegion GetHomeRegion(UUID userID, out Vector3 position, out Vector3 lookAt)
         {
-            position = new Vector3(128, 128, 0); lookAt = Vector3.UnitY;
+            position = new Vector3(128, 128, 0);
+            lookAt = Vector3.UnitY;
 
-            m_log.DebugFormat("[USER AGENT SERVICE]: Request to get home region of user {0}", userID);
+            string userIDstr = userID.ToString();
+            m_log.Debug($"[USER AGENT SERVICE]: Request to get home region of user {userIDstr}");
 
             GridRegion home = null;
-            GridUserInfo uinfo = m_GridUserService.GetGridUserInfo(userID.ToString());
-            if (uinfo != null)
+            GridUserInfo uinfo = m_GridUserService.GetGridUserInfo(userIDstr);
+            if (uinfo is not null)
             {
-                if (!uinfo.HomeRegionID.IsZero())
+                if (uinfo.HomeRegionID.IsNotZero())
                 {
                     home = m_GridService.GetRegionByUUID(UUID.Zero, uinfo.HomeRegionID);
                     position = uinfo.HomePosition;
                     lookAt = uinfo.HomeLookAt;
                 }
-                if (home == null)
+                if (home is null)
                 {
                     List<GridRegion> defs = m_GridService.GetDefaultRegions(UUID.Zero);
-                    if (defs != null && defs.Count > 0)
+                    if (defs is not null && defs.Count > 0)
                         home = defs[0];
                 }
             }
@@ -236,15 +238,17 @@ namespace OpenSim.Services.HypergridService
             string gridName = gatekeeper.ServerURI.ToLowerInvariant();
 
             UserAccount account = m_UserAccountService.GetUserAccount(UUID.Zero, agentCircuit.AgentID);
-            if (account == null)
+            if (account is null)
             {
                 m_log.WarnFormat("[USER AGENT SERVICE]: Someone attempted to lauch a foreign user from here {0} {1}", agentCircuit.firstname, agentCircuit.lastname);
                 reason = "Forbidden to launch your agents from here";
                 return false;
             }
 
+            bool sameGrid = m_GridName.Equals(gridName, StringComparison.InvariantCultureIgnoreCase);
+
             // Is this user allowed to go there?
-            if (m_GridName != gridName)
+            if (!sameGrid)
             {
                 if (m_ForeignTripsAllowed.ContainsKey(account.UserLevel))
                 {
@@ -259,45 +263,46 @@ namespace OpenSim.Services.HypergridService
                     if (!allowed)
                     {
                         reason = "Your world does not allow you to visit the destination";
-                        m_log.InfoFormat("[USER AGENT SERVICE]: Agents not permitted to visit {0}. Refusing service.", gridName);
+                        m_log.Info($"[USER AGENT SERVICE]: Agents not permitted to visit {gridName}. Refusing service");
                         return false;
                     }
                 }
             }
 
             // Take the IP address + port of the gatekeeper (reg) plus the info of finalDestination
-            GridRegion region = new GridRegion(gatekeeper);
-            region.ServerURI = gatekeeper.ServerURI;
-            region.ExternalHostName = finalDestination.ExternalHostName;
-            region.InternalEndPoint = finalDestination.InternalEndPoint;
-            region.RegionName = finalDestination.RegionName;
-            region.RegionID = finalDestination.RegionID;
-            region.RegionLocX = finalDestination.RegionLocX;
-            region.RegionLocY = finalDestination.RegionLocY;
+            GridRegion region = new(gatekeeper)
+            {
+                ServerURI = gatekeeper.ServerURI,
+                ExternalHostName = finalDestination.ExternalHostName,
+                InternalEndPoint = finalDestination.InternalEndPoint,
+                RegionName = finalDestination.RegionName,
+                RegionID = finalDestination.RegionID,
+                RegionLocX = finalDestination.RegionLocX,
+                RegionLocY = finalDestination.RegionLocY
+            };
 
             // Generate a new service session
             agentCircuit.ServiceSessionID = region.ServerURI + ";" + UUID.Random();
-            TravelingAgentInfo old = null;
-            TravelingAgentInfo travel = CreateTravelInfo(agentCircuit, region, fromLogin, out old);
+            TravelingAgentInfo travel = CreateTravelInfo(agentCircuit, region, fromLogin, out TravelingAgentInfo old);
 
-            if(!fromLogin && old != null && !string.IsNullOrEmpty(old.ClientIPAddress))
+            if(!fromLogin && old is not null && !string.IsNullOrEmpty(old.ClientIPAddress))
             {
                 m_log.DebugFormat("[USER AGENT SERVICE]: stored IP = {0}. Old circuit IP: {1}", old.ClientIPAddress, agentCircuit.IPAddress);
                 agentCircuit.IPAddress = old.ClientIPAddress;
             }
 
-            bool success = false;
+            bool success;
 
             m_log.DebugFormat("[USER AGENT SERVICE]: this grid: {0}, desired grid: {1}, desired region: {2}", m_GridName, gridName, region.RegionID);
 
-            if (m_GridName.Equals(gridName, StringComparison.InvariantCultureIgnoreCase))
+            if (sameGrid)
             {
                 success = m_GatekeeperService.LoginAgent(source, agentCircuit, finalDestination, out reason);
             }
             else
             {
                 //TODO: Should there not be a call to QueryAccess here?
-                EntityTransferContext ctx = new EntityTransferContext();
+                EntityTransferContext ctx = new();
                 success = m_GatekeeperConnector.CreateAgent(source, region, agentCircuit, (uint)Constants.TeleportFlags.ViaLogin, ctx, out reason);
             }
 
@@ -306,7 +311,7 @@ namespace OpenSim.Services.HypergridService
                 m_log.DebugFormat("[USER AGENT SERVICE]: Unable to login user {0} {1} to grid {2}, reason: {3}",
                     agentCircuit.firstname, agentCircuit.lastname, region.ServerURI, reason);
 
-                if (old != null)
+                if (old is not null)
                     StoreTravelInfo(old);
                 else
                     m_Database.Delete(agentCircuit.SessionID);
@@ -323,7 +328,6 @@ namespace OpenSim.Services.HypergridService
 
         public bool LoginAgentToGrid(GridRegion source, AgentCircuitData agentCircuit, GridRegion gatekeeper, GridRegion finalDestination, out string reason)
         {
-            reason = string.Empty;
             return LoginAgentToGrid(source, agentCircuit, gatekeeper, finalDestination, false, out reason);
         }
 
@@ -332,7 +336,7 @@ namespace OpenSim.Services.HypergridService
             HGTravelingData hgt = m_Database.Get(agentCircuit.SessionID);
             existing = null;
 
-            if (hgt != null)
+            if (hgt is not null)
             {
                 // Very important! Override whatever this agent comes with.
                 // UserAgentService always sets the IP for every new agent
@@ -341,11 +345,13 @@ namespace OpenSim.Services.HypergridService
                 agentCircuit.IPAddress = existing.ClientIPAddress;
             }
 
-            TravelingAgentInfo travel = new TravelingAgentInfo(existing);
-            travel.SessionID = agentCircuit.SessionID;
-            travel.UserID = agentCircuit.AgentID;
-            travel.GridExternalName = region.ServerURI;
-            travel.ServiceToken = agentCircuit.ServiceSessionID;
+            TravelingAgentInfo travel = new(existing)
+            {
+                SessionID = agentCircuit.SessionID,
+                UserID = agentCircuit.AgentID,
+                GridExternalName = region.ServerURI,
+                ServiceToken = agentCircuit.ServiceSessionID
+            };
 
             if (fromLogin)
                 travel.ClientIPAddress = agentCircuit.IPAddress;
@@ -362,7 +368,7 @@ namespace OpenSim.Services.HypergridService
             m_Database.Delete(sessionID);
 
             GridUserInfo guinfo = m_GridUserService.GetGridUserInfo(userID.ToString());
-            if (guinfo != null)
+            if (guinfo is not null)
                 m_GridUserService.LoggedOut(userID.ToString(), sessionID, guinfo.LastRegionID, guinfo.LastPosition, guinfo.LastLookAt);
         }
 
@@ -370,12 +376,11 @@ namespace OpenSim.Services.HypergridService
         public bool IsAgentComingHome(UUID sessionID, string thisGridExternalName)
         {
             HGTravelingData hgt = m_Database.Get(sessionID);
-            if (hgt == null)
+            if (hgt is null || hgt.Data is null)
                 return false;
-
-            TravelingAgentInfo travel = new TravelingAgentInfo(hgt);
-
-            return travel.GridExternalName.ToLower() == thisGridExternalName.ToLower();
+            if(!hgt.Data.TryGetValue("GridExternalName", out string htgGrid))
+                return false;
+            return htgGrid.Equals(thisGridExternalName, StringComparison.InvariantCultureIgnoreCase);
         }
 
         public bool VerifyClient(UUID sessionID, string reportedIP)
@@ -387,10 +392,10 @@ namespace OpenSim.Services.HypergridService
                 sessionID, reportedIP);
 
             HGTravelingData hgt = m_Database.Get(sessionID);
-            if (hgt == null)
+            if (hgt is null)
                 return false;
 
-            TravelingAgentInfo travel = new TravelingAgentInfo(hgt);
+            TravelingAgentInfo travel = new(hgt);
 
             bool result = travel.ClientIPAddress == reportedIP;
             if(!result && !string.IsNullOrEmpty(m_MyExternalIP))
@@ -405,15 +410,17 @@ namespace OpenSim.Services.HypergridService
         public bool VerifyAgent(UUID sessionID, string token)
         {
             HGTravelingData hgt = m_Database.Get(sessionID);
-            if (hgt == null)
+            if (hgt is null || hgt.Data is null)
             {
-                m_log.DebugFormat("[USER AGENT SERVICE]: Token verification for session {0}: no such session", sessionID);
+                m_log.Debug($"[USER AGENT SERVICE]: Token verification for session {sessionID}: no such session");
                 return false;
             }
 
-            TravelingAgentInfo travel = new TravelingAgentInfo(hgt);
-            m_log.DebugFormat("[USER AGENT SERVICE]: Verifying agent token {0} against {1}", token, travel.ServiceToken);
-            return travel.ServiceToken == token;
+            if(!hgt.Data.TryGetValue("ServiceToken", out string hgttoken))
+                return false;
+
+            //m_log.DebugFormat("[USER AGENT SERVICE]: Verifying agent token {0} against {1}", token, hgttoken);
+            return hgttoken.Equals(token);
         }
 
         [Obsolete]
@@ -425,18 +432,16 @@ namespace OpenSim.Services.HypergridService
                 return new List<UUID>();
             }
 
-            List<UUID> localFriendsOnline = new List<UUID>();
+            List<UUID> localFriendsOnline = new();
 
             m_log.DebugFormat("[USER AGENT SERVICE]: Status notification: foreign user {0} wants to notify {1} local friends", foreignUserID, friends.Count);
 
             // First, let's double check that the reported friends are, indeed, friends of that user
             // And let's check that the secret matches
-            List<string> usersToBeNotified = new List<string>();
+            List<string> usersToBeNotified = new();
             foreach (string uui in friends)
             {
-                UUID localUserID;
-                string secret = string.Empty, tmp = string.Empty;
-                if (Util.ParseUniversalUserIdentifier(uui, out localUserID, out tmp, out tmp, out tmp, out secret))
+                if (Util.ParseUniversalUserIdentifier(uui, out UUID localUserID, out _, out _, out _, out string secret))
                 {
                     FriendInfo[] friendInfos = m_FriendsService.GetFriends(localUserID);
                     foreach (FriendInfo finfo in friendInfos)
@@ -459,18 +464,18 @@ namespace OpenSim.Services.HypergridService
             {
                 PresenceInfo friendSession = null;
                 foreach (PresenceInfo pinfo in friendSessions)
-                    if (!pinfo.RegionID.IsZero()) // let's guard against traveling agents
+                {
+                    if (pinfo.RegionID.IsNotZero()) // let's guard against traveling agents
                     {
                         friendSession = pinfo;
                         break;
                     }
-
-                if (friendSession != null)
+                }
+                if (friendSession is not null)
                 {
                     ForwardStatusNotificationToSim(friendSession.RegionID, foreignUserID, friendSession.UserID, online);
                     usersToBeNotified.Remove(friendSession.UserID.ToString());
-                    UUID id;
-                    if (UUID.TryParse(friendSession.UserID, out id))
+                    if (UUID.TryParse(friendSession.UserID, out UUID id))
                         localFriendsOnline.Add(id);
 
                 }
@@ -500,10 +505,9 @@ namespace OpenSim.Services.HypergridService
         [Obsolete]
         protected void ForwardStatusNotificationToSim(UUID regionID, UUID foreignUserID, string user, bool online)
         {
-            UUID userID;
-            if (UUID.TryParse(user, out userID))
+            if (UUID.TryParse(user, out UUID userID))
             {
-                if (m_FriendsLocalSimConnector != null)
+                if (m_FriendsLocalSimConnector is not null)
                 {
                     m_log.DebugFormat("[USER AGENT SERVICE]: Local Notify, user {0} is {1}", foreignUserID, (online ? "online" : "offline"));
                     m_FriendsLocalSimConnector.StatusNotify(foreignUserID, userID, online);
@@ -511,7 +515,7 @@ namespace OpenSim.Services.HypergridService
                 else
                 {
                     GridRegion region = m_GridService.GetRegionByUUID(UUID.Zero /* !!! */, regionID);
-                    if (region != null)
+                    if (region is not null)
                     {
                         m_log.DebugFormat("[USER AGENT SERVICE]: Remote Notify to region {0}, user {1} is {2}", region.RegionName, foreignUserID, (online ? "online" : "offline"));
                         m_FriendsSimConnector.StatusNotify(region, foreignUserID, userID.ToString(), online);
@@ -522,24 +526,22 @@ namespace OpenSim.Services.HypergridService
 
         public List<UUID> GetOnlineFriends(UUID foreignUserID, List<string> friends)
         {
-            List<UUID> online = new List<UUID>();
+            List<UUID> online = [];
 
-            if (m_FriendsService == null || m_PresenceService == null)
+            if (m_FriendsService is null || m_PresenceService is null)
             {
-                m_log.WarnFormat("[USER AGENT SERVICE]: Unable to get online friends because friends or presence services are missing");
+                m_log.Warn("[USER AGENT SERVICE]: Unable to get online friends because friends or presence services are missing");
                 return online;
             }
 
-            m_log.DebugFormat("[USER AGENT SERVICE]: Foreign user {0} wants to know status of {1} local friends", foreignUserID, friends.Count);
+            m_log.Debug($"[USER AGENT SERVICE]: Foreign user {foreignUserID} wants to know status of {friends.Count} local friends");
 
             // First, let's double check that the reported friends are, indeed, friends of that user
             // And let's check that the secret matches and the rights
-            List<string> usersToBeNotified = new List<string>();
+            List<string> usersToBeNotified = [];
             foreach (string uui in friends)
             {
-                UUID localUserID;
-                string secret = string.Empty, tmp = string.Empty;
-                if (Util.ParseUniversalUserIdentifier(uui, out localUserID, out tmp, out tmp, out tmp, out secret))
+                if (Util.ParseUniversalUserIdentifier(uui, out UUID localUserID, out _, out _, out _, out string secret))
                 {
                     FriendInfo[] friendInfos = m_FriendsService.GetFriends(localUserID);
                     foreach (FriendInfo finfo in friendInfos)
@@ -559,12 +561,11 @@ namespace OpenSim.Services.HypergridService
 
             // First, let's send notifications to local users who are online in the home grid
             PresenceInfo[] friendSessions = m_PresenceService.GetAgents(usersToBeNotified.ToArray());
-            if (friendSessions != null && friendSessions.Length > 0)
+            if (friendSessions is not null && friendSessions.Length > 0)
             {
                 foreach (PresenceInfo pi in friendSessions)
                 {
-                    UUID presenceID;
-                    if (UUID.TryParse(pi.UserID, out presenceID))
+                    if (UUID.TryParse(pi.UserID, out UUID presenceID))
                         online.Add(presenceID);
                 }
             }
@@ -574,9 +575,9 @@ namespace OpenSim.Services.HypergridService
 
         public Dictionary<string, object> GetUserInfo(UUID  userID)
         {
-            Dictionary<string, object> info = new Dictionary<string, object>();
+            Dictionary<string, object> info = [];
 
-            if (m_UserAccountService == null)
+            if (m_UserAccountService is null)
             {
                 m_log.WarnFormat("[USER AGENT SERVICE]: Unable to get user flags because user account service is missing");
                 info["result"] = "fail";
@@ -600,10 +601,16 @@ namespace OpenSim.Services.HypergridService
                 }
                 else
                 {
-                    info.Add("user_flags", 0);
+                    // The fact that an avatar is AI-controlled must be known, even when
+                    // ShowDetails=false
+                    info.Add("user_flags", account.UserFlags & Constants.UserFlagAutomated);
                     info.Add("user_created", 0);
                     info.Add("user_title", string.Empty);
                 }
+
+                // The human user who is responsible for a bot. Sent even when ShowDetails=false.
+                if (!account.SponsorID.IsZero())
+                    info.Add("user_sponsor", account.SponsorID.ToString());
             }
 
             return info;
@@ -611,27 +618,30 @@ namespace OpenSim.Services.HypergridService
 
         public Dictionary<string, object> GetServerURLs(UUID userID)
         {
-            if (m_UserAccountService == null)
+            if (m_UserAccountService is null)
             {
-                m_log.WarnFormat("[USER AGENT SERVICE]: Unable to get server URLs because user account service is missing");
-                return new Dictionary<string, object>();
+                m_log.Warn("[USER AGENT SERVICE]: Unable to get server URLs because user account service is missing");
+                return [];
             }
             UserAccount account = m_UserAccountService.GetUserAccount(UUID.Zero /*!!!*/, userID);
             if (account != null)
                 return account.ServiceURLs;
 
-            return new Dictionary<string, object>();
+            return [];
         }
 
         public string LocateUser(UUID userID)
         {
             HGTravelingData[] hgts = m_Database.GetSessions(userID);
-            if (hgts == null)
+            if (hgts is null)
                 return string.Empty;
 
             foreach (HGTravelingData t in hgts)
-                if (t.Data.ContainsKey("GridExternalName") && !m_GridName.Equals(t.Data["GridExternalName"]))
-                    return t.Data["GridExternalName"];
+            {
+                if(t.Data is not null && t.Data.TryGetValue("GridExternalName", out string tGridExternalName) &&
+                        !m_GridName.Equals(tGridExternalName))
+                    return tGridExternalName;
+            }
 
             return string.Empty;
         }
@@ -640,21 +650,21 @@ namespace OpenSim.Services.HypergridService
         {
             // Let's see if it's a local user
             UserAccount account = m_UserAccountService.GetUserAccount(UUID.Zero, targetUserID);
-            if (account != null)
+            if (account is not null)
                 return targetUserID.ToString() + ";" + m_GridName + ";" + account.FirstName + " " + account.LastName ;
 
             // Let's try the list of friends
-            if(m_FriendsService != null)
+            if(m_FriendsService is not null)
             {
                 FriendInfo[] friends = m_FriendsService.GetFriends(userID);
-                if (friends != null && friends.Length > 0)
+                if (friends is not null && friends.Length > 0)
                 {
                     foreach (FriendInfo f in friends)
                         if (f.Friend.StartsWith(targetUserID.ToString()))
                         {
                             // Let's remove the secret
-                            UUID id; string tmp = string.Empty, secret = string.Empty;
-                            if (Util.ParseUniversalUserIdentifier(f.Friend, out id, out tmp, out tmp, out tmp, out secret))
+                            if (Util.ParseUniversalUserIdentifier(f.Friend, out _,
+                                    out _, out _, out _, out string secret))
                                 return f.Friend.Replace(secret, "0");
                         }
                 }
@@ -662,11 +672,11 @@ namespace OpenSim.Services.HypergridService
             return string.Empty;
         }
 
-        public UUID GetUUID(String first, String last)
+        public UUID GetUUID(string first, string last)
         {
             // Let's see if it's a local user
             UserAccount account = m_UserAccountService.GetUserAccount(UUID.Zero, first, last);
-            if (account != null)
+            if (account is not null)
             {
                 // check user level
                 if (account.UserLevel < m_LevelOutsideContacts)
@@ -682,40 +692,38 @@ namespace OpenSim.Services.HypergridService
 
         private bool IsException(string dest, int level, Dictionary<int, List<string>> exceptions)
         {
-            if (!exceptions.ContainsKey(level))
+            if (string.IsNullOrEmpty(dest))
+                return false;
+            if (!exceptions.TryGetValue(level, out List<string> excep) || excep.Count == 0)
                 return false;
 
-            bool exception = false;
-            if (exceptions[level].Count > 0) // we have exceptions
-            {
-                string destination = dest;
-                if (!destination.EndsWith("/"))
-                    destination += "/";
+            string destination = dest.EndsWith('/') ? dest : dest + "/";
 
-                if (exceptions[level].Find(delegate(string s)
-                {
-                    if (!s.EndsWith("/"))
-                        s += "/";
-                    return s == destination;
-                }) != null)
-                    exception = true;
+            foreach (string s in excep)
+            {
+                if (destination.Equals(s))
+                    return true;
             }
 
-            return exception;
+            return false;
         }
 
         private void StoreTravelInfo(TravelingAgentInfo travel)
         {
-            if (travel == null)
+            if (travel is null)
                 return;
 
-            HGTravelingData hgt = new HGTravelingData();
-            hgt.SessionID = travel.SessionID;
-            hgt.UserID = travel.UserID;
-            hgt.Data = new Dictionary<string, string>();
-            hgt.Data["GridExternalName"] = travel.GridExternalName;
-            hgt.Data["ServiceToken"] = travel.ServiceToken;
-            hgt.Data["ClientIPAddress"] = travel.ClientIPAddress;
+            HGTravelingData hgt = new()
+            {
+                SessionID = travel.SessionID,
+                UserID = travel.UserID,
+                Data = new Dictionary<string, string>
+                {
+                    ["GridExternalName"] = travel.GridExternalName,
+                    ["ServiceToken"] = travel.ServiceToken,
+                    ["ClientIPAddress"] = travel.ClientIPAddress
+                }
+            };
 
             m_Database.Store(hgt);
         }
@@ -733,7 +741,7 @@ namespace OpenSim.Services.HypergridService
 
         public TravelingAgentInfo(HGTravelingData t)
         {
-            if (t.Data != null)
+            if (t.Data is not null)
             {
                 SessionID = new UUID(t.SessionID);
                 UserID = new UUID(t.UserID);
@@ -745,7 +753,7 @@ namespace OpenSim.Services.HypergridService
 
         public TravelingAgentInfo(TravelingAgentInfo old)
         {
-            if (old != null)
+            if (old is not null)
             {
                 SessionID = old.SessionID;
                 UserID = old.UserID;

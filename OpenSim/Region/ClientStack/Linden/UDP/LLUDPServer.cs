@@ -31,20 +31,17 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
 using log4net;
 using Nini.Config;
 using OpenMetaverse.Packets;
 using OpenSim.Framework;
-using OpenSim.Framework.Console;
 using OpenSim.Framework.Monitoring;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Region.Framework.Interfaces;
 using OpenMetaverse;
 using Mono.Addins;
-using TokenBucket = OpenSim.Region.ClientStack.LindenUDP.TokenBucket;
 
 
 namespace OpenSim.Region.ClientStack.LindenUDP
@@ -83,9 +80,8 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             uint port = (uint)scene.RegionInfo.InternalEndPoint.Port;
 
             IPAddress listenIP = scene.RegionInfo.InternalEndPoint.Address;
-            Initialise(listenIP, ref port, scene.RegionInfo.ProxyOffset, m_Config, scene.AuthenticateHandler);
-            scene.RegionInfo.InternalEndPoint.Port = (int)port;
-
+            m_udpServer = new LLUDPServer(listenIP, port, m_Config, scene.AuthenticateHandler);
+            scene.RegionInfo.InternalEndPoint.Port = m_udpServer.Port;
             AddScene(scene);
         }
 
@@ -99,11 +95,6 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             Start();
         }
         #endregion
-
-        public virtual void Initialise(IPAddress listenIP, ref uint port, int proxyPortOffsetParm, IConfigSource configSource, AgentCircuitManager circuitManager)
-        {
-            m_udpServer = new LLUDPServer(listenIP, ref port, proxyPortOffsetParm, configSource, circuitManager);
-        }
 
         public virtual void AddScene(IScene scene)
         {
@@ -224,8 +215,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                     StatType.Pull,
                     MeasuresOfInterest.None,
                     stat => stat.Value = m_udpServer.AverageReceiveTicksForLastSamplePeriod,
-//                    stat =>
-//                        stat.Value = Math.Round(m_udpServer.AverageReceiveTicksForLastSamplePeriod, 7),
+                    //stat => stat.Value = Math.Round(m_udpServer.AverageReceiveTicksForLastSamplePeriod, 7),
                     StatVerbosity.Debug));
         }
 
@@ -274,7 +264,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         /// OnQueueEmpty event is triggered for textures</summary>
         public readonly int TextureSendLimit;
 
-        protected BlockingCollection<IncomingPacket> packetInbox = new BlockingCollection<IncomingPacket>();
+        protected BlockingCollection<IncomingPacket> packetInbox = new();
 
         /// <summary>Bandwidth throttle for this UDP server</summary>
         public TokenBucket Throttle { get; protected set; }
@@ -326,15 +316,13 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         /// <summary>Flag to signal when clients should send pings</summary>
         protected bool m_sendPing;
 
-        protected readonly ExpiringCacheOS<IPEndPoint, Queue<UDPPacketBuffer>> m_pendingCache = new ExpiringCacheOS<IPEndPoint, Queue<UDPPacketBuffer>>(10000);
+        protected readonly ExpiringCacheOS<IPEndPoint, Queue<UDPPacketBuffer>> m_pendingCache = new(10000);
 
         protected int m_defaultRTO = 0;
         protected int m_maxRTO = 0;
         protected int m_ackTimeout = 0;
         protected int m_pausedAckTimeout = 0;
         protected bool m_disableFacelights = false;
-
-        public Socket Server { get { return null; } }
 
         /// <summary>
         /// Record how many packets have been resent
@@ -373,14 +361,11 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         public JobEngine OqrEngine { get; protected set; }
 
         public LLUDPServer(
-            IPAddress listenIP, ref uint port, int proxyPortOffsetParm,
+            IPAddress listenIP, uint port,
             IConfigSource configSource, AgentCircuitManager circuitManager)
             : base(listenIP, (int)port)
         {
             #region Environment.TickCount Measurement
-
-            // Update the port with the one we actually got
-            port = (uint)Port;
 
             // Measure the resolution of Environment.TickCount
             TickCountResolution = 0f;
@@ -392,7 +377,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                     now = Environment.TickCount;
                 TickCountResolution += (float)(now - start);
             }
-            m_log.Info("[LLUDPSERVER]: Average Environment.TickCount resolution: " + TickCountResolution * 0.1f + "ms");
+            m_log.Info($"[LLUDPSERVER]: Average Environment.TickCount resolution: {TickCountResolution * 0.1f}ms");
 
             TickCountResolution = 0f;
             for (int i = 0; i < 100; i++)
@@ -404,14 +389,14 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                 TickCountResolution += (float)((now - start));
             }
 
-            TickCountResolution = (float)Math.Round(TickCountResolution * 0.01f,6,MidpointRounding.AwayFromZero);
-            m_log.Info("[LLUDPSERVER]: Average Util.GetTimeStampMS resolution: " + TickCountResolution + "ms");
+            TickCountResolution = MathF.Round(TickCountResolution * 0.01f,6,MidpointRounding.AwayFromZero);
+            m_log.Info($"[LLUDPSERVER]: Average Util.GetTimeStampMS resolution: {TickCountResolution}ms");
 
             #endregion Environment.TickCount Measurement
 
             m_circuitManager = circuitManager;
             int sceneThrottleBps = 0;
-//            bool usePools = false;
+            // bool usePools = false;
 
             IConfig config = configSource.Configs["ClientStack.LindenUDP"];
             if (config != null)
@@ -441,8 +426,8 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             if (packetConfig != null)
             {
                 //PacketPool.Instance.RecyclePackets = packetConfig.GetBoolean("RecyclePackets", true);
-//                PacketPool.Instance.RecycleDataBlocks = packetConfig.GetBoolean("RecycleDataBlocks", true);
-//                usePools = packetConfig.GetBoolean("RecycleBaseUDPPackets", usePools);
+                //PacketPool.Instance.RecycleDataBlocks = packetConfig.GetBoolean("RecycleDataBlocks", true);
+                //usePools = packetConfig.GetBoolean("RecycleBaseUDPPackets", usePools);
             }
 
             #region BinaryStats
@@ -460,15 +445,15 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             Throttle = new TokenBucket(null, sceneThrottleBps, sceneThrottleBps * 10e-3f);
             ThrottleRates = new ThrottleRates(configSource);
 
-//            if (usePools)
-//                EnablePools();
+            //if (usePools)
+            //    EnablePools();
         }
 
         public void Start()
         {
             StartInbound();
             StartOutbound();
-//            IpahEngine.Start();
+            //IpahEngine.Start();
             OqrEngine.Start();
 
             m_elapsedMSSinceLastStatReport = Environment.TickCount;
@@ -476,15 +461,14 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
         public void StartInbound()
         {
-            m_log.InfoFormat(
-                "[LLUDPSERVER]: Starting inbound packet processing for the LLUDP server");
+            m_log.Info("[LLUDPSERVER]: Starting inbound packet processing for the LLUDP server");
 
             base.StartInbound(m_recvBufferSize);
 
             // This thread will process the packets received that are placed on the packetInbox
             WorkManager.StartThread(
                 IncomingPacketHandler,
-                string.Format("Incoming Packets ({0})", Scene.Name),
+                $"Incoming Packets ({Scene.Name})",
                 ThreadPriority.Normal,
                 true,
                 true,
@@ -500,7 +484,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
             WorkManager.StartThread(
                 OutgoingPacketHandler,
-                string.Format("Outgoing Packets ({0})", Scene.Name),
+                $"Outgoing Packets ({Scene.Name})",
                 ThreadPriority.Normal,
                 true,
                 true,
@@ -510,10 +494,10 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
         public void Stop()
         {
-            m_log.Info("[LLUDPSERVER]: Shutting down the LLUDP server for " + Scene.Name);
+            m_log.Info($"[LLUDPSERVER]: Shutting down the LLUDP server for {Scene.Name}");
             base.StopOutbound();
             base.StopInbound();
-//            IpahEngine.Stop();
+            //IpahEngine.Stop();
             OqrEngine.Stop();
         }
 
@@ -524,23 +508,21 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
         public void AddScene(IScene scene)
         {
-            if (Scene != null)
+            if (Scene is not null)
             {
                 m_log.Error("[LLUDPSERVER]: AddScene() called on an LLUDPServer that already has a scene");
                 return;
             }
 
-            if (!(scene is Scene))
+            if (scene is not OpenSim.Region.Framework.Scenes.Scene)
             {
-                m_log.Error("[LLUDPSERVER]: AddScene() called with an unrecognized scene type " + scene.GetType());
+                m_log.Error($"[LLUDPSERVER]: AddScene() called with an unrecognized scene type {scene.GetType()}");
                 return;
             }
 
             Scene = (Scene)scene;
 
-            OqrEngine = new JobEngine(
-                    string.Format("Outgoing Queue Refill Engine ({0})", Scene.Name),
-                    "OutQueueRefillEng", 4500);
+            OqrEngine = new JobEngine($"Outgoing Queue Refill Engine ({Scene.Name})", "OutQueueRefillEng", 4500);
 
             StatsManager.RegisterStat(
                 new Stat(
@@ -621,7 +603,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                     MeasuresOfInterest.AverageChangeOverTime,
                     stat => stat.Value = GetTotalQueuedOutgoingPackets(),
                     StatVerbosity.Info));
-/*
+            /*
             StatsManager.RegisterStat(
                 new Stat(
                     "IncomingPacketAsyncRequestsWaiting",
@@ -634,7 +616,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                     MeasuresOfInterest.None,
                     stat => stat.Value = IpahEngine.JobsWaiting,
                     StatVerbosity.Debug));
-*/
+            */
             StatsManager.RegisterStat(
                 new Stat(
                     "OQRERequestsWaiting",
@@ -660,7 +642,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                     stat => stat.Value = m_udpBuffersPoolPtr + 1,
                     StatVerbosity.Debug));
 
-            LLUDPServerCommands commands = new LLUDPServerCommands(MainConsole.Instance, this);
+            LLUDPServerCommands commands = new(MainConsole.Instance, this);
             commands.Register();
         }
 
@@ -671,54 +653,15 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             foreach (ScenePresence sp in Scene.GetScenePresences())
             {
                 // XXX: Need a better way to determine which IClientAPIs have UDPClients (NPCs do not, for instance).
-                if (sp.ControllingClient is LLClientView)
+                if (sp.ControllingClient is LLClientView view)
                 {
-                    LLUDPClient udpClient = ((LLClientView)sp.ControllingClient).UDPClient;
+                    LLUDPClient udpClient = view.UDPClient;
                     total += udpClient.GetTotalPacketsQueuedCount();
                 }
             }
 
             return total;
         }
-
-//        public void BroadcastPacket(Packet packet, ThrottleOutPacketType category, bool sendToPausedAgents, bool allowSplitting)
-//        {
-//            // CoarseLocationUpdate and AvatarGroupsReply packets cannot be split in an automated way
-//            if ((packet.Type == PacketType.CoarseLocationUpdate || packet.Type == PacketType.AvatarGroupsReply) && allowSplitting)
-//                allowSplitting = false;
-//
-//            if (allowSplitting && packet.HasVariableBlocks)
-//            {
-//                byte[][] datas = packet.ToBytesMultiple();
-//                int packetCount = datas.Length;
-//
-//                if (packetCount < 1)
-//                    m_log.Error("[LLUDPSERVER]: Failed to split " + packet.Type + " with estimated length " + packet.Length);
-//
-//                for (int i = 0; i < packetCount; i++)
-//                {
-//                    byte[] data = datas[i];
-//                    m_scene.ForEachClient(
-//                        delegate(IClientAPI client)
-//                        {
-//                            if (client is LLClientView)
-//                                SendPacketData(((LLClientView)client).UDPClient, data, packet.Type, category, null);
-//                        }
-//                    );
-//                }
-//            }
-//            else
-//            {
-//                byte[] data = packet.ToBytes();
-//                m_scene.ForEachClient(
-//                    delegate(IClientAPI client)
-//                    {
-//                        if (client is LLClientView)
-//                            SendPacketData(((LLClientView)client).UDPClient, data, packet.Type, category, null);
-//                    }
-//                );
-//            }
-//        }
 
         /// <summary>
         /// Start the process of sending a packet to the client.
@@ -742,7 +685,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                 int packetCount = datas.Length;
 
                 if (packetCount < 1)
-                    m_log.Error("[LLUDPSERVER]: Failed to split " + packet.Type + " with estimated length " + packet.Length);
+                    m_log.Error($"[LLUDPSERVER]: Failed to split {packet.Type} with estimated length {packet.Length}");
 
                 for (int i = 0; i < packetCount; i++)
                     SendPacketData(udpClient, datas[i], packet.Type, category, method);
@@ -835,8 +778,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                     // The packet grew larger than the bufferSize while zerocoding.
                     // Remove the MSG_ZEROCODED flag and send the unencoded data
                     // instead
-                    m_log.Debug("[LLUDPSERVER]: Packet exceeded buffer size during zerocoding for " + type + ". DataLength=" + dataLength +
-                        " and BufferLength=" + buffer.Data.Length + ". Removing MSG_ZEROCODED flag");
+                    m_log.Debug($"[LLUDPSERVER]: Packet exceeded buffer size ({buffer.Data.Length}) during zerocoding for {type}. DataLength={dataLength}. Removing MSG_ZEROCODED flag");
                     data[0] = (byte)(data[0] & ~Helpers.MSG_ZEROCODED);
                 }
             }
@@ -851,8 +793,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                 }
                 else
                 {
-                    m_log.Error("[LLUDPSERVER]: Packet exceeded buffer size! This could be an indication of packet assembly not obeying the MTU. Type=" +
-                        type + ", DataLength=" + dataLength + ", BufferLength=" + buffer.Data.Length);
+                    m_log.Error($"[LLUDPSERVER]: Packet exceeded MTU ({LLUDPServer.MTU}) Type={type}, DataLength={dataLength}");
                     // buffer = new UDPPacketBuffer(udpClient.RemoteEndPoint, dataLength);
                     buffer = GetNewUDPBuffer(udpClient.RemoteEndPoint);
                     Buffer.BlockCopy(data, 0, buffer.Data, 0, dataLength);
@@ -863,11 +804,11 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
             #region Queue or Send
 
-            OutgoingPacket outgoingPacket = new OutgoingPacket(udpClient, buffer, category, null);
+            OutgoingPacket outgoingPacket = new(udpClient, buffer, category, null);
 
             // If we were not provided a method for handling unacked, use the UDPServer default method
             if ((outgoingPacket.Buffer.Data[0] & Helpers.MSG_RELIABLE) != 0)
-                outgoingPacket.UnackedMethod = ((method == null) ? delegate(OutgoingPacket oPacket) { ResendUnacked(oPacket); } : method);
+                outgoingPacket.UnackedMethod = method ?? delegate(OutgoingPacket oPacket) { ResendUnacked(oPacket); };
 
             // If a Linden Lab 1.23.5 client receives an update packet after a kill packet for an object, it will
             // continue to display the deleted object until relog.  Therefore, we need to always queue a kill object
@@ -948,11 +889,11 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             if (zerocode)
                 buffer = ZeroEncode(buffer);
 
-            OutgoingPacket outgoingPacket = new OutgoingPacket(udpClient, buffer, category, null);
+            OutgoingPacket outgoingPacket = new(udpClient, buffer, category, null);
 
             // If we were not provided a method for handling unacked, use the UDPServer default method
             if ((outgoingPacket.Buffer.Data[0] & Helpers.MSG_RELIABLE) != 0)
-                outgoingPacket.UnackedMethod = ((method == null) ? delegate (OutgoingPacket oPacket) { ResendUnacked(oPacket); } : method);
+                outgoingPacket.UnackedMethod = method ?? delegate (OutgoingPacket oPacket) { ResendUnacked(oPacket); };
 
             if (!outgoingPacket.Client.EnqueueOutgoing(outgoingPacket))
                 SendPacketFinal(outgoingPacket);
@@ -960,7 +901,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
         public void SendUDPPacket(LLUDPClient udpClient, UDPPacketBuffer buffer, ThrottleOutPacketType category)
         {
-            OutgoingPacket outgoingPacket = new OutgoingPacket(udpClient, buffer, category, null);
+            OutgoingPacket outgoingPacket = new(udpClient, buffer, category, null);
 
             // If we were not provided a method for handling unacked, use the UDPServer default method
             if ((outgoingPacket.Buffer.Data[0] & Helpers.MSG_RELIABLE) != 0)
@@ -988,9 +929,8 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             // count at position 10
             int pos = 11;
 
-            uint ack;
             int count = 0;
-            while (udpClient.PendingAcks.Dequeue(out ack))
+            while (udpClient.PendingAcks.Dequeue(out uint ack))
             {
                 Utils.UIntToBytes(ack, data, pos); pos += 4;
                 ++count;
@@ -1083,7 +1023,6 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
                 // Fire this out on a different thread so that we don't hold up outgoing packet processing for
                 // everybody else if this is being called due to an ack timeout.
-                // This is the same as processing as the async process of a logout request.
                 Util.FireAndForget(
                     o => DeactivateClientDueToTimeout(client, timeoutTicks), null, "LLUDPServer.DeactivateClientDueToTimeout");
 
@@ -1140,7 +1079,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             byte flags = buffer.Data[0];
             bool isResend = (flags & Helpers.MSG_RESENT) != 0;
             bool isReliable = (flags & Helpers.MSG_RELIABLE) != 0;
-            bool isZerocoded = (flags & Helpers.MSG_ZEROCODED) != 0;
+            //bool isZerocoded = (flags & Helpers.MSG_ZEROCODED) != 0;
 
             int dataLength = buffer.DataLength;
 
@@ -1150,8 +1089,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                 // Keep appending ACKs until there is no room left in the buffer or there are
                 // no more ACKs to append
                 int ackCount = 0;
-                uint ack;
-                while (dataLength + 5 < MTU && ackCount < 256 && udpClient.PendingAcks.Dequeue(out ack))
+                while (dataLength + 5 < MTU && ackCount < 256 && udpClient.PendingAcks.Dequeue(out uint ack))
                 {
                     Utils.UIntToBytesBig(ack, buffer.Data, dataLength);
                     dataLength += 4;
@@ -1199,22 +1137,20 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             }
 
             if (udpClient.DebugDataOutLevel > 0)
-                m_log.DebugFormat(
-                    "[LLUDPSERVER]: Sending packet #{0} (rel: {1}, res: {2}) to {3} from {4}",
-                    outgoingPacket.SequenceNumber, isReliable, isResend, udpClient.AgentID, Scene.Name);
+                m_log.Debug(
+                    $"[LLUDPSERVER]: Sending packet #{outgoingPacket.SequenceNumber} (rel: {isReliable}, res: {isResend}) to {udpClient.AgentID} from {Scene.Name}");
         }
 
         protected void RecordMalformedInboundPacket(IPEndPoint endPoint)
         {
-//                if (m_malformedCount < 100)
-//                    m_log.DebugFormat("[LLUDPSERVER]: Dropped malformed packet: " + e.ToString());
+            //if (m_malformedCount < 100)
+            //   m_log.DebugFormat("[LLUDPSERVER]: Dropped malformed packet: " + e.Message);
 
             IncomingMalformedPacketCount++;
 
             if ((IncomingMalformedPacketCount % 10000) == 0)
-                m_log.WarnFormat(
-                    "[LLUDPSERVER]: Received {0} malformed packets so far, probable network attack.  Last was from {1}",
-                    IncomingMalformedPacketCount, endPoint);
+                m_log.Warn(
+                    $"[LLUDPSERVER]: Received {IncomingMalformedPacketCount} malformed packets so far, probable network attack.  Last was from {endPoint}");
         }
 
         public override void PacketReceived(UDPPacketBuffer buffer)
@@ -1222,8 +1158,8 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             // Debugging/Profiling
             //try { Thread.CurrentThread.Name = "PacketReceived (" + m_scene.RegionInfo.RegionName + ")"; }
             //catch (Exception) { }
-//            m_log.DebugFormat(
-//                "[LLUDPSERVER]: Packet received from {0} in {1}", buffer.RemoteEndPoint, m_scene.RegionInfo.RegionName);
+            //m_log.DebugFormat(
+            //    "[LLUDPSERVER]: Packet received from {0} in {1}", buffer.RemoteEndPoint, m_scene.RegionInfo.RegionName);
 
             Packet packet = null;
             int bufferLen = buffer.DataLength;
@@ -1233,9 +1169,9 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
             if (bufferLen < 7)
             {
-//                m_log.WarnFormat(
-//                    "[LLUDPSERVER]: Dropping undersized packet with {0} bytes received from {1} in {2}",
-//                    buffer.DataLength, buffer.RemoteEndPoint, m_scene.RegionInfo.RegionName);
+                //m_log.WarnFormat(
+                //    "[LLUDPSERVER]: Dropping undersized packet with {0} bytes received from {1} in {2}",
+                //    buffer.DataLength, buffer.RemoteEndPoint, m_scene.RegionInfo.RegionName);
                 RecordMalformedInboundPacket(endPoint);
                 FreeUDPBuffer(buffer);
                 return; // Drop undersized packet
@@ -1254,9 +1190,9 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             headerLen += buffer.Data[5];
             if (bufferLen < headerLen)
             {
-//                m_log.WarnFormat(
-//                    "[LLUDPSERVER]: Dropping packet with malformed header received from {0} in {1}",
-//                    buffer.RemoteEndPoint, m_scene.RegionInfo.RegionName);
+                //m_log.WarnFormat(
+                //    "[LLUDPSERVER]: Dropping packet with malformed header received from {0} in {1}",
+                //    buffer.RemoteEndPoint, m_scene.RegionInfo.RegionName);
                 RecordMalformedInboundPacket(endPoint);
                 FreeUDPBuffer(buffer);
                 return; // Malformed header
@@ -1281,7 +1217,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             catch (Exception e)
             {
                 if (IncomingMalformedPacketCount < 100)
-                    m_log.DebugFormat("[LLUDPSERVER]: Dropped malformed packet: " + e.ToString());
+                    m_log.Debug("[LLUDPSERVER]: Dropped malformed packet: " + e.ToString());
             }
 
             // Fail-safe check
@@ -1349,25 +1285,24 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             FreeUDPBuffer(buffer);
 
             // Determine which agent this packet came from
-            if (client == null || !(client is LLClientView))
+            if (client == null || client is not LLClientView lclient)
             {
                 //m_log.Debug("[LLUDPSERVER]: Received a " + packet.Type + " packet from an unrecognized source: " + address + " in " + m_scene.RegionInfo.RegionName);
 
                 IncomingOrphanedPacketCount++;
 
                 if ((IncomingOrphanedPacketCount % 10000) == 0)
-                    m_log.WarnFormat(
-                        "[LLUDPSERVER]: Received {0} orphaned packets so far.  Last was from {1}",
-                        IncomingOrphanedPacketCount, endPoint);
+                    m_log.Warn(
+                        $"[LLUDPSERVER]: Received {IncomingOrphanedPacketCount} orphaned packets so far.  Last was from {endPoint}");
 
                 return;
             }
 
-            LLUDPClient udpClient = ((LLClientView)client).UDPClient;
+            LLUDPClient udpClient = lclient.UDPClient;
 
             if (!udpClient.IsConnected)
             {
-                m_log.Debug("[LLUDPSERVER]: Received a " + packet.Type + " packet for a unConnected client in " + Scene.RegionInfo.RegionName);
+                m_log.Debug($"[LLUDPSERVER]: Received a {packet.Type} packet for a unConnected client in {Scene.Name}");
                 return;
             }
 
@@ -1378,6 +1313,12 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
             int now = Environment.TickCount & Int32.MaxValue;
             udpClient.TickLastPacketReceived = now;
+
+            if(packet.NeedValidateIDs)
+            {
+                if(!packet.ValidIDs(lclient.m_sessionId, lclient.m_agentId))
+                    return;
+            }
 
             #region ACK Receiving
 
@@ -1414,9 +1355,9 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
             if (packet.Header.Reliable)
             {
-//                m_log.DebugFormat(
-//                    "[LLUDPSERVER]: Adding ack request for {0} {1} from {2} in {3}",
-//                    packet.Type, packet.Header.Sequence, client.Name, m_scene.Name);
+                //m_log.DebugFormat(
+                //    "[LLUDPSERVER]: Adding ack request for {0} {1} from {2} in {3}",
+                //    packet.Type, packet.Header.Sequence, client.Name, m_scene.Name);
 
                 udpClient.PendingAcks.Enqueue(packet.Header.Sequence);
 
@@ -1447,13 +1388,11 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             if (packet.Header.Reliable && !udpClient.PacketArchive.TryEnqueue(packet.Header.Sequence))
             {
                 if (packet.Header.Resent)
-                    m_log.DebugFormat(
-                        "[LLUDPSERVER]: Received a resend of already processed packet #{0}, type {1} from {2}",
-                        packet.Header.Sequence, packet.Type, client.Name);
+                    m_log.Debug(
+                        $"[LLUDPSERVER]: Received a resend of already processed packet #{packet.Header.Sequence}, type {packet.Type} from {client.Name}");
                  else
-                    m_log.WarnFormat(
-                        "[LLUDPSERVER]: Received a duplicate (not marked as resend) of packet #{0}, type {1} from {2}",
-                        packet.Header.Sequence, packet.Type, client.Name);
+                    m_log.Warn(
+                        $"[LLUDPSERVER]: Received a duplicate (not marked as resend) of packet #{packet.Header.Sequence}, type {packet.Type} from {client.Name}");
 
                 // Avoid firing a callback twice for the same packet
                 return;
@@ -1469,7 +1408,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
             if (packet.Type == PacketType.StartPingCheck)
             {
-//                m_log.DebugFormat("[LLUDPSERVER]: Handling ping from {0} in {1}", client.Name, m_scene.Name);
+                //m_log.DebugFormat("[LLUDPSERVER]: Handling ping from {0} in {1}", client.Name, m_scene.Name);
 
                 // We don't need to do anything else with ping checks
                 StartPingCheckPacket startPing = (StartPingCheckPacket)packet;
@@ -1495,17 +1434,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
             #endregion Ping Check Handling
 
-            IncomingPacket incomingPacket;
-
-            incomingPacket = new IncomingPacket((LLClientView)client, packet);
-
-//            if (incomingPacket.Packet.Type == PacketType.AgentUpdate ||
-//                incomingPacket.Packet.Type == PacketType.ChatFromViewer)
-//            if (incomingPacket.Packet.Type == PacketType.ChatFromViewer)
-//                packetInbox.PriorityEnqueue(incomingPacket);
-//            else
-//                packetInbox.Enqueue(incomingPacket);
-            packetInbox.Add(incomingPacket);
+            packetInbox.Add(new IncomingPacket((LLClientView)client, packet));
         }
 
         #region BinaryStats
@@ -1522,14 +1451,14 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         protected static bool m_shouldCollectStats = false;
         // Number of seconds to log for
         static TimeSpan binStatsMaxFilesize = TimeSpan.FromSeconds(300);
-        static object binStatsLogLock = new object();
+        static readonly object binStatsLogLock = new();
         static string binStatsDir = "";
 
         //for Aggregated In/Out BW logging
         static bool m_aggregatedBWStats = false;
         static long m_aggregatedBytesIn = 0;
         static long m_aggregatedByestOut = 0;
-        static object aggBWStatsLock = new object();
+        static readonly object aggBWStatsLock = new();
 
         public static long AggregatedLLUDPBytesIn
         {
@@ -1583,10 +1512,12 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                         }
 
                         // First log file or time has expired, start writing to a new log file
-                        PacketLog = new PacketLogger();
-                        PacketLog.StartTime = now;
-                        PacketLog.Path = (binStatsDir.Length > 0 ? binStatsDir + System.IO.Path.DirectorySeparatorChar.ToString() : "")
-                                + String.Format("packets-{0}.log", now.ToString("yyyyMMddHHmmss"));
+                        PacketLog = new PacketLogger
+                        {
+                            StartTime = now,
+                            Path = (binStatsDir.Length > 0 ? binStatsDir + System.IO.Path.DirectorySeparatorChar.ToString() : "")
+                                + String.Format("packets-{0}.log", now.ToString("yyyyMMddHHmmss"))
+                        };
                         PacketLog.Log = new BinaryWriter(File.Open(PacketLog.Path, FileMode.Append, FileAccess.Write));
                     }
 
@@ -1603,11 +1534,8 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                 }
                 catch (Exception ex)
                 {
-                    m_log.Error("Packet statistics gathering failed: " + ex.Message, ex);
-                    if (PacketLog.Log != null)
-                    {
-                        PacketLog.Log.Close();
-                    }
+                    m_log.Error($"Packet statistics gathering failed: {ex.Message}");
+                    PacketLog?.Log?.Close();
                     PacketLog = null;
                 }
             }
@@ -1622,18 +1550,38 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
             try
             {
-//              DateTime startTime = DateTime.Now;
                 object[] array = (object[])o;
                 endPoint = (IPEndPoint)array[0];
                 UseCircuitCodePacket uccp = (UseCircuitCodePacket)array[1];
 
                 m_log.DebugFormat(
-                    "[LLUDPSERVER]: Handling UseCircuitCode request for circuit {0} to {1} from IP {2}",
-                    uccp.CircuitCode.Code, Scene.RegionInfo.RegionName, endPoint);
+                    $"[LLUDPSERVER]: Handling UseCircuitCode request for circuit {uccp.CircuitCode.Code} to {Scene.Name} from IP {endPoint}");
 
                 if (IsClientAuthorized(uccp, out AuthenticateResponse sessionInfo))
                 {
                     AgentCircuitData aCircuit = m_circuitManager.GetAgentCircuitData(uccp.CircuitCode.Code);
+                    // This will be true if the client is new, e.g. not
+                    // an existing child agent, and there is no circuit data
+                    if (aCircuit == null)
+                    {
+                        lock (m_pendingCache)
+                            m_pendingCache.Remove(endPoint);
+                        return;
+                    }
+
+                    if(!string.IsNullOrEmpty(aCircuit.IPAddress))
+                    {
+                        try
+                        {
+                            IPAddress aIP = IPAddress.Parse(aCircuit.IPAddress);
+                            if(!endPoint.Address.Equals(aIP))
+                                m_log.Debug($"[LLUDPSERVER]: HandleUseCircuitCode IP mismatch {endPoint.Address} != {aCircuit.IPAddress}");
+                        }
+                        catch
+                        {
+                            m_log.Debug($"[LLUDPSERVER]: HandleUseCircuitCode could not compare IP {endPoint.Address} {aCircuit.IPAddress}");
+                        }
+                    }
 
                     // Begin the process of adding the client to the simulator
                     client = AddClient(
@@ -1650,31 +1598,19 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                         return;
                     }
 
-                    // This will be true if the client is new, e.g. not
-                    // an existing child agent, and there is no circuit data
-                    if (aCircuit == null)
-                    {
-                        Scene.CloseAgent(client.AgentId, true);
-                        lock (m_pendingCache)
-                            m_pendingCache.Remove(endPoint);
-                        return;
-                    }
-
                     m_log.Debug("[LLUDPSERVER]: Client created");
 
                     Queue<UDPPacketBuffer> queue = null;
                     lock (m_pendingCache)
                     {
-                        if (m_pendingCache.TryGetValue(endPoint, out queue))
-                            m_pendingCache.Remove(endPoint);
-                        else
-                            m_log.DebugFormat("[LLUDPSERVER]: HandleUseCircuitCode with no pending queue present");
+                        if (!m_pendingCache.Remove(endPoint, out queue))
+                            m_log.Debug("[LLUDPSERVER]: HandleUseCircuitCode with no pending queue present");
                     }
 
                     // Reinject queued packets
                     if(queue != null)
                     {
-                        m_log.DebugFormat("[LLUDPSERVER]: processing UseCircuitCode pending queue, {0} entries", queue.Count);
+                        m_log.Debug($"[LLUDPSERVER]: processing UseCircuitCode pending queue, {queue.Count} entries");
                         while (queue.Count > 0)
                         {
                             UDPPacketBuffer buf = queue.Dequeue();
@@ -1725,11 +1661,13 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         /// <param name="sequenceNumber"></param>
         protected void SendAckImmediate(IPEndPoint remoteEndpoint, uint sequenceNumber)
         {
-            PacketAckPacket ack = new PacketAckPacket();
+            PacketAckPacket ack = new();
             ack.Header.Reliable = false;
             ack.Packets = new PacketAckPacket.PacketsBlock[1];
-            ack.Packets[0] = new PacketAckPacket.PacketsBlock();
-            ack.Packets[0].ID = sequenceNumber;
+            ack.Packets[0] = new PacketAckPacket.PacketsBlock
+            {
+                ID = sequenceNumber
+            };
 
             SendAckImmediate(remoteEndpoint, ack);
         }
@@ -1744,18 +1682,14 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
             Buffer.BlockCopy(packetData, 0, buffer.Data, 0, length);
 
-//            AsyncBeginSend(buffer);
             SyncSend(buffer);
             FreeUDPBuffer(buffer);
         }
 
         protected bool IsClientAuthorized(UseCircuitCodePacket useCircuitCode, out AuthenticateResponse sessionInfo)
         {
-            UUID agentID = useCircuitCode.CircuitCode.ID;
-            UUID sessionID = useCircuitCode.CircuitCode.SessionID;
-            uint circuitCode = useCircuitCode.CircuitCode.Code;
-
-            sessionInfo = m_circuitManager.AuthenticateSession(sessionID, agentID, circuitCode);
+            UseCircuitCodePacket.CircuitCodeBlock ucb = useCircuitCode.CircuitCode;
+            sessionInfo = m_circuitManager.AuthenticateSession(ucb.SessionID, ucb.ID, ucb.Code);
             return sessionInfo.Authorised;
         }
 
@@ -1780,19 +1714,18 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             {
                 if (Scene.TryGetClient(agentID, out client))
                 {
-                    if (client.SceneAgent != null &&
+                    if (client.SceneAgent is not null &&
                             client.CircuitCode == circuitCode &&
                             client.SessionId == sessionID &&
                             client.RemoteEndPoint == remoteEndPoint &&
-                            client.SceneAgent.ControllingClient.SecureSessionId == sessionInfo.LoginInfo.SecureSession)
+                            client.SceneAgent.ControllingClient.SecureSessionId.Equals(sessionInfo.LoginInfo.SecureSession))
                         return client;
                     Scene.CloseAgent(agentID, true);
                 }
 
-                LLUDPClient udpClient = new LLUDPClient(this, ThrottleRates, Throttle, circuitCode, agentID, remoteEndPoint, m_defaultRTO, m_maxRTO);
+                LLUDPClient udpClient = new(this, ThrottleRates, Throttle, circuitCode, agentID, remoteEndPoint, m_defaultRTO, m_maxRTO);
 
                 client = new LLClientView(Scene, this, udpClient, sessionInfo, agentID, sessionID, circuitCode);
-                client.OnLogout += LogoutHandler;
                 client.DebugPacketLevel = DefaultClientPacketDebugLevel;
 
                 ((LLClientView)client).DisableFacelights = m_disableFacelights;
@@ -1814,19 +1747,12 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         /// <param name='timeoutTicks'></param>
         protected void DeactivateClientDueToTimeout(LLClientView client, int timeoutTicks)
         {
-            lock (client.CloseSyncLock)
+            ClientLogoutsDueToNoReceives++;
+            if (client.SceneAgent != null)
             {
-                ClientLogoutsDueToNoReceives++;
-
-                if (client.SceneAgent != null)
-                {
-                    m_log.WarnFormat(
-                        "[LLUDPSERVER]: No packets received from {0} agent of {1} for {2}ms in {3}.  Disconnecting.",
-                        client.SceneAgent.IsChildAgent ? "child" : "root", client.Name, timeoutTicks, Scene.Name);
-
-                    if (!client.SceneAgent.IsChildAgent)
-                         client.Kick("Simulator logged you out due to connection timeout.");
-                }
+                m_log.WarnFormat(
+                    "[LLUDPSERVER]: No packets received from {0} agent of {1} for {2}ms in {3}.  Disconnecting.",
+                    client.SceneAgent.IsChildAgent ? "child" : "root", client.Name, timeoutTicks, Scene.Name);
             }
 
             if (!Scene.CloseAgent(client.AgentId, true))
@@ -1835,34 +1761,37 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
         protected void IncomingPacketHandler()
         {
-            IncomingPacket incomingPacket;
             // Set this culture for the thread that incoming packets are received
             // on to en-US to avoid number parsing issues
             Culture.SetCurrentCulture();
 
-            while (IsRunningInbound)
+            while (m_IsRunningInbound)
             {
                 Scene.ThreadAlive(1);
                 try
                 {
-                    packetInbox.TryTake(out incomingPacket, 4500);
-
-                    if (incomingPacket != null && IsRunningInbound)
+                    if (packetInbox.TryTake(out IncomingPacket incomingPacket, 4500) && IsRunningInbound)
                     {
-                        ProcessInPacket(incomingPacket);
-                        incomingPacket = null;
+                        if (incomingPacket.Client.IsActive)
+                        {
+                            incomingPacket.Client.ProcessInPacket(incomingPacket.Packet);
+                            IncomingPacketsProcessed++;
+                        }
                     }
                 }
                 catch (ThreadAbortException)
                 {
-                    Thread.ResetAbort();
+                    // If something is trying to abort the packet processing thread, take that as a hint that it's time to shut down
+                    m_log.Info("[LLUDPSERVER]: Caught a thread abort, shutting down the LLUDP server");
+                    Stop();
                 }
-                catch (Exception ex)
+                catch (Exception e)
                 {
-                    m_log.Error("[LLUDPSERVER]: Error in the incoming packet handler loop: " + ex.Message, ex);
+                    // Don't let a failure in an individual client thread crash the whole sim.
+                    m_log.Error($"[LLUDPSERVER]: IncomingPacketHandler threw ", e);
                 }
 
-                Watchdog.UpdateThread();
+            Watchdog.UpdateThread();
             }
 
             if (packetInbox.Count > 0)
@@ -1882,7 +1811,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
             // Action generic every round
             Action<IClientAPI> clientPacketHandler = ClientOutgoingPacketHandler;
 
-            while (base.IsRunningOutbound)
+            while (m_IsRunningOutbound)
             {
                 Scene.ThreadAlive(2);
 
@@ -1939,7 +1868,6 @@ namespace OpenSim.Region.ClientStack.LindenUDP
                         Thread.Sleep(100);
                     }
                     else if (!m_packetSent)
-//                        Thread.Sleep((int)TickCountResolution);  outch this is bad on linux
                         Thread.Sleep(15); // match the 16ms of windows, dont ask 16 or win may decide to do 32ms.
 
                     Watchdog.UpdateThread();
@@ -1957,9 +1885,8 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         {
             try
             {
-                if (client is LLClientView)
+                if (client is LLClientView llClient)
                 {
-                    LLClientView llClient = (LLClientView)client;
                     LLUDPClient udpClient = llClient.UDPClient;
 
                     if (udpClient.IsConnected)
@@ -1992,8 +1919,8 @@ namespace OpenSim.Region.ClientStack.LindenUDP
         #region Emergency Monitoring
         // Alternative packet handler fuull of instrumentation
         // Handy for hunting bugs
-        protected Stopwatch watch1 = new Stopwatch();
-        protected Stopwatch watch2 = new Stopwatch();
+        protected Stopwatch watch1 = new();
+        protected Stopwatch watch2 = new();
 
         protected float avgProcessingTicks = 0;
         protected float avgResendUnackedTicks = 0;
@@ -2014,39 +1941,7 @@ namespace OpenSim.Region.ClientStack.LindenUDP
 
         #endregion
 
-        protected void ProcessInPacket(IncomingPacket incomingPacket)
-        {
-            Packet packet = incomingPacket.Packet;
-            LLClientView client = incomingPacket.Client;
-
-            if(!client.IsActive)
-                return;
-
-            try
-            {
-                // Process this packet
-                client.ProcessInPacket(packet);
-            }
-            catch(ThreadAbortException)
-            {
-                // If something is trying to abort the packet processing thread, take that as a hint that it's time to shut down
-                m_log.Info("[LLUDPSERVER]: Caught a thread abort, shutting down the LLUDP server");
-                Stop();
-            }
-            catch(Exception e)
-            {
-                // Don't let a failure in an individual client thread crash the whole sim.
-                m_log.Error(
-                    string.Format(
-                        "[LLUDPSERVER]: Client packet handler for {0} for packet {1} threw ",
-                        client.Name,packet.Type),
-                    e);
-            }
-
-            IncomingPacketsProcessed++;
-        }
-
-        protected void LogoutHandler(IClientAPI client)
+        public void LogoutHandler(IClientAPI client)
         {
             client.SendLogoutPacket();
 

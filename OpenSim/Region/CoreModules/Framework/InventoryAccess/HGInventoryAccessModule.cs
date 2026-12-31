@@ -30,12 +30,8 @@ using System.Collections.Generic;
 using System.Reflection;
 
 using OpenSim.Framework;
-using OpenSim.Framework.Client;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
-using OpenSim.Services.Connectors.Hypergrid;
-using OpenSim.Services.Interfaces;
-using OpenSim.Server.Base;
 
 using GridRegion = OpenSim.Services.Interfaces.GridRegion;
 
@@ -100,8 +96,7 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
                         m_RestrictInventoryAccessAbroad = thisModuleConfig.GetBoolean("RestrictInventoryAccessAbroad", true);
                         m_CheckSeparateAssets = thisModuleConfig.GetBoolean("CheckSeparateAssets", false);
                         m_LocalAssetsURL = thisModuleConfig.GetString("RegionHGAssetServerURI", string.Empty);
-                        m_LocalAssetsURL = m_LocalAssetsURL.Trim(new char[] { '/' });
-
+                        m_LocalAssetsURL = m_LocalAssetsURL.Trim('/');
                     }
                     else
                         m_log.Warn("[HG INVENTORY ACCESS MODULE]: HGInventoryAccessModule configs not found");
@@ -150,22 +145,18 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
         protected void OnCompleteMovementToRegion(IClientAPI client, bool arg2)
         {
             //m_log.DebugFormat("[HG INVENTORY ACCESS MODULE]: OnCompleteMovementToRegion of user {0}", client.Name);
-            object sp = null;
-            if (client.Scene.TryGetScenePresence(client.AgentId, out sp))
+            if (client.SceneAgent is ScenePresence sp)
             {
-                if (sp is ScenePresence)
+                AgentCircuitData aCircuit = sp.Scene.AuthenticateHandler.GetAgentCircuitData(client.AgentId);
+                if (aCircuit != null &&  (aCircuit.teleportFlags & (uint)Constants.TeleportFlags.ViaHGLogin) != 0)
                 {
-                    AgentCircuitData aCircuit = ((ScenePresence)sp).Scene.AuthenticateHandler.GetAgentCircuitData(client.AgentId);
-                    if (aCircuit != null &&  (aCircuit.teleportFlags & (uint)Constants.TeleportFlags.ViaHGLogin) != 0)
+                    if (m_RestrictInventoryAccessAbroad)
                     {
-                        if (m_RestrictInventoryAccessAbroad)
-                        {
-                            IUserManagement uMan = m_Scene.RequestModuleInterface<IUserManagement>();
-                            if (uMan.IsLocalGridUser(client.AgentId))
-                                ProcessInventoryForComingHome(client);
-                            else
-                                ProcessInventoryForArriving(client);
-                        }
+                        IUserManagement uMan = m_Scene.RequestModuleInterface<IUserManagement>();
+                        if (uMan.IsLocalGridUser(client.AgentId))
+                            ProcessInventoryForComingHome(client);
+                        else
+                            ProcessInventoryForArriving(client);
                     }
                 }
             }
@@ -209,7 +200,7 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
         private void PostInventoryAsset(InventoryItemBase item, int userlevel)
         {
             InventoryFolderBase f = m_Scene.InventoryService.GetFolderForType(item.Owner, FolderType.Trash);
-            if (f == null || (f != null && item.Folder != f.ID))
+            if (f is null || item.Folder.NotEqual(f.ID))
                 PostInventoryAsset(item.Owner, (AssetType)item.AssetType, item.AssetID, item.Name, userlevel);
         }
 
@@ -253,11 +244,13 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
 
             // We need to construct this here to satisfy the calling convention.
             // Better this in two places than five formal params in all others.
-            InventoryItemBase item = new InventoryItemBase();
-            item.Owner = remoteClient.AgentId;
-            item.AssetType = (int)AssetType.Unknown;
-            item.AssetID = newAssetID;
-            item.Name = String.Empty;
+            InventoryItemBase item = new InventoryItemBase
+            {
+                Owner = remoteClient.AgentId,
+                AssetType = (int)AssetType.Unknown,
+                AssetID = newAssetID,
+                Name = String.Empty
+            };
 
             PostInventoryAsset(item, 0);
 
@@ -285,11 +278,13 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
         {
             if (!assetID.Equals(UUID.Zero))
             {
-                InventoryItemBase item = new InventoryItemBase();
-                item.Owner = agentID;
-                item.AssetType = (int)AssetType.Unknown;
-                item.AssetID = assetID;
-                item.Name = String.Empty;
+                InventoryItemBase item = new()
+                {
+                    Owner = agentID,
+                    AssetType = (int)AssetType.Unknown,
+                    AssetID = assetID,
+                    Name = String.Empty
+                };
 
                 PostInventoryAsset(item, 0);
             }
@@ -319,11 +314,23 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
                             bool RezSelected, bool RemoveItem, UUID fromTaskID, bool attachment)
         {
             InventoryItemBase item = m_Scene.InventoryService.GetItem(remoteClient.AgentId, itemID);
-            if (item == null || item.AssetID.IsZero())
+            if (item is null || item.AssetID.IsZero())
                 return null;
 
-            string userAssetServer;
-            if (IsForeignUser(remoteClient.AgentId, out userAssetServer))
+            if(item.AssetType == (int)AssetType.Link || item.AssetType == (int)AssetType.LinkFolder)
+            {
+                m_log.Error("[HGScene]: request to rez a asset inventory link");
+                return null;
+            }
+
+            if (attachment && (item.Flags & (uint)InventoryItemFlags.ObjectHasMultipleItems) != 0)
+            {
+                if (remoteClient is not null && remoteClient.IsActive)
+                    remoteClient.SendAlertMessage("You can't attach multiple objects to one spot");
+                return null;
+            }
+
+            if (IsForeignUser(remoteClient.AgentId, out string userAssetServer))
             {
                 m_assMapper.Get(item.AssetID, remoteClient.AgentId, userAssetServer);
             }
@@ -336,10 +343,24 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
 
         }
 
+        public override void FetchRemoteHGItemAssets(UUID OwnerID, InventoryItemBase item)
+        {
+            if(item is null || item.AssetID.IsZero())
+                return;
+            if(item.AssetType == (int)AssetType.Link || item.AssetType == (int)AssetType.LinkFolder)
+            {
+                m_log.Error("[HGScene]: request to fetch a asset inventory link");
+                return;
+            }
+
+            if (IsForeignUser(OwnerID, out string userAssetServer))
+                m_assMapper.Get(item.AssetID, OwnerID, userAssetServer);
+        }
+
         public override void TransferInventoryAssets(InventoryItemBase item, UUID sender, UUID receiver)
         {
-            string senderAssetServer = string.Empty;
-            string receiverAssetServer = string.Empty;
+            string senderAssetServer;
+            string receiverAssetServer;
             bool isForeignSender, isForeignReceiver;
             isForeignSender = IsForeignUser(sender, out senderAssetServer);
             isForeignReceiver = IsForeignUser(receiver, out receiverAssetServer);
@@ -352,7 +373,7 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
             // If both users have the same asset server, no need to transfer the asset
             if (senderAssetServer.Equals(receiverAssetServer))
             {
-                m_log.DebugFormat("[HGScene]: Asset transfer between foreign users, but they have the same server. No transfer.");
+                m_log.Debug("[HGScene]: Asset transfer between foreign users, but they have the same server. No transfer.");
                 return;
             }
 
@@ -373,20 +394,21 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
                 {
                     if (!UserManagementModule.IsLocalGridUser(userID))
                     { // foreign
-                        ScenePresence sp = null;
-                        if (m_Scene.TryGetScenePresence(userID, out sp))
-                        {
-                            AgentCircuitData aCircuit = m_Scene.AuthenticateHandler.GetAgentCircuitData(sp.ControllingClient.CircuitCode);
-                            if (aCircuit != null && aCircuit.ServiceURLs != null && aCircuit.ServiceURLs.ContainsKey("AssetServerURI"))
-                            {
-                                assetServerURL = aCircuit.ServiceURLs["AssetServerURI"].ToString();
-                                assetServerURL = assetServerURL.Trim(new char[] { '/' });
-                            }
-                        }
-                        else
+                        AgentCircuitData aCircuit = m_Scene.AuthenticateHandler.GetAgentCircuitData(userID);
+                        if (aCircuit != null && aCircuit.ServiceURLs != null &&
+                                aCircuit.ServiceURLs.TryGetValue("AssetServerURI", out object oassetServerURL) &&
+                                oassetServerURL is string stmp)
+                            assetServerURL = stmp.Trim('/');
+
+                        if(assetServerURL.Length == 0)
                         {
                             assetServerURL = UserManagementModule.GetUserServerURL(userID, "AssetServerURI");
-                            assetServerURL = assetServerURL.Trim(new char[] { '/' });
+                            assetServerURL = assetServerURL.Trim('/');
+                        }
+                        if(assetServerURL.Length == 0)
+                        {
+                            m_log.Debug($"[HGScene]: user {userID} asset server returned empty url");
+                            return false;
                         }
                         return true;
                     }
@@ -395,12 +417,17 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
                 {
                     if (IsLocalInventoryAssetsUser(userID, out assetServerURL))
                     {
-                        m_log.DebugFormat("[HGScene]: user {0} has local assets {1}", userID, assetServerURL);
+                        m_log.Debug($"[HGScene]: user {userID} has local assets {assetServerURL}");
                         return false;
                     }
                     else
                     {
-                        m_log.DebugFormat("[HGScene]: user {0} has foreign assets {1}", userID, assetServerURL);
+                        if(assetServerURL.Length == 0)
+                        {
+                            m_log.Debug($"[HGScene]: user {userID} asset server returned empty url");
+                            return false;
+                        }
+                        m_log.Debug($"[HGScene]: user {userID} has foreign assets {assetServerURL}");
                         return true;
                     }
                 }
@@ -414,10 +441,11 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
             if (assetsURL.Length == 0)
             {
                 AgentCircuitData agent = m_Scene.AuthenticateHandler.GetAgentCircuitData(uuid);
-                if (agent != null)
+                if (agent != null && agent.ServiceURLs != null &&
+                        agent.ServiceURLs.TryGetValue("AssetServerURI", out object oassetServerURL) &&
+                        oassetServerURL is string stmp)
                 {
-                    assetsURL = agent.ServiceURLs["AssetServerURI"].ToString();
-                    assetsURL = assetsURL.Trim(new char[] { '/' });
+                    assetsURL = stmp.Trim('/');
                 }
             }
             return m_LocalAssetsURL.Equals(assetsURL);
@@ -496,7 +524,7 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
 
                 // items directly under the root folder
                 foreach (InventoryItemBase it in content.Items)
-                    it.Name = it.Name + " (Unavailable)"; ;
+                    it.Name += " (Unavailable)";
 
                 // Send the new names
                 client.SendBulkUpdateInventory(keep.ToArray(), content.Items.ToArray());
@@ -521,7 +549,7 @@ namespace OpenSim.Region.CoreModules.Framework.InventoryAccess
 
             if (!m_OutboundPermission && !UserManagementModule.IsLocalGridUser(sp.UUID))
             {
-                if (sog.OwnerID == sp.UUID)
+                if (sog.OwnerID.Equals(sp.UUID))
                     return true;
                 return false;
             }

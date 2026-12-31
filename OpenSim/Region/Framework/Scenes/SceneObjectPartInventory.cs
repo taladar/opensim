@@ -27,18 +27,15 @@
 
 using System;
 using System.Text;
-using System.Xml;
-using System.IO;
 using System.Collections.Generic;
 using System.Collections;
 using System.Reflection;
-using System.Threading;
+using System.Xml;
 using OpenMetaverse;
+using OpenMetaverse.StructuredData;
 using log4net;
 using OpenSim.Framework;
 using OpenSim.Region.Framework.Interfaces;
-using OpenSim.Region.Framework.Scenes.Scripting;
-using OpenSim.Region.Framework.Scenes.Serialization;
 using PermissionMask = OpenSim.Framework.PermissionMask;
 
 namespace OpenSim.Region.Framework.Scenes
@@ -47,12 +44,17 @@ namespace OpenSim.Region.Framework.Scenes
     {
         private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-        private byte[] m_inventoryFileData = new byte[0];
-        private byte[] m_inventoryFileNameBytes = new byte[0];
+        private int m_inventoryFilePrivileged = 0;
+        private byte[] m_inventoryFileData = [];
+        private byte[] m_inventoryFileNameBytes = [];
         private string m_inventoryFileName = "";
         private uint m_inventoryFileNameSerial = 0;
-        private bool m_inventoryPrivileged = false;
-        private object m_inventoryFileLock = new object();
+
+        private int m_inventoryLSDPrivileged = 0;
+        private byte[] m_inventoryLSDData = [];
+        private uint m_inventoryLSDSerial = 0;
+
+        private object m_inventoryFileLock = new();
 
         private Dictionary<UUID, ArrayList> m_scriptErrors = new Dictionary<UUID, ArrayList>();
 
@@ -70,7 +72,7 @@ namespace OpenSim.Region.Framework.Scenes
         /// <summary>
         /// Holds in memory prim inventory
         /// </summary>
-        protected TaskInventoryDictionary m_items = new TaskInventoryDictionary();
+        protected TaskInventoryDictionary m_items = [];
         protected Dictionary<UUID, TaskInventoryItem> m_scripts = null;
         /// <summary>
         /// Tracks whether inventory has changed since the last persistent backup
@@ -80,10 +82,10 @@ namespace OpenSim.Region.Framework.Scenes
         /// <value>
         /// Inventory serial number
         /// </value>
-        protected internal uint Serial
+        public uint Serial
         {
             get { return m_inventorySerial; }
-            set { m_inventorySerial = value; }
+            protected internal set { m_inventorySerial = value; }
         }
 
         /// <value>
@@ -154,9 +156,9 @@ namespace OpenSim.Region.Framework.Scenes
         /// <summary>
         /// Force the task inventory of this prim to persist at the next update sweep
         /// </summary>
-        public void ForceInventoryPersistence()
+        public void ForceInventoryPersistence(bool force = true)
         {
-            HasInventoryChanged = true;
+            HasInventoryChanged = force || m_items.Count > 0;
         }
 
         /// <summary>
@@ -205,6 +207,7 @@ namespace OpenSim.Region.Framework.Scenes
                 }
             }
             m_inventorySerial++;
+            HasInventoryChanged = true;
             m_items.LockItemsForWrite(false);
         }
 
@@ -228,6 +231,7 @@ namespace OpenSim.Region.Framework.Scenes
                 item.ParentID = partID;
             }
             m_inventorySerial++;
+            HasInventoryChanged = true;
             m_items.LockItemsForWrite(false);
         }
 
@@ -319,8 +323,6 @@ namespace OpenSim.Region.Framework.Scenes
             if (scriptEngines.Length == 0) // No engine at all
                 return;
 
-            bool running;
-
             m_items.LockItemsForRead(true);
 
             foreach (TaskInventoryItem item in m_scripts.Values)
@@ -328,7 +330,7 @@ namespace OpenSim.Region.Framework.Scenes
                 //running = false;
                 foreach (IScriptModule e in scriptEngines)
                 {
-                    if (e.HasScript(item.ItemID, out running))
+                    if (e.HasScript(item.ItemID, out bool running))
                     {
                         item.ScriptRunning = running;
                         break;
@@ -944,7 +946,7 @@ namespace OpenSim.Region.Framework.Scenes
         /// </summary>
         /// <param name="name"></param>
         /// <returns></returns>
-        private string FindAvailableInventoryName(string name)
+        public string FindAvailableInventoryName(string name)
         {
             if (!InventoryContainsName(name))
                 return name;
@@ -952,7 +954,7 @@ namespace OpenSim.Region.Framework.Scenes
             int suffix=1;
             while (suffix < 256)
             {
-                string tryName=String.Format("{0} {1}", name, suffix);
+                string tryName=$"{name} {suffix}";
                 if (!InventoryContainsName(tryName))
                     return tryName;
                 suffix++;
@@ -977,7 +979,7 @@ namespace OpenSim.Region.Framework.Scenes
         public void AddInventoryItemExclusive(TaskInventoryItem item, bool allowedDrop)
         {
             m_items.LockItemsForRead(true);
-            List<TaskInventoryItem> il = new List<TaskInventoryItem>(m_items.Values);
+            List<TaskInventoryItem> il = [.. m_items.Values];
             m_items.LockItemsForRead(false);
             foreach (TaskInventoryItem i in il)
             {
@@ -1018,15 +1020,21 @@ namespace OpenSim.Region.Framework.Scenes
 
             m_items.LockItemsForWrite(true);
 
-            m_items.Add(item.ItemID, item);
-            if (item.InvType == (int)InventoryType.LSL)
-            {
-                if (m_scripts == null)
-                    m_scripts = new Dictionary<UUID, TaskInventoryItem>();
-                m_scripts.Add(item.ItemID, item);
-            }
+            bool added = m_items.TryAdd(item.ItemID, item);
+            if(added)
+            { 
+                if (item.InvType == (int)InventoryType.LSL)
+                {
+                    m_scripts ??= new Dictionary<UUID, TaskInventoryItem>();
+                    m_scripts[item.ItemID] = item;
+                }
+                m_inventorySerial++;
+                HasInventoryChanged = true;
+            }   
 
             m_items.LockItemsForWrite(false);
+            if(!added)
+                return;
 
             if (allowedDrop)
                 m_part.TriggerScriptChangedEvent(Changed.ALLOWED_DROP, item.ItemID);
@@ -1034,8 +1042,6 @@ namespace OpenSim.Region.Framework.Scenes
                 m_part.TriggerScriptChangedEvent(Changed.INVENTORY);
 
             m_part.AggregateInnerPerms();
-            m_inventorySerial++;
-            HasInventoryChanged = true;
             m_part.ParentGroup.HasGroupChanged = true;
         }
 
@@ -1048,21 +1054,29 @@ namespace OpenSim.Region.Framework.Scenes
         /// <param name="items"></param>
         public void RestoreInventoryItems(ICollection<TaskInventoryItem> items)
         {
-            m_items.LockItemsForWrite(true);
+            if (items == null || items.Count == 0)
+                return;
 
+            m_items.LockItemsForWrite(true);
+            int nchanges = 0;
             foreach (TaskInventoryItem item in items)
             {
-                m_items.Add(item.ItemID, item);
-                if (item.InvType == (int)InventoryType.LSL)
-                {
-                    if (m_scripts == null)
-                        m_scripts = new Dictionary<UUID, TaskInventoryItem>();
-                    m_scripts.Add(item.ItemID, item);
+                if(m_items.TryAdd(item.ItemID, item))
+                { 
+                    if (item.InvType == (int)InventoryType.LSL)
+                    {
+                        m_scripts ??= new Dictionary<UUID, TaskInventoryItem>();
+                        m_scripts[item.ItemID] = item;
+                    }
+                    nchanges++;
                 }
             }
             m_items.LockItemsForWrite(false);
-            m_part.AggregateInnerPerms();
-            m_inventorySerial++;
+            if(nchanges > 0)
+            {
+                m_part.AggregateInnerPerms();
+                m_inventorySerial++;
+            }
         }
 
         /// <summary>
@@ -1079,12 +1093,12 @@ namespace OpenSim.Region.Framework.Scenes
             return item;
         }
 
-        public TaskInventoryItem GetInventoryItem(string name)
+        public TaskInventoryItem GetInventoryItem(ReadOnlySpan<char> name)
         {
             m_items.LockItemsForRead(true);
             foreach (TaskInventoryItem item in m_items.Values)
             {
-                if (item.Name == name)
+                if (name.Equals(item.Name, StringComparison.Ordinal))
                 {
                     m_items.LockItemsForRead(false);
                     return item;
@@ -1095,15 +1109,58 @@ namespace OpenSim.Region.Framework.Scenes
             return null;
         }
 
-        public List<TaskInventoryItem> GetInventoryItems(string name)
+        public TaskInventoryItem GetInventoryItem(ReadOnlySpan<char> name, int type)
         {
-            List<TaskInventoryItem> items = new List<TaskInventoryItem>();
+            m_items.LockItemsForRead(true);
+            foreach (TaskInventoryItem item in m_items.Values)
+            {
+                if (item.Type == type && name.Equals(item.Name, StringComparison.Ordinal))
+                {
+                    m_items.LockItemsForRead(false);
+                    return item;
+                }
+            }
+            m_items.LockItemsForRead(false);
+
+            return null;
+        }
+
+        public TaskInventoryItem GetInventoryItem(ReadOnlySpan<char> name, ReadOnlySpan<int> types)
+        {
+            if(types.Length == 0)
+                return null;
+            m_items.LockItemsForRead(true);
+            foreach (TaskInventoryItem item in m_items.Values)
+            {
+                if (name.Equals(item.Name, StringComparison.Ordinal))
+                {
+                    int type = item.Type;
+                    int i = 0;
+                    do
+                    {
+                        if(type == types[i])
+                        {
+                            m_items.LockItemsForRead(false);
+                            return item;
+                        }
+                        i++;
+                    }while(i < types.Length);
+                }
+            }
+            m_items.LockItemsForRead(false);
+
+            return null;
+        }
+
+        public List<TaskInventoryItem> GetInventoryItems(ReadOnlySpan<char> name)
+        {
+            List<TaskInventoryItem> items = [];
 
             m_items.LockItemsForRead(true);
 
             foreach (TaskInventoryItem item in m_items.Values)
             {
-                if (item.Name == name)
+                if (name.Equals(item.Name, StringComparison.Ordinal))
                     items.Add(item);
             }
 
@@ -1183,9 +1240,9 @@ namespace OpenSim.Region.Framework.Scenes
 
                 foreach (SceneObjectPart part in partList)
                 {
-                    if ((part.OwnerID != NewOwner))
+                    if ((part.OwnerID.NotEqual(NewOwner)))
                     {
-                        if(part.GroupID != part.OwnerID)
+                        if(part.GroupID.NotEqual(part.OwnerID))
                             part.LastOwnerID = part.OwnerID;
                         part.OwnerID = NewOwner;
                         part.Inventory.ChangeInventoryOwner(NewOwner);
@@ -1204,6 +1261,72 @@ namespace OpenSim.Region.Framework.Scenes
             }
 
             return true;
+        }
+
+        public SceneObjectGroup GetSingleRezReadySceneObject(TaskInventoryItem item, UUID NewOwner, UUID NewGroup)
+        {
+            AssetBase rezAsset = m_part.ParentGroup.Scene.AssetService.Get(item.AssetID.ToString());
+            if (rezAsset is null)
+            {
+                m_log.Warn($"[PRIM INVENTORY]: Could not find asset {item.AssetID} for inventory item {item.Name} in {m_part.Name}");
+                return null;
+            }
+
+            SceneObjectGroup group  = m_part.ParentGroup.Scene.GetSingleObjectToRez(rezAsset.Data);
+            if (group == null)
+                return null;
+
+            group.ResetIDs();
+
+            SceneObjectPart rootPart = group.RootPart;
+
+            rootPart.Name = item.Name;
+            rootPart.Description = item.Description;
+
+            group.SetGroup(NewGroup, null);
+            SceneObjectPart[] partList = group.Parts;
+
+            bool slamThings = (item.CurrentPermissions & (uint)PermissionMask.Slam) != 0 || (item.Flags & (uint)InventoryItemFlags.ObjectSlamPerm) != 0;
+            if (slamThings || rootPart.OwnerID.NotEqual(NewOwner))
+            {
+                if (m_part.ParentGroup.Scene.Permissions.PropagatePermissions())
+                {
+                    foreach (SceneObjectPart part in partList)
+                    {
+                        if ((item.Flags & (uint)InventoryItemFlags.ObjectOverwriteEveryone) != 0)
+                            part.EveryoneMask = item.EveryonePermissions;
+                        if ((item.Flags & (uint)InventoryItemFlags.ObjectOverwriteNextOwner) != 0)
+                            part.NextOwnerMask = item.NextPermissions;
+                        if ((item.Flags & (uint)InventoryItemFlags.ObjectOverwriteGroup) != 0)
+                            part.GroupMask = item.GroupPermissions;
+                    }
+
+                    group.ApplyNextOwnerPermissions();
+                }
+            }
+
+            foreach (SceneObjectPart part in partList)
+            {
+                if (part.OwnerID.NotEqual(NewOwner))
+                {
+                    if(part.GroupID.NotEqual(part.OwnerID))
+                        part.LastOwnerID = part.OwnerID;
+                    part.OwnerID = NewOwner;
+                    part.Inventory.ChangeInventoryOwner(NewOwner);
+                }
+
+                if ((item.Flags & (uint)InventoryItemFlags.ObjectOverwriteEveryone) != 0)
+                    part.EveryoneMask = item.EveryonePermissions;
+                if ((item.Flags & (uint)InventoryItemFlags.ObjectOverwriteNextOwner) != 0)
+                    part.NextOwnerMask = item.NextPermissions;
+                if ((item.Flags & (uint)InventoryItemFlags.ObjectOverwriteGroup) != 0)
+                    part.GroupMask = item.GroupPermissions;
+            }
+
+            rootPart.TrimPermissions();
+            group.InvalidateDeepEffectivePerms();
+
+            return group;
         }
 
         /// <summary>
@@ -1226,7 +1349,7 @@ namespace OpenSim.Region.Framework.Scenes
         {
             m_items.LockItemsForWrite(true);
 
-            if (m_items.ContainsKey(item.ItemID))
+            if (m_items.TryGetValue(item.ItemID, out TaskInventoryItem olditem))
             {
                 //m_log.DebugFormat("[PRIM INVENTORY]: Updating item {0} in {1}", item.Name, m_part.Name);
 
@@ -1242,13 +1365,12 @@ namespace OpenSim.Region.Framework.Scenes
                     item.OwnerID = item.GroupID; 
 
                 if (item.AssetID.IsZero())
-                    item.AssetID = m_items[item.ItemID].AssetID;
+                    item.AssetID = olditem.AssetID;
 
                 m_items[item.ItemID] = item;
                 if(item.InvType == (int)InventoryType.LSL)
                 {
-                    if(m_scripts == null)
-                        m_scripts = new Dictionary<UUID, TaskInventoryItem>();
+                    m_scripts ??= new Dictionary<UUID, TaskInventoryItem>();
                     m_scripts[item.ItemID] = item;
                 }
 
@@ -1287,50 +1409,45 @@ namespace OpenSim.Region.Framework.Scenes
         /// in this prim's inventory.</returns>
         public int RemoveInventoryItem(UUID itemID)
         {
-            m_items.LockItemsForRead(true);
-
-            if (m_items.ContainsKey(itemID))
+            m_items.LockItemsForWrite(true);
+            try
             {
-                int type = m_items[itemID].InvType;
-                m_items.LockItemsForRead(false);
-                if (type == (int)InventoryType.LSL) // Script
+                if (m_items.Remove(itemID, out TaskInventoryItem olditem))
                 {
-                    m_part.ParentGroup.Scene.EventManager.TriggerRemoveScript(m_part.LocalId, itemID);
+                    int type = olditem.InvType;
+                    if(m_scripts != null)
+                    {
+                        m_scripts.Remove(itemID);
+                        if(m_scripts.Count == 0)
+                            m_scripts = null;
+                    }
+                    if (m_scripts == null)
+                        m_part.RemFlag(PrimFlags.Scripted);
+
+                    m_part.ParentGroup.InvalidateDeepEffectivePerms();
+                    m_inventorySerial++;
+                    HasInventoryChanged = true;
+
+                    m_part.ParentGroup.HasGroupChanged = true;
+                    m_part.ScheduleFullUpdate();
+
+                    if (type == (int)InventoryType.LSL) // Script
+                        m_part.ParentGroup.Scene.EventManager.TriggerRemoveScript(m_part.LocalId, itemID);
+                    if (m_scripts != null)
+                        m_part.TriggerScriptChangedEvent(Changed.INVENTORY);
+                    return type;
                 }
-                m_items.LockItemsForWrite(true);
-                m_items.Remove(itemID);
-                if(m_scripts != null)
+                else
                 {
-                    m_scripts.Remove(itemID);
-                    if(m_scripts.Count == 0)
-                        m_scripts = null;
+                    m_log.Error(
+                        "[PRIM INVENTORY]: Tried to remove item ID " +
+                        $"{itemID} from prim {m_part.Name}, {m_part.UUID} but the item does not exist in this inventory");
                 }
-                if (m_scripts == null)
-                {
-                    m_part.RemFlag(PrimFlags.Scripted);
-                }
-                m_inventorySerial++;
+            }
+            finally
+            {
                 m_items.LockItemsForWrite(false);
-
-                m_part.ParentGroup.InvalidateDeepEffectivePerms();
-
-
-                HasInventoryChanged = true;
-                m_part.ParentGroup.HasGroupChanged = true;
-                m_part.ScheduleFullUpdate();
-
-                m_part.TriggerScriptChangedEvent(Changed.INVENTORY);
-                return type;
             }
-            else
-            {
-                m_items.LockItemsForRead(false);
-                m_log.ErrorFormat(
-                    "[PRIM INVENTORY]: " +
-                    "Tried to remove item ID {0} from prim {1}, {2} but the item does not exist in this inventory",
-                    itemID, m_part.Name, m_part.UUID);
-            }
-
             return -1;
         }
 
@@ -1350,14 +1467,14 @@ namespace OpenSim.Region.Framework.Scenes
                 if (m_inventorySerial == 0) // No inventory
                 {
                     m_items.LockItemsForRead(false);
-                    client.SendTaskInventory(m_part.UUID, 0, new byte[0]);
+                    client.SendTaskInventory(m_part.UUID, 0, Array.Empty<byte>());
                     return;
                 }
 
                 if (m_items.Count == 0) // No inventory
                 {
                     m_items.LockItemsForRead(false);
-                    client.SendTaskInventory(m_part.UUID, 0, new byte[0]);
+                    client.SendTaskInventory(m_part.UUID, 0, Array.Empty<byte>());
                     return;
                 }
 
@@ -1372,11 +1489,22 @@ namespace OpenSim.Region.Framework.Scenes
                 if (m_inventoryFileData.Length < 2)
                     changed = true;
 
-                bool includeAssets = false;
-                if (m_part.ParentGroup.Scene.Permissions.CanEditObjectInventory(m_part.UUID, client.AgentId))
+                int privilegedmask = 0;
+                bool includeAssets;
+                bool isVGod = client.SceneAgent is ScenePresence sp && sp.IsViewerUIGod;
+                if (isVGod)
+                {
+                    privilegedmask = 3;
                     includeAssets = true;
+                }
+                else
+                {
+                    includeAssets = m_part.ParentGroup.Scene.Permissions.CanEditObjectInventory(m_part.UUID, client.AgentId);
+                    if(includeAssets)
+                        privilegedmask = 1;
+                }
 
-                if (m_inventoryPrivileged != includeAssets)
+                if(m_inventoryFilePrivileged != privilegedmask)
                     changed = true;
 
                 if (!changed)
@@ -1384,59 +1512,72 @@ namespace OpenSim.Region.Framework.Scenes
                     xferManager.AddNewFile(m_inventoryFileName, m_inventoryFileData);
                     client.SendTaskInventory(m_part.UUID, (short)m_inventoryFileNameSerial,
                             m_inventoryFileNameBytes);
-
                     return;
                 }
 
-                m_inventoryPrivileged = includeAssets;
+                m_inventoryFilePrivileged = privilegedmask;
 
-                InventoryStringBuilder invString = new InventoryStringBuilder(m_part.UUID, UUID.Zero);
+                InventoryStringBuilder invString = new(m_part.UUID, UUID.Zero);
 
                 m_items.LockItemsForRead(true);
 
                 foreach (TaskInventoryItem item in m_items.Values)
                 {
-                    UUID ownerID = item.OwnerID;
-                    UUID groupID = item.GroupID;
-                    uint everyoneMask = item.EveryonePermissions;
-                    uint baseMask = item.BasePermissions;
-                    uint ownerMask = item.CurrentPermissions;
-                    uint groupMask = item.GroupPermissions;
-
                     invString.AddItemStart();
                     invString.AddNameValueLine("item_id", item.ItemID.ToString());
                     invString.AddNameValueLine("parent_id", m_part.UUID.ToString());
 
                     invString.AddPermissionsStart();
 
-                    invString.AddNameValueLine("base_mask", Utils.UIntToHexString(baseMask));
-                    invString.AddNameValueLine("owner_mask", Utils.UIntToHexString(ownerMask));
-                    invString.AddNameValueLine("group_mask", Utils.UIntToHexString(groupMask));
-                    invString.AddNameValueLine("everyone_mask", Utils.UIntToHexString(everyoneMask));
+                    invString.AddNameValueLine("base_mask", Utils.UIntToHexString(item.BasePermissions));
+                    invString.AddNameValueLine("owner_mask", Utils.UIntToHexString(item.CurrentPermissions));
+                    invString.AddNameValueLine("group_mask", Utils.UIntToHexString(item.GroupPermissions));
+                    invString.AddNameValueLine("everyone_mask", Utils.UIntToHexString(item.EveryonePermissions));
                     invString.AddNameValueLine("next_owner_mask", Utils.UIntToHexString(item.NextPermissions));
 
                     invString.AddNameValueLine("creator_id", item.CreatorID.ToString());
 
                     invString.AddNameValueLine("last_owner_id", item.LastOwnerID.ToString());
 
-                    invString.AddNameValueLine("group_id",groupID.ToString());
-                    if(!groupID.IsZero() && ownerID.Equals(groupID))
+                    invString.AddNameValueLine("group_id", item.GroupID.ToString());
+                    if(item.GroupID.IsNotZero() && item.OwnerID.Equals(item.GroupID))
                     {
                         invString.AddNameValueLine("owner_id", UUID.ZeroString);
                         invString.AddNameValueLine("group_owned","1");
                     }
                     else
                     {
-                        invString.AddNameValueLine("owner_id", ownerID.ToString());
+                        invString.AddNameValueLine("owner_id", item.OwnerID.ToString());
                         invString.AddNameValueLine("group_owned","0");
                     }
 
                     invString.AddSectionEnd();
 
                     if (includeAssets)
-                        invString.AddNameValueLine("asset_id", item.AssetID.ToString());
+                    {
+                        if(isVGod)
+                            invString.AddNameValueLine("asset_id", item.AssetID.ToString());
+                        else
+                        {
+                            bool allow = item.InvType switch 
+                            {
+                                //(int)InventoryType.Sound => (item.CurrentPermissions & (uint)PermissionMask.Modify) != 0,
+                                (int)InventoryType.Notecard => (item.CurrentPermissions & (uint)(PermissionMask.Modify | PermissionMask.Copy)) != 0,
+                                (int)InventoryType.LSL => (item.CurrentPermissions & (uint)(PermissionMask.Modify | PermissionMask.Copy)) == 
+                                        (uint)(PermissionMask.Modify | PermissionMask.Copy),
+                                //(int)InventoryType.Animation => (item.CurrentPermissions & (uint)PermissionMask.Modify) != 0,
+                                //(int)InventoryType.Gesture => (item.CurrentPermissions & (uint)PermissionMask.Modify) != 0,
+                                (int)InventoryType.Settings => (item.CurrentPermissions & (uint)(PermissionMask.Modify | PermissionMask.Copy)) == 
+                                        (uint)(PermissionMask.Modify | PermissionMask.Copy),
+                                (int)InventoryType.Material => (item.CurrentPermissions & (uint)(PermissionMask.Modify | PermissionMask.Copy)) == 
+                                        (uint)(PermissionMask.Modify | PermissionMask.Copy),
+                                _ => true
+                            };
+                            invString.AddNameValueLine("asset_id", allow ? item.AssetID.ToString() : UUID.ZeroString);
+                        }
+                    }
                     else
-                        invString.AddNameValueLine("asset_id", UUID.Zero.ToString());
+                        invString.AddNameValueLine("asset_id", UUID.ZeroString);
                     invString.AddNameValueLine("type", Utils.AssetTypeToString((AssetType)item.Type));
                     invString.AddNameValueLine("inv_type", Utils.InventoryTypeToString((InventoryType)item.InvType));
                     invString.AddNameValueLine("flags", Utils.UIntToHexString(item.Flags));
@@ -1462,12 +1603,176 @@ namespace OpenSim.Region.Framework.Scenes
                     m_inventoryFileName = "inventory_" + UUID.Random().ToString() + ".tmp";
                     m_inventoryFileNameBytes = Util.StringToBytes256(m_inventoryFileName);
                     xferManager.AddNewFile(m_inventoryFileName, m_inventoryFileData);
-                    client.SendTaskInventory(m_part.UUID, (short)m_inventoryFileNameSerial,m_inventoryFileNameBytes);
+                    client.SendTaskInventory(m_part.UUID, (short)m_inventoryFileNameSerial, m_inventoryFileNameBytes);
                     return;
                 }
 
-                client.SendTaskInventory(m_part.UUID, 0, new byte[0]);
+                client.SendTaskInventory(m_part.UUID, 0, []);
             }
+        }
+
+        private static readonly byte[] EmptyLSDContents = "<llsd><map><key>contents</key><array /><key>inventory_serial</key><integer>0</integer></map></llsd>\r\n"u8.ToArray();
+        private static readonly byte[] LSDScriptMeta = "<key>metadata</key><map><key>script</key><map><key>runtime</key><string>mono</string></map></map>"u8.ToArray();
+        private static readonly byte[] LSDsaleData = "<key>sale_info</key><map><key>sale_price</key><integer>10</integer><key>sale_type</key><string>not</string></map>"u8.ToArray();
+        public byte[] CapsRequestInventoryFile(ScenePresence requestsp)
+        {
+            lock (m_inventoryFileLock)
+            {
+                bool changed = false;
+
+                m_items.LockItemsForRead(true);
+
+                if (m_inventorySerial == 0) // No inventory
+                {
+                    m_items.LockItemsForRead(false);
+                    return EmptyLSDContents;
+                }
+
+                if (m_items.Count == 0) // No inventory
+                {
+                    m_items.LockItemsForRead(false);
+                    return EmptyLSDContents;
+                }
+
+                if (m_inventoryLSDSerial != m_inventorySerial)
+                {
+                    m_inventoryLSDSerial = m_inventorySerial;
+                    changed = true;
+                }
+
+                m_items.LockItemsForRead(false);
+
+                if (m_inventoryLSDData.Length < 2)
+                    changed = true;
+
+                int privilegedmask = 0;
+                bool includeAssets;
+                bool isVGod = requestsp.IsViewerUIGod;
+                if (isVGod)
+                {
+                    privilegedmask = 3;
+                    includeAssets = true;
+                }
+                else
+                {
+                    includeAssets = m_part.ParentGroup.Scene.Permissions.CanEditObjectInventory(m_part.UUID, requestsp.UUID);
+                    if(includeAssets)
+                        privilegedmask = 1;
+                }
+
+                changed |= m_inventoryLSDPrivileged != privilegedmask;
+
+                if (!changed)
+                {
+                    return m_inventoryLSDData;
+                }
+
+                m_inventoryLSDPrivileged = privilegedmask;
+
+                m_items.LockItemsForRead(true);
+                osUTF8 lsl = LLSDxmlEncode2.Start(4096);
+                LLSDxmlEncode2.AddMap(lsl);
+                LLSDxmlEncode2.AddArray("contents", lsl);
+                byte[] lsldata = [];
+                try
+                { 
+                    foreach (TaskInventoryItem item in m_items.Values)
+                    {
+                        bool curIncAssets = false;
+                        if (includeAssets)
+                        {
+                            if(isVGod)
+                                curIncAssets = true;
+                            else
+                            {
+                                curIncAssets = item.InvType switch 
+                                {
+                                    //(int)InventoryType.Sound => (item.CurrentPermissions & (uint)PermissionMask.Modify) != 0,
+                                    (int)InventoryType.Notecard => (item.CurrentPermissions & (uint)(PermissionMask.Modify | PermissionMask.Copy)) != 0,
+                                    (int)InventoryType.LSL => (item.CurrentPermissions & (uint)(PermissionMask.Modify | PermissionMask.Copy)) == 
+                                            (uint)(PermissionMask.Modify | PermissionMask.Copy),
+                                    //(int)InventoryType.Animation => (item.CurrentPermissions & (uint)PermissionMask.Modify) != 0,
+                                    //(int)InventoryType.Gesture => (item.CurrentPermissions & (uint)PermissionMask.Modify) != 0,
+                                    (int)InventoryType.Settings => (item.CurrentPermissions & (uint)(PermissionMask.Modify | PermissionMask.Copy)) == 
+                                            (uint)(PermissionMask.Modify | PermissionMask.Copy),
+                                    (int)InventoryType.Material => (item.CurrentPermissions & (uint)(PermissionMask.Modify | PermissionMask.Copy)) == 
+                                            (uint)(PermissionMask.Modify | PermissionMask.Copy),
+                                    _ => true
+                                };
+                            }
+                        }
+                        TaskInvToLLSDxml(item, lsl, curIncAssets);
+                    }
+                    LLSDxmlEncode2.AddEndArray(lsl);
+                    LLSDxmlEncode2.AddElem("inventory_serial", (int)m_inventorySerial, lsl);
+                    LLSDxmlEncode2.AddEndMap(lsl);
+
+                    m_inventoryLSDData = LLSDxmlEncode2.EndToNBBytes(lsl);
+                    return m_inventoryLSDData;
+                }
+                catch
+                {
+                    OSUTF8Cached.Release(lsl);
+                }
+                finally
+                {
+                    m_items.LockItemsForRead(false);
+                }
+
+                return null;
+            }
+        }
+
+        public void TaskInvToLLSDxml(TaskInventoryItem it, osUTF8 lsl, bool includeAssets)
+        {
+            LLSDxmlEncode2.AddMap(lsl);
+                LLSDxmlEncode2.AddElem_parent_id(it.ParentID, lsl);
+                if (includeAssets)
+                    LLSDxmlEncode2.AddElem_asset_id(it.AssetID, lsl);
+                LLSDxmlEncode2.AddElem_item_id(it.ItemID, lsl);
+
+                LLSDxmlEncode2.AddMap("permissions", lsl);
+                    if(it.GroupID.IsNotZero() && it.OwnerID.Equals(it.GroupID))
+                    {
+                        LLSDxmlEncode2.AddElem_group_id(it.GroupID, lsl);
+                    }
+                    else
+                    {
+                        LLSDxmlEncode2.AddElem_owner_id(it.OwnerID, lsl);
+                        LLSDxmlEncode2.AddElem_group_id(it.GroupID, lsl);
+                    }
+                    if(it.LastOwnerID.IsNotZero())
+                        LLSDxmlEncode2.AddElem("last_owner_id", it.LastOwnerID, lsl);
+
+                    LLSDxmlEncode2.AddElem_creator_id(it.CreatorID, lsl);
+                    LLSDxmlEncode2.AddElem("base_mask", (int)it.BasePermissions, lsl);
+                    LLSDxmlEncode2.AddElem("owner_mask", (int)it.CurrentPermissions, lsl);
+                    LLSDxmlEncode2.AddElem("group_mask", (int)it.GroupPermissions, lsl);
+                    LLSDxmlEncode2.AddElem("everyone_mask", (int)it.EveryonePermissions, lsl);
+                    LLSDxmlEncode2.AddElem("next_owner_mask", (int)it.NextPermissions, lsl);
+                LLSDxmlEncode2.AddEndMap(lsl);
+
+                LLSDxmlEncode2.AddElem("type", it.Type, lsl);
+                LLSDxmlEncode2.AddElem("inv_type", it.InvType, lsl);
+                if((it.Flags & 0x80000000) != 0)
+                    LLSDxmlEncode2.AddElem("flags", it.Flags, lsl);
+                else
+                    LLSDxmlEncode2.AddElem("flags", (int)(it.Flags), lsl);
+
+                LLSDxmlEncode2.AddElem_name(it.Name, lsl);
+                LLSDxmlEncode2.AddElem("desc", it.Description, lsl);
+                LLSDxmlEncode2.AddElem("created_at",(int)it.CreationDate, lsl);
+
+                LLSDxmlEncode2.AddRawElem(LSDsaleData, lsl);
+
+                if(it.Type == (int)AssetType.LSLText)
+                {
+                    LLSDxmlEncode2.AddElem("faulted", false, lsl);
+                    LLSDxmlEncode2.AddElem("running", it.ScriptRunning, lsl);
+                    LLSDxmlEncode2.AddRawElem(LSDScriptMeta, lsl);
+                }
+
+            LLSDxmlEncode2.AddEndMap(lsl);
         }
 
         /// <summary>
@@ -1476,23 +1781,27 @@ namespace OpenSim.Region.Framework.Scenes
         /// <param name="datastore"></param>
         public void ProcessInventoryBackup(ISimulationDataService datastore)
         {
-// Removed this because linking will cause an immediate delete of the new
-// child prim from the database and the subsequent storing of the prim sees
-// the inventory of it as unchanged and doesn't store it at all. The overhead
-// of storing prim inventory needlessly is much less than the aggravation
-// of prim inventory loss.
-//            if (HasInventoryChanged)
-//            {
-                m_items.LockItemsForRead(true);
-                ICollection<TaskInventoryItem> itemsvalues = m_items.Values;
+            try
+            {
+                m_items.LockItemsForWrite(true);
+                if (!HasInventoryChanged)
+                    return;
                 HasInventoryChanged = false;
+            }
+            finally
+            {
+                m_items.LockItemsForWrite(false);
+            }
+
+            try
+            {
+                m_items.LockItemsForRead(true);
+                datastore.StorePrimInventory(m_part.UUID, m_items.Values);
+            }
+            finally
+            {
                 m_items.LockItemsForRead(false);
-                try
-                {
-                    datastore.StorePrimInventory(m_part.UUID, itemsvalues);
-                }
-                catch {}
-//            }
+            }
         }
 
         public class InventoryStringBuilder
@@ -1538,13 +1847,13 @@ namespace OpenSim.Region.Framework.Scenes
                 BuildString.Append(addLine);
             }
 
-            public void AddNameValueLine(string name, string value)
+            public void AddNameValueLine(ReadOnlySpan<char> name, ReadOnlySpan<char> value)
             {
                 BuildString.Append("\t\t");
                 BuildString.Append(name);
-                BuildString.Append("\t");
+                BuildString.Append('\t');
                 BuildString.Append(value);
-                BuildString.Append("\n");
+                BuildString.Append('\n');
             }
 
             public String GetString()

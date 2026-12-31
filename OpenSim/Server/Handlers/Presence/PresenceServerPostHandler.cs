@@ -69,18 +69,24 @@ namespace OpenSim.Server.Handlers.Presence
             string method = string.Empty;
             try
             {
-                Dictionary<string, object> request =
-                        ServerUtils.ParseQueryString(body);
+                Dictionary<string, object> request = ServerUtils.ParseQueryString(body);
 
-                if (!request.ContainsKey("METHOD"))
+                if (!request.TryGetValue("METHOD", out object tmpobj) || tmpobj is not string)
                     return FailureResult();
 
-                method = request["METHOD"].ToString();
-
+                method = (string)tmpobj;
                 switch (method)
                 {
                     case "login":
-                        return LoginAgent(request);
+                        {
+                            //return LoginAgent(request); this is ilegal
+                            if (request.TryGetValue("UserID", out object uo) && uo is string user)
+                                m_log.Debug($"[PRESENCE HANDLER]: ilegal login try from {httpRequest.RemoteIPEndPoint} for userID {user}");
+                            else
+                                m_log.Debug($"[PRESENCE HANDLER]: ilegal login try from {httpRequest.RemoteIPEndPoint} for unknown user");
+
+                            return FailureResult();
+                        }
                     case "logout":
                         return LogoutAgent(request);
                     case "logoutregion":
@@ -92,15 +98,14 @@ namespace OpenSim.Server.Handlers.Presence
                     case "getagents":
                         return GetAgents(request);
                 }
-                m_log.DebugFormat("[PRESENCE HANDLER]: unknown method request: {0}", method);
+                m_log.Debug($"[PRESENCE HANDLER]: unknown method request: {method}");
             }
             catch (Exception e)
             {
-                m_log.DebugFormat("[PRESENCE HANDLER]: Exception in method {0}: {1}", method, e);
+                m_log.Debug($"[PRESENCE HANDLER]: Exception in method {method}: {e.Message}");
             }
 
             return FailureResult();
-
         }
 
         byte[] LoginAgent(Dictionary<string, object> request)
@@ -129,15 +134,13 @@ namespace OpenSim.Server.Handlers.Presence
 
         byte[] LogoutAgent(Dictionary<string, object> request)
         {
-            UUID session = UUID.Zero;
-
-            if (!request.ContainsKey("SessionID"))
+            if (!request.TryGetValue("SessionID", out object sessionIDobj))
                 return FailureResult();
 
-            if (!UUID.TryParse(request["SessionID"].ToString(), out session))
+            if (!UUID.TryParse(sessionIDobj.ToString(), out UUID sessionID))
                 return FailureResult();
 
-            if (m_PresenceService.LogoutAgent(session))
+            if (m_PresenceService.LogoutAgent(sessionID))
                 return SuccessResult();
 
             return FailureResult();
@@ -145,15 +148,13 @@ namespace OpenSim.Server.Handlers.Presence
 
         byte[] LogoutRegionAgents(Dictionary<string, object> request)
         {
-            UUID region = UUID.Zero;
-
-            if (!request.ContainsKey("RegionID"))
+            if (!request.TryGetValue("RegionID", out object regionIDobj))
                 return FailureResult();
 
-            if (!UUID.TryParse(request["RegionID"].ToString(), out region))
+            if (!UUID.TryParse(regionIDobj.ToString(), out UUID regionID))
                 return FailureResult();
 
-            if (m_PresenceService.LogoutRegionAgents(region))
+            if (m_PresenceService.LogoutRegionAgents(regionID))
                 return SuccessResult();
 
             return FailureResult();

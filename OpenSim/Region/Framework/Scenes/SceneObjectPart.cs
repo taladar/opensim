@@ -30,6 +30,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Text;
 using System.Xml;
@@ -62,6 +63,7 @@ namespace OpenSim.Region.Framework.Scenes
         TELEPORT = 512,
         REGION_RESTART = 1024,
         MEDIA = 2048,
+        MATERIAL = 4096,
         ANIMATION = 16384,
         POSITION = 32768
     }
@@ -127,9 +129,7 @@ namespace OpenSim.Region.Framework.Scenes
         {
             get
             {
-                if (m_dynObjs == null)
-                    m_dynObjs = new DOMap();
-
+                m_dynObjs ??= new DOMap();
                 return m_dynObjs;
             }
 
@@ -147,7 +147,8 @@ namespace OpenSim.Region.Framework.Scenes
         /// </remarks>
         public bool IsRoot
         {
-            get { return Object.ReferenceEquals(ParentGroup.RootPart, this); }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return object.ReferenceEquals(ParentGroup.RootPart, this); }
         }
 
         /// <summary>
@@ -194,7 +195,13 @@ namespace OpenSim.Region.Framework.Scenes
         /// If another thread is simultaneously turning physics off on this part then this refernece could become
         /// null at any time.
         /// </remarks>
-        public PhysicsActor PhysActor { get; set; }
+        public PhysicsActor PhysActor
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get;
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            set;
+        }
 
         //Xantor 20080528 Sound stuff:
         //  Note: This isn't persisted in the database right now, as the fields for that aren't just there yet.
@@ -220,15 +227,6 @@ namespace OpenSim.Region.Framework.Scenes
         [XmlIgnore]
         public Quaternion AttachRotation = Quaternion.Identity;
 
-        [XmlIgnore]
-        public int STATUS_ROTATE_X; // this should not be used
-
-        [XmlIgnore]
-        public int STATUS_ROTATE_Y;  // this should not be used
-
-        [XmlIgnore]
-        public int STATUS_ROTATE_Z;  // this should not be used
-
         private int m_CollisionFilterType = 0; // -1 not in use, 0 accept false, 1 accept true
         private string m_CollisionFilterString = string.Empty;
 
@@ -240,7 +238,9 @@ namespace OpenSim.Region.Framework.Scenes
 
         public UUID FromUserInventoryItemID
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_fromUserInventoryItemID; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { m_fromUserInventoryItemID = value; }
         }
 
@@ -258,6 +258,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public bool VolumeDetectActive
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 return (m_flags & (PrimFlags)primFlagVolumeDetect) != 0;
@@ -285,6 +286,7 @@ namespace OpenSim.Region.Framework.Scenes
         /// </summary>
         public IEntityInventory Inventory
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_inventory; }
         }
         protected SceneObjectPartInventory m_inventory;
@@ -316,7 +318,7 @@ namespace OpenSim.Region.Framework.Scenes
         protected Vector3 m_acceleration;
         protected Vector3 m_angularVelocity;
 
-        //unkown if this will be kept, added as a way of removing the group position from the group class
+        //Unknown if this will be kept, added as a way of removing the group position from the group class
         protected Vector3 m_groupPosition;
         protected Material m_material = OpenMetaverse.Material.Wood;
         protected Vector3 m_offsetPosition;
@@ -510,7 +512,9 @@ namespace OpenSim.Region.Framework.Scenes
         /// </summary>
         public string CreatorData
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_creatorData; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { m_creatorData = value; }
         }
 
@@ -539,8 +543,7 @@ namespace OpenSim.Region.Framework.Scenes
                 if (parts.Length > 0)
                 {
 
-                    UUID uuid = UUID.Zero;
-                    UUID.TryParse(parts[0], out uuid);
+                    _ = UUID.TryParse(parts[0], out UUID uuid);
                     CreatorID = uuid;
 
                     if (parts.Length > 1)
@@ -574,7 +577,9 @@ namespace OpenSim.Region.Framework.Scenes
         /// </value>
         public uint InventorySerial
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_inventory.Serial; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { m_inventory.Serial = value; }
         }
 
@@ -583,10 +588,13 @@ namespace OpenSim.Region.Framework.Scenes
         /// </value>
         public TaskInventoryDictionary TaskInventory
         {
-            get {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
                 return m_inventory.Items;
             }
-            set {
+            set
+            {
                 m_inventory.Items = value;
             }
         }
@@ -597,20 +605,21 @@ namespace OpenSim.Region.Framework.Scenes
         [Obsolete("Use Flags property instead")]
         public uint ObjectFlags
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return (uint)Flags; }
             set { Flags = (PrimFlags)value; }
         }
 
         public override UUID UUID
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_uuid; }
             set
             {
                 m_uuid = value;
 
                 // This is necessary so that TaskInventoryItem parent ids correctly reference the new uuid of this part
-                if (Inventory != null)
-                    Inventory.ResetObjectID();
+                Inventory?.ResetObjectID();
             }
         }
  
@@ -618,6 +627,7 @@ namespace OpenSim.Region.Framework.Scenes
         private osUTF8 osUTF8LargeName;
         public override string Name
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 return osUTF8LargeName == null ? string.Empty : osUTF8LargeName.ToString();
@@ -640,73 +650,83 @@ namespace OpenSim.Region.Framework.Scenes
                     if (pa != null)
                         pa.SOPName = value;
                 }
-                if (ParentGroup != null)
-                    ParentGroup.InvalidatePartsLinkMaps();
+                ParentGroup?.InvalidatePartsLinkMaps();
             }
         }
 
         [XmlIgnore]
         public bool PassTouches
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_passTouches; }
             set
             {
-                m_passTouches = value;
-
-                if (ParentGroup != null)
-                    ParentGroup.HasGroupChanged = true;
+                if(m_passTouches != value)
+                {
+                    m_passTouches = value;
+                    if(ParentGroup != null)
+                        ParentGroup.HasGroupChanged = true;
+                }
             }
         }
 
         public bool PassCollisions
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_passCollisions; }
             set
             {
-                m_passCollisions = value;
-
-                if (ParentGroup != null)
-                    ParentGroup.HasGroupChanged = true;
+                if(m_passCollisions != value)
+                {
+                    m_passCollisions = value;
+                    if(ParentGroup != null)
+                        ParentGroup.HasGroupChanged = true;
+                }
             }
         }
 
         public bool IsSelected
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_isSelected; }
             set
             {
                 m_isSelected = value;
-                if (ParentGroup != null)
-                    ParentGroup.PartSelectChanged(value);
+                ParentGroup?.PartSelectChanged(value);
             }
         }
 
         protected bool APIDActive
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_APIDActive; }
             set { m_APIDActive = value; }
         }
 
         protected Quaternion APIDTarget
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_APIDTarget; }
             set { m_APIDTarget = value; }
         }
 
         protected float APIDDamp
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_APIDDamp; }
             set { m_APIDDamp = value; }
         }
 
         protected float APIDStrength
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_APIDStrength; }
             set { m_APIDStrength = value; }
         }
 
         public ulong RegionHandle
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_regionHandle; }
             set { m_regionHandle = value; }
         }
@@ -717,8 +737,9 @@ namespace OpenSim.Region.Framework.Scenes
             set { m_scriptAccessPin = (int)value; }
         }
 
-        public Byte[] TextureAnimation
+        public byte[] TextureAnimation
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_TextureAnimation; }
             set { m_TextureAnimation = value; }
         }
@@ -730,7 +751,7 @@ namespace OpenSim.Region.Framework.Scenes
                 if(m_particleSystemExpire > 0 && Util.GetTimeStamp() > m_particleSystemExpire)
                 {
                     m_particleSystemExpire = -1;
-                    m_particleSystem = new byte[0];
+                    m_particleSystem = Array.Empty<byte>();
                 }
                 return m_particleSystem;
             }
@@ -739,12 +760,14 @@ namespace OpenSim.Region.Framework.Scenes
 
         public DateTime Expires
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_expires; }
             set { m_expires = value; }
         }
 
         public DateTime Rezzed
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_rezzed; }
             set { m_rezzed = value; }
         }
@@ -752,10 +775,12 @@ namespace OpenSim.Region.Framework.Scenes
 
         public float Damage
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_damage; }
             set { m_damage = value; }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void setGroupPosition(Vector3 pos)
         {
             m_groupPosition = pos;
@@ -782,8 +807,7 @@ namespace OpenSim.Region.Framework.Scenes
                 // If I'm an attachment, my position is reported as the position of who I'm attached to
                 if (ParentGroup.IsAttachment)
                 {
-                    ScenePresence sp = ParentGroup.Scene.GetScenePresence(ParentGroup.AttachedAvatar);
-                    if (sp != null)
+                    if(ParentGroup.Scene.TryGetScenePresence(ParentGroup.AttachedAvatar, out ScenePresence sp))
                         return sp.AbsolutePosition;
                 }
 
@@ -795,6 +819,7 @@ namespace OpenSim.Region.Framework.Scenes
             set
             {
                 m_groupPosition = value;
+
                 PhysicsActor actor = PhysActor;
                 if (actor != null && ParentGroup.Scene.PhysicsScene != null)
                 {
@@ -811,10 +836,6 @@ namespace OpenSim.Region.Framework.Scenes
                             actor.Position = GetWorldPosition();
                             actor.Orientation = GetWorldRotation();
                         }
-
-                        // Tell the physics engines that this prim changed.
-                        if (ParentGroup != null && ParentGroup.Scene != null && ParentGroup.Scene.PhysicsScene != null)
-                            ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(actor);
                     }
                     catch (Exception e)
                     {
@@ -824,6 +845,7 @@ namespace OpenSim.Region.Framework.Scenes
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void setOffsetPosition(Vector3 pos)
         {
             m_offsetPosition = pos;
@@ -831,6 +853,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public Vector3 OffsetPosition
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_offsetPosition; }
             set
             {
@@ -847,10 +870,6 @@ namespace OpenSim.Region.Framework.Scenes
                     {
                         actor.Position = GetWorldPosition();
                         actor.Orientation = GetWorldRotation();
-
-                        // Tell the physics engines that this prim changed.
-                        if (ParentGroup.Scene != null && ParentGroup.Scene.PhysicsScene != null)
-                            ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(actor);
                     }
 
                     if (!m_parentGroup.m_dupeInProgress)
@@ -890,6 +909,7 @@ namespace OpenSim.Region.Framework.Scenes
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void setRotationOffset(Quaternion q)
         {
             m_rotationOffset = q;
@@ -897,21 +917,22 @@ namespace OpenSim.Region.Framework.Scenes
 
         public Quaternion RotationOffset
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                // We don't want the physics engine mucking up the rotations in a linkset
-                PhysicsActor actor = PhysActor;
                 // If this is a root of a linkset, the real rotation is what the physics engine thinks.
                 // If not a root prim, the offset rotation is computed by SOG and is relative to the root.
-                if (_parentID == 0 && (Shape.PCode != 9 || Shape.State == 0) && actor != null)
+                PhysicsActor actor = PhysActor;
+                if (actor != null && _parentID == 0 && (Shape.PCode != 9 || Shape.State == 0))
+                { 
                     m_rotationOffset = actor.Orientation;
-
+                }
                 return m_rotationOffset;
             }
 
             set
             {
-//                StoreUndoState();
+                //StoreUndoState();
                 m_rotationOffset = value;
                 m_rotationOffset.Normalize();
 
@@ -933,10 +954,6 @@ namespace OpenSim.Region.Framework.Scenes
                             actor.Orientation = resultingrotation;
                             //m_log.Info("[PART]: RO2:" + actor.Orientation.ToString());
                         }
-
-                        if (ParentGroup != null && ParentGroup.Scene != null && ParentGroup.Scene.PhysicsScene != null)
-                            ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(actor);
-                        //}
                     }
                     catch (Exception ex)
                     {
@@ -971,23 +988,20 @@ namespace OpenSim.Region.Framework.Scenes
                     m_velocity = value;
 
                 PhysicsActor actor = PhysActor;
-                if (actor != null)
-                {
-                    if (actor.IsPhysical)
-                    {
-                        actor.Velocity = m_velocity;
-                        ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(actor);
-                    }
-                }
+                if (actor is not null && actor.IsPhysical)
+                    actor.Velocity = m_velocity;
             }
         }
 
         /// <summary>Update angular velocity and schedule terse update.</summary>
         public void UpdateAngularVelocity(Vector3 avel)
         {
-            AngularVelocity = avel;
-            ScheduleTerseUpdate();
-            ParentGroup.HasGroupChanged = true;
+            if(m_angularVelocity.NotEqual(avel))
+            {
+                AngularVelocity = avel;
+                ScheduleTerseUpdate();
+                ParentGroup.HasGroupChanged = true;
+            }
         }
 
         /// <summary>Get or set angular velocity. Does not schedule update.</summary>
@@ -1048,7 +1062,9 @@ namespace OpenSim.Region.Framework.Scenes
         public osUTF8 osUTF8Description;
         public string Description
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get {return osUTF8Description == null ? string.Empty : osUTF8Description.ToString(); }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { osUTF8Description = string.IsNullOrEmpty(value) ? null : new osUTF8(value, 127);}
         }
 
@@ -1057,34 +1073,50 @@ namespace OpenSim.Region.Framework.Scenes
         /// </value>
         public Color Color
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_color; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { m_color = value; }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int TextColorArgb()
+        {
+            return m_color.ToArgb();
         }
 
         public osUTF8 osUTF8Text;
         public string Text
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return osUTF8Text == null ? string.Empty : osUTF8Text.ToString(); }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { osUTF8Text = string.IsNullOrEmpty(value) ? null : new osUTF8(value, 254); }
         }
 
         public osUTF8 osUTF8SitName;
         public string SitName
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return osUTF8SitName == null ? string.Empty : osUTF8SitName.ToString(); }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { osUTF8SitName = string.IsNullOrEmpty(value) ? null : new osUTF8(value, 36); }
         }
 
         public osUTF8 osUTF8TouchName;
         public string TouchName
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return osUTF8TouchName == null ? string.Empty : osUTF8TouchName.ToString(); }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { osUTF8TouchName = string.IsNullOrEmpty(value) ? null : new osUTF8(value, 36); }
         }
 
         public int LinkNum
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_linkNum; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
 //                if (ParentGroup != null)
@@ -1101,7 +1133,9 @@ namespace OpenSim.Region.Framework.Scenes
 
         public byte ClickAction
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_clickAction; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
                 m_clickAction = value;
@@ -1110,7 +1144,9 @@ namespace OpenSim.Region.Framework.Scenes
 
         public PrimitiveBaseShape Shape
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_shape; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
                 m_shape = value;
@@ -1122,24 +1158,24 @@ namespace OpenSim.Region.Framework.Scenes
         /// </summary>
         public Vector3 Scale
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_shape.Scale; }
             set
             {
-                if (m_shape != null)
+                if (m_shape is not null)
                 {
                     Vector3 oldscale = m_shape.Scale;
                     m_shape.Scale = value;
-                    if (ParentGroup != null && ((value - oldscale).LengthSquared() >1.0f))
+                    if (ParentGroup is not null && ((value - oldscale).LengthSquared() >1.0f))
                         ParentGroup.InvalidBoundsRadius();
                     PhysicsActor actor = PhysActor;
-                    if (actor != null)
+                    if (actor is not null)
                     {
-                        if (ParentGroup.Scene != null)
+                        if (ParentGroup.Scene is not  null)
                         {
                             if (ParentGroup.Scene.PhysicsScene != null)
                             {
                                 actor.Size = m_shape.Scale;
-                                ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(actor);
                             }
                         }
                     }
@@ -1197,6 +1233,7 @@ namespace OpenSim.Region.Framework.Scenes
         public osUTF8 osUTFMediaUrl;
         public string MediaUrl
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 return osUTFMediaUrl == null ? string.Empty : osUTFMediaUrl.ToString();
@@ -1223,7 +1260,9 @@ namespace OpenSim.Region.Framework.Scenes
 
         public bool CreateSelected
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_createSelected; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
 //                m_log.DebugFormat("[SOP]: Setting CreateSelected to {0} for {1} {2}", value, Name, UUID);
@@ -1238,29 +1277,32 @@ namespace OpenSim.Region.Framework.Scenes
 
         public override Vector3 AbsolutePosition
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                if (_parentID == 0)
-                    return GroupPosition;
-
-                return GroupPosition + (m_offsetPosition * ParentGroup.RootPart.RotationOffset);
+                return _parentID == 0 ? GroupPosition : GroupPosition + m_offsetPosition * ParentGroup.RootPart.RotationOffset;
             }
         }
 
         public SceneObjectGroup ParentGroup
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_parentGroup; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private set { m_parentGroup = value; }
         }
 
         public scriptEvents ScriptEvents
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return AggregatedScriptEvents; }
         }
 
         public Quaternion SitTargetOrientation
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_sitTargetOrientation; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
                 m_sitTargetOrientation = value;
@@ -1270,7 +1312,9 @@ namespace OpenSim.Region.Framework.Scenes
 
         public Vector3 SitTargetPosition
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_sitTargetPosition; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
                 m_sitTargetPosition = value;
@@ -1282,13 +1326,17 @@ namespace OpenSim.Region.Framework.Scenes
         // the mappings more consistant.
         public Vector3 SitTargetPositionLL
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_sitTargetPosition; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { m_sitTargetPosition = value; }
         }
 
         public Quaternion SitTargetOrientationLL
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_sitTargetOrientation; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { m_sitTargetOrientation = value; }
         }
 
@@ -1318,7 +1366,9 @@ namespace OpenSim.Region.Framework.Scenes
         /// </remarks>
         public uint ParentID
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _parentID; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { _parentID = value; }
         }
 
@@ -1354,18 +1404,22 @@ namespace OpenSim.Region.Framework.Scenes
 
         public UUID GroupID
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _groupID; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set { _groupID = value; }
         }
 
         public UUID OwnerID
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _ownerID; }
             set { _ownerID = value; }
         }
 
         public UUID LastOwnerID
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _lastOwnerID; }
             set {
              _lastOwnerID = value; }
@@ -1373,36 +1427,42 @@ namespace OpenSim.Region.Framework.Scenes
 
         public UUID RezzerID
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _rezzerID; }
             set { _rezzerID = value; }
         }
 
         public uint BaseMask
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _baseMask; }
             set { _baseMask = value; }
         }
 
         public uint OwnerMask
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _ownerMask; }
             set { _ownerMask = value; }
         }
 
         public uint GroupMask
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _groupMask; }
             set { _groupMask = value; }
         }
 
         public uint EveryoneMask
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _everyoneMask; }
             set { _everyoneMask = value; }
         }
 
         public uint NextOwnerMask
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return _nextOwnerMask; }
             set { _nextOwnerMask = value; }
         }
@@ -1415,6 +1475,7 @@ namespace OpenSim.Region.Framework.Scenes
         /// </remarks>
         public PrimFlags Flags
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_flags; }
             set
             {
@@ -1468,6 +1529,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public string SitAnimation
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_sitAnimation; }
             set { m_sitAnimation = value; }
         }
@@ -1479,6 +1541,7 @@ namespace OpenSim.Region.Framework.Scenes
         [XmlIgnore]
         public sbyte CollisionSoundType
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 return m_collisionSoundType;
@@ -1500,6 +1563,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public UUID CollisionSound
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_collisionSound; }
             set
             {
@@ -1520,6 +1584,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public float CollisionSoundVolume
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_collisionSoundVolume; }
             set
             {
@@ -1544,14 +1609,24 @@ namespace OpenSim.Region.Framework.Scenes
             }
             set
             {
-                if (ParentGroup != null && ParentGroup.RootPart != null && ParentGroup.RootPart != this)
+                if (ParentGroup != null)
                 {
-                    ParentGroup.RootPart.Buoyancy = value;
-                    return;
+                    if (ParentGroup.RootPart != null && ParentGroup.RootPart != this)
+                    {
+                        ParentGroup.RootPart.Buoyancy = value;
+                        return;
+                    }
+                    if (ParentGroup.IsAttachment)
+                    {
+                        ScenePresence avatar = m_scene.GetScenePresence(ParentGroup.AttachedAvatar);
+                        PhysicsActor pa = avatar?.PhysicsActor;
+                        if (pa != null)
+                            pa.Buoyancy = value;
+                    }
+                    else if (PhysActor != null)
+                        PhysActor.Buoyancy = value;
                 }
                 m_buoyancy = value;
-                if (PhysActor != null)
-                    PhysActor.Buoyancy = value;
             }
         }
 
@@ -1615,25 +1690,23 @@ namespace OpenSim.Region.Framework.Scenes
                         update = true;
                         m_material = (Material)value;
                     }
-
-                    if (m_friction != SOPMaterialData.friction(m_material))
+                    float newfriction = SOPMaterialData.friction(m_material);
+                    if (m_friction != newfriction)
                     {
                         update = true;
-                        m_friction = SOPMaterialData.friction(m_material);
+                        m_friction = newfriction;
                     }
 
-                    if (m_bounce != SOPMaterialData.bounce(m_material))
+                    float newbounce = SOPMaterialData.bounce(m_material);
+                    if (m_bounce != newbounce)
                     {
                         update = true;
-                        m_bounce = SOPMaterialData.bounce(m_material);
+                        m_bounce = newbounce;
                     }
 
                     if (update)
                     {
-                        if (PhysActor != null)
-                        {
-                            PhysActor.SetMaterial((int)value);
-                        }
+                        PhysActor?.SetMaterial((int)value);
                         if(ParentGroup != null)
                         {
                             ParentGroup.HasGroupChanged = true;
@@ -1645,6 +1718,7 @@ namespace OpenSim.Region.Framework.Scenes
         }
 
         // not a propriety to move to methods place later
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private bool HasMesh()
         {
             if (Shape != null && (Shape.SculptType == (byte)SculptType.Mesh))
@@ -1685,7 +1759,7 @@ namespace OpenSim.Region.Framework.Scenes
                 if(PhysicsShapeType == (byte)PhysShapeType.none)
                     return 0;
 
-                float cost = 0.1f;
+                float cost;
                 if (PhysActor != null)
                     cost = PhysActor.PhysicsCost;
                 else
@@ -1702,12 +1776,8 @@ namespace OpenSim.Region.Framework.Scenes
         {
             get
             {
-                float cost;
-                if (PhysActor != null)
-                    cost = PhysActor.StreamCost;
-                else
-                    cost = 1.0f;
-                return 1.0f;
+                //float cost = PhysActor is null ? 1.0f : PhysActor.StreamCost;
+                return 1.0f; // disabled ?
             }
         }
 
@@ -1752,7 +1822,8 @@ namespace OpenSim.Region.Framework.Scenes
                     {
                         if (PhysActor != null)
                         {
-                            ParentGroup.Scene.RemovePhysicalPrim(1);
+                            if(PhysActor.IsPhysical)
+                                ParentGroup.Scene.RemovePhysicalPrim(1);
                             RemoveFromPhysics();
 //                            Stop();
                         }
@@ -1775,13 +1846,13 @@ namespace OpenSim.Region.Framework.Scenes
 
         public float Density // in kg/m^3
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_density; }
             set
             {
-                if (value >=1 && value <= 22587.0)
+                if (value >=1 && value <= 22587.0 && value != m_density)
                 {
                     m_density = value;
-
 
                     if (ParentGroup != null)
                     {
@@ -1798,10 +1869,11 @@ namespace OpenSim.Region.Framework.Scenes
 
         public float GravityModifier
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_gravitymod; }
             set
             {
-                if( value >= -1 && value <=28.0f)
+                if(value >= -1f && value <= 28.0f && value != m_gravitymod)
                 {
                     m_gravitymod = value;
 
@@ -1820,10 +1892,11 @@ namespace OpenSim.Region.Framework.Scenes
 
         public float Friction
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_friction; }
             set
             {
-                if (value >= 0 && value <= 255.0f)
+                if (value >= 0 && value <= 255.0f && value != m_friction)
                 {
                     m_friction = value;
 
@@ -1842,10 +1915,11 @@ namespace OpenSim.Region.Framework.Scenes
 
         public float Restitution
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return m_bounce; }
             set
             {
-                if (value >= 0 && value <= 1.0f)
+                if (value >= 0 && value <= 1.0f && value != m_bounce)
                 {
                     m_bounce = value;
 
@@ -1865,21 +1939,16 @@ namespace OpenSim.Region.Framework.Scenes
 
         #endregion Public Properties with only Get
 
-        private uint ApplyMask(uint val, bool set, uint mask)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint ApplyMask(uint val, bool set, uint mask)
         {
-            if (set)
-            {
-                return val |= mask;
-            }
-            else
-            {
-                return val &= ~mask;
-            }
+            return set ? val |= mask : val &= ~mask;
         }
 
         /// <summary>
         /// Clear all pending updates of parts to clients
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void ClearUpdateSchedule()
         {
             lock(UpdateFlagLock)
@@ -1890,6 +1959,7 @@ namespace OpenSim.Region.Framework.Scenes
         /// Send this part's properties (name, description, inventory serial, base mask, etc.) to a client
         /// </summary>
         /// <param name="client"></param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void SendPropertiesToClient(IClientAPI client)
         {
             client.SendObjectPropertiesReply(this);
@@ -1921,6 +1991,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         #region Public Methods
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void ResetExpire()
         {
             Expires = DateTime.UtcNow + new TimeSpan(600000000);
@@ -1948,9 +2019,10 @@ namespace OpenSim.Region.Framework.Scenes
             m_particleSystem = pSystem.GetBytes();
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void RemoveParticleSystem()
         {
-            m_particleSystem = new byte[0];
+            m_particleSystem = Array.Empty<byte>();
         }
 
         public void AddTextureAnimation(Primitive.TextureAnimation pTexAnim)
@@ -2123,24 +2195,17 @@ namespace OpenSim.Region.Framework.Scenes
             if (_VolumeDetectActive)
                 isPhantom = true;
 
-            if (IsJoint())
+            if ((!isPhantom || isPhysical || _VolumeDetectActive)
+                    && !ParentGroup.IsAttachmentCheckFull()
+                    && (Shape.PathCurve != (byte)Extrusion.Flexible))
             {
-                DoPhysicsPropertyUpdate(isPhysical, true);
+                AddToPhysics(isPhysical, isPhantom, building, isPhysical);
+                UpdatePhysicsSubscribedEvents(); // not sure if appliable here
             }
             else
             {
-                if ((!isPhantom || isPhysical || _VolumeDetectActive)
-                        && !ParentGroup.IsAttachmentCheckFull()
-                        && !(Shape.PathCurve == (byte)Extrusion.Flexible))
-                {
-                    AddToPhysics(isPhysical, isPhantom, building, isPhysical);
-                    UpdatePhysicsSubscribedEvents(); // not sure if appliable here
-                }
-                else
-                {
-                    PhysActor = null; // just to be sure
-                    RemFlag(PrimFlags.CameraDecoupled);
-                }
+                PhysActor = null; // just to be sure
+                RemFlag(PrimFlags.CameraDecoupled);
             }
         }
 
@@ -2208,16 +2273,24 @@ namespace OpenSim.Region.Framework.Scenes
             dupe.LocalId = plocalID;
 
             // This may be wrong...    it might have to be applied in SceneObjectGroup to the object that's being duplicated.
-            if(OwnerID != GroupID)
+            if(OwnerID.NotEqual(GroupID))
                 dupe.LastOwnerID = OwnerID;
             else
                 dupe.LastOwnerID = LastOwnerID; // redundant ?
 
             dupe.RezzerID = RezzerID;
 
-            byte[] extraP = new byte[Shape.ExtraParams.Length];
-            Array.Copy(Shape.ExtraParams, extraP, extraP.Length);
+            byte[] oldextrap = Shape.ExtraParams;
+            byte[] extraP = new byte[oldextrap.Length];
+            Array.Copy(oldextrap, extraP, extraP.Length);
             dupe.Shape.ExtraParams = extraP;
+            if(Shape.RenderMaterials is not null && Shape.RenderMaterials.overrides is not null && 
+                Shape.RenderMaterials.overrides.Length > 0)
+            {
+                dupe.Shape.RenderMaterials ??= new Primitive.RenderMaterials();
+                dupe.Shape.RenderMaterials.overrides = new Primitive.RenderMaterials.RenderMaterialOverrideEntry[Shape.RenderMaterials.overrides.Length];
+                Shape.RenderMaterials.overrides.CopyTo(dupe.Shape.RenderMaterials.overrides,0);
+            }
 
             dupe.m_sittingAvatars = new HashSet<ScenePresence>();
             dupe.SitTargetAvatar = UUID.Zero;
@@ -2241,101 +2314,9 @@ namespace OpenSim.Region.Framework.Scenes
 
             ParentGroup.Scene.EventManager.TriggerOnSceneObjectPartCopy(dupe, this, userExposed);
 
-//            m_log.DebugFormat("[SCENE OBJECT PART]: Clone of {0} {1} finished", Name, UUID);
+            //m_log.DebugFormat("[SCENE OBJECT PART]: Clone of {0} {1} finished", Name, UUID);
 
             return dupe;
-        }
-
-        /// <summary>
-        /// Do a physics property update for a NINJA joint.
-        /// </summary>
-        /// <param name="UsePhysics"></param>
-        /// <param name="isNew"></param>
-        protected void DoPhysicsPropertyUpdateForNinjaJoint(bool UsePhysics, bool isNew)
-        {
-            if (UsePhysics)
-            {
-                // by turning a joint proxy object physical, we cause creation of a joint in the ODE scene.
-                // note that, as a special case, joints have no bodies or geoms in the physics scene, even though they are physical.
-
-                PhysicsJointType jointType;
-                if (IsHingeJoint())
-                {
-                    jointType = PhysicsJointType.Hinge;
-                }
-                else if (IsBallJoint())
-                {
-                    jointType = PhysicsJointType.Ball;
-                }
-                else
-                {
-                    jointType = PhysicsJointType.Ball;
-                }
-
-                List<string> bodyNames = new List<string>();
-                string RawParams = Description;
-                string[] jointParams = RawParams.Split(" ".ToCharArray(), System.StringSplitOptions.RemoveEmptyEntries);
-                string trackedBodyName = null;
-                if (jointParams.Length >= 2)
-                {
-                    for (int iBodyName = 0; iBodyName < 2; iBodyName++)
-                    {
-                        string bodyName = jointParams[iBodyName];
-                        bodyNames.Add(bodyName);
-                        if (bodyName != "NULL")
-                        {
-                            if (trackedBodyName == null)
-                            {
-                                trackedBodyName = bodyName;
-                            }
-                        }
-                    }
-                }
-
-                SceneObjectPart trackedBody = ParentGroup.Scene.GetSceneObjectPart(trackedBodyName); // FIXME: causes a sequential lookup
-                Quaternion localRotation = Quaternion.Identity;
-                if (trackedBody != null)
-                {
-                    localRotation = Quaternion.Inverse(trackedBody.RotationOffset) * this.RotationOffset;
-                }
-                else
-                {
-                    // error, output it below
-                }
-
-                PhysicsJoint joint;
-
-                joint = ParentGroup.Scene.PhysicsScene.RequestJointCreation(Name, jointType,
-                    AbsolutePosition,
-                    this.RotationOffset,
-                    Description,
-                    bodyNames,
-                    trackedBodyName,
-                    localRotation);
-
-                if (trackedBody == null)
-                {
-                    ParentGroup.Scene.jointErrorMessage(joint, "warning: tracked body name not found! joint location will not be updated properly. joint: " + Name);
-                }
-            }
-            else
-            {
-                if (isNew)
-                {
-                    // if the joint proxy is new, and it is not physical, do nothing. There is no joint in ODE to
-                    // delete, and if we try to delete it, due to asynchronous processing, the deletion request
-                    // will get processed later at an indeterminate time, which could cancel a later-arriving
-                    // joint creation request.
-                }
-                else
-                {
-                    // here we turn off the joint object, so remove the joint from the physics scene
-                    ParentGroup.Scene.PhysicsScene.RequestJointDeletion(Name); // FIXME: what if the name changed?
-
-                    // make sure client isn't interpolating the joint proxy object
-                    Stop();
-                }
-            }
         }
 
         /// <summary>
@@ -2352,91 +2333,71 @@ namespace OpenSim.Region.Framework.Scenes
             if (!ParentGroup.Scene.PhysicalPrims && UsePhysics)
                 return;
 
-            if (IsJoint())
-            {
-                DoPhysicsPropertyUpdateForNinjaJoint(UsePhysics, isNew);
-            }
-            else
-            {
-                PhysicsActor pa = PhysActor;
+            PhysicsActor pa = PhysActor;
 
-                if (pa != null)
+            if (pa != null)
+            {
+                if (UsePhysics != pa.IsPhysical)
+                    ClampScale(UsePhysics);
+
+                if (UsePhysics != pa.IsPhysical || isNew)
                 {
-                    if (UsePhysics != pa.IsPhysical)
-                        ClampScale(UsePhysics);
-
-                    if (UsePhysics != pa.IsPhysical || isNew)
+                    if (pa.IsPhysical) // implies UsePhysics==false for this block
                     {
-                        if (pa.IsPhysical) // implies UsePhysics==false for this block
+                        if (!isNew)  // implies UsePhysics==false for this block
                         {
-                            if (!isNew)  // implies UsePhysics==false for this block
+                            ParentGroup.Scene.RemovePhysicalPrim(1);
+
+                            Stop();
+
+                            if (pa.Phantom && !VolumeDetectActive)
                             {
-                                ParentGroup.Scene.RemovePhysicalPrim(1);
-
-                                Stop();
-
-                                if (pa.Phantom && !VolumeDetectActive)
-                                {
-                                    RemoveFromPhysics();
-                                    return;
-                                }
-
-                                pa.IsPhysical = UsePhysics;
-                                pa.OnRequestTerseUpdate -= PhysicsRequestingTerseUpdate;
-                                pa.OnOutOfBounds -= PhysicsOutOfBounds;
-                                pa.delink();
-                                if (ParentGroup.Scene.PhysicsScene.SupportsNINJAJoints)
-                                {
-                                    // destroy all joints connected to this now deactivated body
-                                    ParentGroup.Scene.PhysicsScene.RemoveAllJointsConnectedToActorThreadLocked(pa);
-                                }
+                                RemoveFromPhysics();
+                                return;
                             }
-                        }
 
-                        if (pa.IsPhysical != UsePhysics)
                             pa.IsPhysical = UsePhysics;
-
-                        if (UsePhysics)
-                        {
-                            if (ParentGroup.RootPart.KeyframeMotion != null)
-                                ParentGroup.RootPart.KeyframeMotion.Stop();
-                            ParentGroup.RootPart.KeyframeMotion = null;
-                            ParentGroup.Scene.AddPhysicalPrim(1);
-
-                            PhysActor.OnRequestTerseUpdate += PhysicsRequestingTerseUpdate;
-                            PhysActor.OnOutOfBounds += PhysicsOutOfBounds;
-
-                            if (_parentID != 0 && _parentID != LocalId)
-                            {
-                                PhysicsActor parentPa = ParentGroup.RootPart.PhysActor;
-
-                                if (parentPa != null)
-                                {
-                                    pa.link(parentPa);
-                                }
-                            }
+                            pa.OnRequestTerseUpdate -= PhysicsRequestingTerseUpdate;
+                            pa.OnOutOfBounds -= PhysicsOutOfBounds;
+                            pa.delink();
                         }
                     }
 
-                    bool phan = ((m_flags & PrimFlags.Phantom) != 0);
-                    if (pa.Phantom != phan)
-                        pa.Phantom = phan;
+                    if (pa.IsPhysical != UsePhysics)
+                        pa.IsPhysical = UsePhysics;
 
-// some engines dont' have this check still
-//                    if (VolumeDetectActive != pa.IsVolumeDtc)
+                    if (UsePhysics)
                     {
-                        if (VolumeDetectActive)
-                            pa.SetVolumeDetect(1);
-                        else
-                            pa.SetVolumeDetect(0);
-                    }
+                        ParentGroup.RootPart.KeyframeMotion?.Stop();
+                        ParentGroup.RootPart.KeyframeMotion = null;
+                        ParentGroup.Scene.AddPhysicalPrim(1);
 
-                    // If this part is a sculpt then delay the physics update until we've asynchronously loaded the
-                    // mesh data.
-//                    if (Shape.SculptEntry)
-//                        CheckSculptAndLoad();
-//                    else
-                        ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(pa);
+                        PhysActor.OnRequestTerseUpdate += PhysicsRequestingTerseUpdate;
+                        PhysActor.OnOutOfBounds += PhysicsOutOfBounds;
+
+                        if (_parentID != 0 && _parentID != LocalId)
+                        {
+                            PhysicsActor parentPa = ParentGroup.RootPart.PhysActor;
+
+                            if (parentPa != null)
+                            {
+                                pa.link(parentPa);
+                            }
+                        }
+                    }
+                }
+
+                bool phan = ((m_flags & PrimFlags.Phantom) != 0);
+                if (pa.Phantom != phan)
+                    pa.Phantom = phan;
+
+                // some engines dont' have this check still
+                // if (VolumeDetectActive != pa.IsVolumeDtc)
+                {
+                    if (VolumeDetectActive)
+                        pa.SetVolumeDetect(1);
+                    else
+                        pa.SetVolumeDetect(0);
                 }
             }
         }
@@ -2505,6 +2466,7 @@ namespace OpenSim.Region.Framework.Scenes
             return 0;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public uint GetEffectiveObjectFlags()
         {
             uint eff = (uint)(m_flags | m_localFlags);
@@ -2533,15 +2495,13 @@ namespace OpenSim.Region.Framework.Scenes
 
             lock(InnerPermsLock) // do we really need this?
             {
-                if(Inventory != null)
-                    Inventory.AggregateInnerPerms(ref owner, ref group, ref everyone);
+                Inventory?.AggregateInnerPerms(ref owner, ref group, ref everyone);
             
                 AggregatedInnerOwnerPerms = owner & mask;
                 AggregatedInnerGroupPerms = group & mask;
                 AggregatedInnerEveryonePerms = everyone & mask;
             }
-            if(ParentGroup != null)
-                ParentGroup.InvalidateEffectivePerms();
+            ParentGroup?.InvalidateEffectivePerms();
         }
 
         // same as above but called during group Effective Permission validation
@@ -2557,8 +2517,7 @@ namespace OpenSim.Region.Framework.Scenes
 
             lock(InnerPermsLock) // do we really need this?
             {
-                if(Inventory != null)
-                    Inventory.AggregateInnerPerms(ref owner, ref group, ref everyone);
+                Inventory?.AggregateInnerPerms(ref owner, ref group, ref everyone);
             
                 AggregatedInnerOwnerPerms = owner & mask;
                 AggregatedInnerGroupPerms = group & mask;
@@ -2572,55 +2531,29 @@ namespace OpenSim.Region.Framework.Scenes
             // http://wiki.secondlife.com/wiki/llGetGeometricCenter
             // ignoring tortured prims details since sl also seems to ignore
             // so no real use in doing it on physics
-            if (ParentGroup.IsDeleted)
-                return new Vector3(0, 0, 0);
-
-            return ParentGroup.GetGeometricCenter();
+            return ParentGroup.IsDeleted ? Vector3.Zero : ParentGroup.GetGeometricCenter();
         }
 
         public float GetMass()
         {
             PhysicsActor pa = PhysActor;
-
-            if (pa != null)
-                return pa.Mass;
-            else
-                return 0;
+            return pa is null ? 0 : pa.Mass;
         }
 
         public Vector3 GetCenterOfMass()
         {
             if (ParentGroup.RootPart == this)
-            {
-                if (ParentGroup.IsDeleted)
-                    return AbsolutePosition;
-                return ParentGroup.GetCenterOfMass();
-            }
+                return ParentGroup.IsDeleted ? AbsolutePosition : ParentGroup.GetCenterOfMass();
 
             PhysicsActor pa = PhysActor;
-
-            if (pa != null)
-            {
-                Vector3 tmp = pa.CenterOfMass;
-                return tmp;
-            }
-            else
-                return AbsolutePosition;
+            return (pa is null) ? AbsolutePosition : pa.CenterOfMass;
         }
 
         public Vector3 GetPartCenterOfMass()
         {
             PhysicsActor pa = PhysActor;
-
-            if (pa != null)
-            {
-                Vector3 tmp = pa.CenterOfMass;
-                return tmp;
-            }
-            else
-                return AbsolutePosition;
+            return pa is null ? AbsolutePosition : pa.CenterOfMass;
         }
-
 
         public Vector3 GetForce()
         {
@@ -2634,29 +2567,26 @@ namespace OpenSim.Region.Framework.Scenes
         /// Remember, the Group Position simply gives the position of the group itself
         /// </remarks>
         /// <returns>A Linked Child Prim objects position in world</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+
         public Vector3 GetWorldPosition()
         {
-            if (_parentID == 0)
-                return GroupPosition;
-
             // If a child SOP, my position is relative to the root SOP so take
             //    my info and add the root's position and rotation to
             //    get my world position.
-            return ParentGroup.AbsolutePosition + OffsetPosition * ParentGroup.RootPart.RotationOffset;
+            return _parentID == 0 ? GroupPosition : ParentGroup.AbsolutePosition + OffsetPosition * ParentGroup.RootPart.RotationOffset;
         }
 
         /// <summary>
         /// Gets the rotation of this prim offset by the group rotation
         /// </summary>
         /// <returns></returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Quaternion GetWorldRotation()
         {
-            if (_parentID == 0)
-                return RotationOffset;
-
             // A child SOP's rotation is relative to the root SOP's rotation.
             // Combine them to get my absolute rotation.
-            return ParentGroup.RootPart.RotationOffset * RotationOffset;
+            return _parentID == 0 ? RotationOffset : ParentGroup.RootPart.RotationOffset * RotationOffset;
         }
 
         /// <summary>
@@ -2717,32 +2647,29 @@ namespace OpenSim.Region.Framework.Scenes
 
         public bool CollisionFilteredOut(UUID objectID, string objectName)
         {
-            switch(m_CollisionFilterType)
+            return m_CollisionFilterType switch
             {
-                case 0: // not set
-                    return false;
-                case -1: // disable all
-                    return true;
-
-                case 1: // false by name
-                    return m_CollisionFilterString.Equals(objectName, StringComparison.InvariantCultureIgnoreCase);
-                case 2: // false by id 
-                    return m_CollisionFilterString.Equals(objectID.ToString(), StringComparison.InvariantCultureIgnoreCase);
-                case 3: // false by name and id 
-                    return m_CollisionFilterString.Equals(objectName + objectID.ToString(), StringComparison.InvariantCultureIgnoreCase);
-                case 11: // true by name
-                    return !m_CollisionFilterString.Equals(objectName, StringComparison.InvariantCultureIgnoreCase);
-                case 12: // true by id
-                    return !m_CollisionFilterString.Equals(objectID.ToString(), StringComparison.InvariantCultureIgnoreCase);
-                case 13: // true by name and id
-                    return !m_CollisionFilterString.Equals(objectName + objectID.ToString(), StringComparison.InvariantCultureIgnoreCase);
-
-                default:
-                    return false;
-            }
+                // not set
+                0 => false,
+                // disable all
+                -1 => true,
+                // false by name
+                1 => m_CollisionFilterString.Equals(objectName, StringComparison.InvariantCultureIgnoreCase),
+                // false by id 
+                2 => m_CollisionFilterString.Equals(objectID.ToString(), StringComparison.InvariantCultureIgnoreCase),
+                // false by name and id 
+                3 => m_CollisionFilterString.Equals(objectName + objectID.ToString(), StringComparison.InvariantCultureIgnoreCase),
+                // true by name
+                11 => !m_CollisionFilterString.Equals(objectName, StringComparison.InvariantCultureIgnoreCase),
+                // true by id
+                12 => !m_CollisionFilterString.Equals(objectID.ToString(), StringComparison.InvariantCultureIgnoreCase),
+                // true by name and id
+                13 => !m_CollisionFilterString.Equals(objectName + objectID.ToString(), StringComparison.InvariantCultureIgnoreCase),
+                _ => false,
+            };
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private DetectedObject CreateDetObject(SceneObjectPart obj)
         {
             return new DetectedObject()
@@ -2759,7 +2686,7 @@ namespace OpenSim.Region.Framework.Scenes
             };
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private DetectedObject CreateDetObject(ScenePresence av)
         {
             DetectedObject detobj = new DetectedObject()
@@ -2781,7 +2708,7 @@ namespace OpenSim.Region.Framework.Scenes
             return detobj;
         }
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private DetectedObject CreateDetObjectForGround()
         {
             return new DetectedObject()
@@ -3032,18 +2959,18 @@ namespace OpenSim.Region.Framework.Scenes
             if (soundID.IsZero())
                 return;
 
+            int now = Util.EnvironmentTickCount();
+            if (Util.EnvironmentTickCountSubtract(now, LastColSoundSentTime) < 200)
+                return;
+
             ISoundModule soundModule = ParentGroup.Scene.RequestModuleInterface<ISoundModule>();
             if (soundModule == null)
                 return;
 
             if (volume > 1)
                 volume = 1;
-            if (volume < 0)
+            else if (volume < 0)
                 volume = 0;
-
-            int now = Util.EnvironmentTickCount();
-            if(Util.EnvironmentTickCountSubtract(now, LastColSoundSentTime) < 200)
-                return;
 
             LastColSoundSentTime = now;
 
@@ -3052,7 +2979,7 @@ namespace OpenSim.Region.Framework.Scenes
             UUID parentID = ParentGroup.UUID;
             ulong regionHandle = ParentGroup.Scene.RegionInfo.RegionHandle;
 
-            soundModule.TriggerSound(soundID, ownerID, objectID, parentID, volume, position, regionHandle);
+            soundModule.TriggerCollisionSound(soundID, ownerID, objectID, parentID, volume, position, regionHandle);
         }
 
         public void PhysicsOutOfBounds(Vector3 pos)
@@ -3086,16 +3013,10 @@ namespace OpenSim.Region.Framework.Scenes
             ScheduleTerseUpdate();
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void RemFlag(PrimFlags flag)
         {
-            // PrimFlags prevflag = Flags;
-            if ((m_flags & flag) != 0)
-            {
-                //m_log.Debug("Removing flag: " + ((PrimFlags)flag).ToString());
-                m_flags &= ~flag;
-            }
-            //m_log.Debug("prev: " + prevflag.ToString() + " curr: " + Flags.ToString());
-            //ScheduleFullUpdate();
+            m_flags &= ~flag;
         }
 
         public void RemoveScriptEvents(UUID scriptid)
@@ -3106,16 +3027,21 @@ namespace OpenSim.Region.Framework.Scenes
                 {
                     if((ev & (scriptEvents.anyTarget)) != 0 && ParentGroup != null)
                             ParentGroup.RemoveScriptTargets(scriptid);
+                    if ((AggregatedScriptEvents & scriptEvents.email) != 0)
+                    {
+                        IEmailModule scriptEmail = ParentGroup.Scene.RequestModuleInterface<IEmailModule>();
+                        scriptEmail?.RemovePartMailBox(UUID);
+                    }
                     m_scriptEvents.Remove(scriptid);
                     aggregateScriptEvents();
                 }
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void RemoveScriptTargets(UUID scriptid)
         {
-            if(ParentGroup != null)
-                ParentGroup.RemoveScriptTargets(scriptid);
+            ParentGroup?.RemoveScriptTargets(scriptid);
         }
 
         /// <summary>
@@ -3350,11 +3276,14 @@ namespace OpenSim.Region.Framework.Scenes
 
         public void ScheduleUpdate(PrimUpdateFlags update)
         {
-            if (ParentGroup == null || ParentGroup.IsDeleted || ParentGroup.Scene == null)
+            if (ParentGroup is null || ParentGroup.IsDeleted)
                 return;
 
-            if (Animations == null)
+            if (Animations is null)
                 update &= ~PrimUpdateFlags.Animations;
+            if (Shape is null || Shape.RenderMaterials is null)
+                update &= ~PrimUpdateFlags.MaterialOvr;
+
             if (update == PrimUpdateFlags.None)
                 return;
 
@@ -3364,12 +3293,14 @@ namespace OpenSim.Region.Framework.Scenes
             if (ParentGroup.Scene.GetNumberOfClients() == 0)
                 return;
 
-            bool isfull = false;
+            bool isfull;
             if (ParentGroup.IsAttachment)
             {
                 update |= PrimUpdateFlags.FullUpdate;
                 isfull = true;
             }
+            else
+                isfull = (update & PrimUpdateFlags.FullUpdate) == PrimUpdateFlags.FullUpdate;
 
             lock (UpdateFlagLock)
                 UpdateFlag |= update;
@@ -3379,6 +3310,7 @@ namespace OpenSim.Region.Framework.Scenes
             ParentGroup.Scene.EventManager.TriggerSceneObjectPartUpdated(this, isfull);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void ScriptSetPhysicsStatus(bool UsePhysics)
         {
             ParentGroup.ScriptSetPhysicsStatus(UsePhysics);
@@ -3396,8 +3328,7 @@ namespace OpenSim.Region.Framework.Scenes
             if (ParentGroup.IsAttachment)
             {
                 ScenePresence sp = ParentGroup.Scene.GetScenePresence(ParentGroup.AttachedAvatar);
-                if (sp != null)
-                    sp.SendAttachmentUpdate(this, PrimUpdateFlags.FullUpdate);
+                sp?.SendAttachmentUpdate(this, PrimUpdateFlags.FullUpdate);
             }
             else
             {
@@ -3413,8 +3344,7 @@ namespace OpenSim.Region.Framework.Scenes
             if (ParentGroup.IsAttachment)
             {
                 ScenePresence sp = ParentGroup.Scene.GetScenePresence(ParentGroup.AttachedAvatar);
-                if (sp != null)
-                    sp.SendAttachmentUpdate(this, update);
+                sp?.SendAttachmentUpdate(this, update);
             }
             else
             {
@@ -3470,8 +3400,7 @@ namespace OpenSim.Region.Framework.Scenes
             if (ParentGroup.IsAttachment)
             {
                 ScenePresence sp = ParentGroup.Scene.GetScenePresence(ParentGroup.AttachedAvatar);
-                if (sp != null)
-                    sp.SendAttachmentUpdate(this, PrimUpdateFlags.FullUpdate);
+                sp?.SendAttachmentUpdate(this, PrimUpdateFlags.FullUpdate);
             }
             else
             {
@@ -3488,7 +3417,7 @@ namespace OpenSim.Region.Framework.Scenes
         private const float POSITION_TOLERANCE = 0.05f; // I don't like this, but I suppose it's necessary
         private const double TIME_MS_TOLERANCE = 250.0; //llSetPos has a 200ms delay. This should NOT be 3 seconds.
 
-        private Vector3 ClampVectorForTerseUpdate(Vector3 v, float max)
+        private static Vector3 ClampVectorForTerseUpdate(Vector3 v, float max)
         {
             float a, b;
 
@@ -3543,10 +3472,10 @@ namespace OpenSim.Region.Framework.Scenes
                         {
                             if (!AbsolutePosition.ApproxEquals(m_lastPosition, POSITION_TOLERANCE))
                                 break;
-                            if (    Math.Abs(m_lastVelocity.X) > 1e-4 ||
-                                    Math.Abs(m_lastVelocity.Y) > 1e-4 ||
-                                    Math.Abs(m_lastVelocity.Z) > 1e-4
-                                    )
+                            if (Math.Abs(m_lastVelocity.X) > 1e-4 ||
+                                Math.Abs(m_lastVelocity.Y) > 1e-4 ||
+                                Math.Abs(m_lastVelocity.Z) > 1e-4
+                                )
                             break;
                         }
 
@@ -3555,11 +3484,11 @@ namespace OpenSim.Region.Framework.Scenes
                         if (!angvel.ApproxEquals(tmp, ANGVELOCITY_TOLERANCE))
                             break;
 
-                        if (    Math.Abs(AngularVelocity.X) < 1e-4 && 
-                                Math.Abs(AngularVelocity.Y) < 1e-4 &&
-                                Math.Abs(AngularVelocity.Z) < 1e-4 &&
-                                !RotationOffset.ApproxEquals(m_lastRotation, ROTATION_TOLERANCE)
-                                )
+                        if (Math.Abs(AngularVelocity.X) < 1e-4 && 
+                            Math.Abs(AngularVelocity.Y) < 1e-4 &&
+                            Math.Abs(AngularVelocity.Z) < 1e-4 &&
+                            !RotationOffset.ApproxEquals(m_lastRotation, ROTATION_TOLERANCE)
+                            )
                             break;
 
                         return;
@@ -3633,10 +3562,7 @@ namespace OpenSim.Region.Framework.Scenes
             if (ParentGroup.IsAttachment)
             {
                 ScenePresence sp = ParentGroup.Scene.GetScenePresence(ParentGroup.AttachedAvatar);
-                if (sp != null)
-                {
-                    sp.SendAttachmentUpdate(this, PrimUpdateFlags.TerseUpdate);
-                }
+                sp?.SendAttachmentUpdate(this, PrimUpdateFlags.TerseUpdate);
             }
             else
             {
@@ -3650,18 +3576,9 @@ namespace OpenSim.Region.Framework.Scenes
         public void SetAxisRotation(int axis, int rotate)
         {
             ParentGroup.SetAxisRotation(axis, rotate);
-
-            //Cannot use ScriptBaseClass constants as no referance to it currently.
-            if ((axis & (int)SceneObjectGroup.axisSelect.STATUS_ROTATE_X) != 0)
-                STATUS_ROTATE_X = rotate;
-
-            if ((axis & (int)SceneObjectGroup.axisSelect.STATUS_ROTATE_Y) != 0)
-                STATUS_ROTATE_Y = rotate;
-
-            if ((axis & (int)SceneObjectGroup.axisSelect.STATUS_ROTATE_Z) != 0)
-                STATUS_ROTATE_Z = rotate;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void SetBuoyancy(float fvalue)
         {
             Buoyancy = fvalue;
@@ -3690,6 +3607,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public PhysicsInertiaData PhysicsInertia
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 return m_physicsInertia;
@@ -3702,6 +3620,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public SOPVehicle VehicleParams
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
                 return m_vehicleParams;
@@ -3715,12 +3634,10 @@ namespace OpenSim.Region.Framework.Scenes
 
         public int VehicleType
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                if (m_vehicleParams == null)
-                    return (int)Vehicle.TYPE_NONE;
-                else
-                    return (int)m_vehicleParams.Type;
+                return m_vehicleParams == null ? (int)Vehicle.TYPE_NONE : (int)m_vehicleParams.Type;
             }
             set
             {
@@ -3805,11 +3722,11 @@ namespace OpenSim.Region.Framework.Scenes
         /// <param name="face"></param>
         /// <param name="color"></param>
         /// <param name="alpha"></param>
-        public void SetFaceColorAlpha(int face, Vector3 color, double ?alpha)
+        public void SetFaceColorAlpha(int face, Vector3 color, float ?alpha)
         {
-            Vector3 clippedColor = Util.Clip(color, 0.0f, 1.0f);
+            Vector3 clippedColor = Vector3.Clamp(color, 0.0f, 1.0f);
             float clippedAlpha = alpha.HasValue ?
-                Util.Clip((float)alpha.Value, 0.0f, 1.0f) : 0;
+                Utils.Clamp(alpha.Value, 0.0f, 1.0f) : 0;
 
             // The only way to get a deep copy/ If we don't do this, we can
             // never detect color changes further down.
@@ -4083,13 +4000,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public void SetPhysicsAxisRotation()
         {
-            PhysicsActor pa = PhysActor;
-
-            if (pa != null)
-            {
-                pa.LockAngularMotion(RotationAxisLocks);
-                ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(pa);
-            }
+            PhysActor?.LockAngularMotion(RotationAxisLocks);
         }
 
         /// <summary>
@@ -4146,16 +4057,16 @@ namespace OpenSim.Region.Framework.Scenes
         /// Set the text displayed for this part.
         /// </summary>
         /// <param name="text"></param>
-        /// <param name="color"></param>
-        /// <param name="alpha"></param>
-        public void SetText(string text, Vector3 color, double alpha)
+        /// <param name="newcolor"></param>
+        /// <param name="newalpha"></param>
+        public void SetText(string text, Vector3 newcolor, double newalpha)
         {
             Color oldcolor = Color;
 
-            Color = Color.FromArgb((int) (alpha * 0xff),
-                                   (int) (color.X * 0xff),
-                                   (int) (color.Y * 0xff),
-                                   (int) (color.Z * 0xff));
+            Color = Color.FromArgb((int) (newalpha * 0xff),
+                                   (int) (newcolor.X * 0xff),
+                                   (int) (newcolor.Y * 0xff),
+                                   (int) (newcolor.Z * 0xff));
             osUTF8 old = osUTF8Text;
             if(string.IsNullOrEmpty(text))
             {
@@ -4181,8 +4092,7 @@ namespace OpenSim.Region.Framework.Scenes
         {
             lock (m_UndoLock)
             {
-                if (m_UndoRedo == null)
-                    m_UndoRedo = new UndoRedoState(5);
+                m_UndoRedo ??= new UndoRedoState(5);
 
                 if (!Undoing && !IgnoreUndoUpdate && ParentGroup != null) // just to read better  - undo is in progress, or suspended
                 {
@@ -4264,9 +4174,9 @@ namespace OpenSim.Region.Framework.Scenes
             AAfacenormals[4] = new Vector3(0, 0, 1);
             AAfacenormals[5] = new Vector3(0, 0, -1);
 
-            Vector3 AmBa = new Vector3(0, 0, 0); // Vertex A - Vertex B
-            Vector3 AmBb = new Vector3(0, 0, 0); // Vertex B - Vertex C
-            Vector3 cross = new Vector3();
+            Vector3 AmBa; // Vertex A - Vertex B
+            Vector3 AmBb; // Vertex B - Vertex C
+            Vector3 cross;
 
             Vector3 pos = GetWorldPosition();
             Quaternion rot = GetWorldRotation();
@@ -4280,15 +4190,15 @@ namespace OpenSim.Region.Framework.Scenes
             // it's different for each vertex because we've got to rotate it
             // to get the world position of the vertex to produce the Oriented Bounding Box
 
-            Vector3 tScale = Vector3.Zero;
-
-            Vector3 AXscale = new Vector3(m_shape.Scale.X * 0.5f, m_shape.Scale.Y * 0.5f, m_shape.Scale.Z * 0.5f);
+            Vector3 tScale;
+            Vector3 AXscale = m_shape.Scale;
+            AXscale *= 0.5f;
 
             //Vector3 pScale = (AXscale) - (AXrot.Inverse() * (AXscale));
             //Vector3 nScale = (AXscale * -1) - (AXrot.Inverse() * (AXscale * -1));
 
             // rScale is the rotated offset to find a vertex based on the scale and the world rotation.
-            Vector3 rScale = new Vector3();
+            Vector3 rScale;
 
             // Get Vertexes for Faces Stick them into ABCD for each Face
             // Form: Face<vertex>[face] that corresponds to the below diagram
@@ -4445,10 +4355,10 @@ namespace OpenSim.Region.Framework.Scenes
                 distance = 1024
             };
 
-            float c = 0;
-            float a = 0;
-            float d = 0;
-            Vector3 q = new Vector3();
+            float c;
+            float a;
+            float d;
+            Vector3 q;
 
             #region OBB Version 2 Experiment
             //float fmin = 999999;
@@ -4507,8 +4417,8 @@ namespace OpenSim.Region.Framework.Scenes
             // Loop over faces (6 of them)
             for (int i = 0; i < 6; i++)
             {
-                AmBa = FaceA[i] - FaceB[i];
-                AmBb = FaceB[i] - FaceC[i];
+                //AmBa = FaceA[i] - FaceB[i];
+                //AmBb = FaceB[i] - FaceC[i];
                 d = Vector3.Dot(normals[i], FaceB[i]);
 
                 //if (faceCenters)
@@ -4590,12 +4500,14 @@ namespace OpenSim.Region.Framework.Scenes
             SceneObjectSerializer.SOPToXml2(xmlWriter, this, new Dictionary<string, object>());
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void TriggerScriptChangedEvent(Changed val, object data = null)
         {
             //if (ParentGroup != null && ParentGroup.Scene != null && (ScriptEvents & scriptEvents.changed) != 0)
             if ((ScriptEvents & scriptEvents.changed) != 0)
                 ParentGroup.Scene.EventManager.TriggerOnScriptChangedEvent(LocalId, (uint)val, data);
         }
+
 
         public void TrimPermissions()
         {
@@ -4620,10 +4532,7 @@ namespace OpenSim.Region.Framework.Scenes
         public void UpdateGroupPosition(Vector3 newPos)
         {
             Vector3 oldPos = GroupPosition;
-
-            if ((newPos.X != oldPos.X) ||
-                (newPos.Y != oldPos.Y) ||
-                (newPos.Z != oldPos.Z))
+            if (oldPos.NotEqual(newPos))
             {
                 GroupPosition = newPos;
                 ScheduleTerseUpdate();
@@ -4637,10 +4546,7 @@ namespace OpenSim.Region.Framework.Scenes
         public void UpdateOffSet(Vector3 newPos)
         {
             Vector3 oldPos = OffsetPosition;
-
-            if ((newPos.X != oldPos.X) ||
-                (newPos.Y != oldPos.Y) ||
-                (newPos.Z != oldPos.Z))
+            if (oldPos.NotEqual(newPos))
             {
                 if (ParentGroup.RootPart.GetStatusSandbox())
                 {
@@ -4669,19 +4575,15 @@ namespace OpenSim.Region.Framework.Scenes
         /// <param name="addRemTF"></param>
         public void UpdatePermissions(UUID AgentID, byte field, uint localID, uint mask, byte addRemTF)
         {
-            bool set = addRemTF == 1;
             bool god = ParentGroup.Scene.Permissions.IsGod(AgentID);
 
-            uint baseMask = BaseMask;
-            if (god)
-                baseMask = 0x7ffffff0;
-
-            bool canChange = (AgentID == OwnerID) || god;
-            if(!canChange)
-                canChange = ParentGroup.Scene.Permissions.CanEditObjectPermissions(ParentGroup, AgentID);
+            bool canChange = god || AgentID.Equals(OwnerID) ||
+                        ParentGroup.Scene.Permissions.CanEditObjectPermissions(ParentGroup, AgentID);
 
             if (canChange)
             {
+                bool set = addRemTF == 1;
+                uint baseMask = god ? 0x7ffffff0 : BaseMask;
                 switch (field)
                 {
                     case 1:
@@ -4693,12 +4595,10 @@ namespace OpenSim.Region.Framework.Scenes
 
                         break;
                     case 2:
-                        OwnerMask = ApplyMask(OwnerMask, set, mask) &
-                                baseMask;
+                        OwnerMask = ApplyMask(OwnerMask, set, mask) & baseMask;
                         break;
                     case 4:
-                        GroupMask = ApplyMask(GroupMask, set, mask) &
-                                baseMask;
+                        GroupMask = ApplyMask(GroupMask, set, mask) & baseMask;
                         break;
                     case 8:
                         // Trying to set export permissions - extra checks
@@ -4750,53 +4650,6 @@ namespace OpenSim.Region.Framework.Scenes
             if (OwnerMask != prevOwnerMask || GroupMask != prevGroupMask ||
                     EveryoneMask != prevEveryoneMask || NextOwnerMask != prevNextOwnerMask)
                 SendFullUpdateToAllClients();
-        }
-
-        public bool IsHingeJoint()
-        {
-            // For now, we use the NINJA naming scheme for identifying joints.
-            // In the future, we can support other joint specification schemes such as a
-            // custom checkbox in the viewer GUI.
-            if (ParentGroup.Scene != null && ParentGroup.Scene.PhysicsScene.SupportsNINJAJoints)
-            {
-                string hingeString = "hingejoint";
-                return (Name.Length >= hingeString.Length && Name.Substring(0, hingeString.Length) == hingeString);
-            }
-            else
-            {
-                return false;
-            }
-        }
-
-        public bool IsBallJoint()
-        {
-            // For now, we use the NINJA naming scheme for identifying joints.
-            // In the future, we can support other joint specification schemes such as a
-            // custom checkbox in the viewer GUI.
-            if (ParentGroup.Scene != null && ParentGroup.Scene.PhysicsScene.SupportsNINJAJoints)
-            {
-                string ballString = "balljoint";
-                return (Name.Length >= ballString.Length && Name.Substring(0, ballString.Length) == ballString);
-            }
-            else
-            {
-                return false;
-            }
-        }
-
-        public bool IsJoint()
-        {
-            // For now, we use the NINJA naming scheme for identifying joints.
-            // In the future, we can support other joint specification schemes such as a
-            // custom checkbox in the viewer GUI.
-            if (ParentGroup.Scene != null && ParentGroup.Scene.PhysicsScene != null && ParentGroup.Scene.PhysicsScene.SupportsNINJAJoints)
-            {
-                return IsHingeJoint() || IsBallJoint();
-            }
-            else
-            {
-                return false;
-            }
         }
 
         public void UpdateExtraPhysics(ExtraPhysicsData physdata)
@@ -4877,7 +4730,7 @@ namespace OpenSim.Region.Framework.Scenes
                 Stop();
                 if (pa != null)
                 {
-                    if(wasUsingPhysics)
+                    if(wasUsingPhysics && ParentGroup.Scene.PhysicalPrims)
                         ParentGroup.Scene.RemovePhysicalPrim(1);
                     RemoveFromPhysics();
                 }
@@ -4904,8 +4757,8 @@ namespace OpenSim.Region.Framework.Scenes
                         DoPhysicsPropertyUpdate(UsePhysics, false); // Update physical status.
 
                         if(UsePhysics && !SetPhantom &&  m_localId == ParentGroup.RootPart.LocalId &&
-                            m_vehicleParams != null && m_vehicleParams.CameraDecoupled)
-                        AddFlag(PrimFlags.CameraDecoupled);
+                                m_vehicleParams != null && m_vehicleParams.CameraDecoupled)
+                            AddFlag(PrimFlags.CameraDecoupled);
                         else
                             RemFlag(PrimFlags.CameraDecoupled);
 
@@ -4939,11 +4792,18 @@ namespace OpenSim.Region.Framework.Scenes
         private void AddToPhysics(bool isPhysical, bool isPhantom, bool building, bool applyDynamics)
         {
             if (ParentGroup.Scene != null)
+            {
+                if(!ParentGroup.Scene.PhysicalPrims)
+                {
+                    isPhysical = false;
+                    applyDynamics = false;
+                }
                 ClampScale(isPhysical);
+            }
 
             PhysicsActor pa;
             Vector3 velocity = Velocity;
-            Vector3 rotationalVelocity = AngularVelocity; ;
+            Vector3 rotationalVelocity = AngularVelocity;
 
             try
             {
@@ -4966,7 +4826,7 @@ namespace OpenSim.Region.Framework.Scenes
 
             if (pa != null)
             {
-                pa.SOPName = this.Name; // save object into the PhysActor so ODE internals know the joint/body info
+                pa.SOPName = Name;
                 pa.SetMaterial(Material);
 
                 pa.Density = Density;
@@ -5006,8 +4866,7 @@ namespace OpenSim.Region.Framework.Scenes
 
                 if (isPhysical)
                 {
-                    if (ParentGroup.RootPart.KeyframeMotion != null)
-                        ParentGroup.RootPart.KeyframeMotion.Stop();
+                    ParentGroup.RootPart.KeyframeMotion?.Stop();
                     ParentGroup.RootPart.KeyframeMotion = null;
                     ParentGroup.Scene.AddPhysicalPrim(1);
 
@@ -5038,11 +4897,6 @@ namespace OpenSim.Region.Framework.Scenes
                         pa.Torque = Torque;
                     }
                 }
-
-//                if (Shape.SculptEntry)
-//                    CheckSculptAndLoad();
-//                else
-                    ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(pa);
 
                 if (!building)
                     pa.Building = false;
@@ -5083,11 +4937,10 @@ namespace OpenSim.Region.Framework.Scenes
         /// <param name="rot"></param>
         public void UpdateRotation(Quaternion rot)
         {
-            if (rot != RotationOffset)
+            if (rot.NotEqual(RotationOffset))
             {
                 RotationOffset = rot;
-
-                if (ParentGroup != null)
+                if (ParentGroup is not null)
                 {
                     ParentGroup.HasGroupChanged = true;
                     ScheduleTerseUpdate();
@@ -5121,12 +4974,8 @@ namespace OpenSim.Region.Framework.Scenes
             m_shape.PathTwistBegin = shapeBlock.PathTwistBegin;
 
             PhysicsActor pa = PhysActor;
-
-            if (pa != null)
-            {
+            if (pa is not null)
                 pa.Shape = m_shape;
-                ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(pa);
-            }
 
             // This is what makes vehicle trailers work
             // A script in a child prim re-issues
@@ -5145,11 +4994,8 @@ namespace OpenSim.Region.Framework.Scenes
         public void UpdateSlice(float begin, float end)
         {
             if (end < begin)
-            {
-                float temp = begin;
-                begin = end;
-                end = temp;
-            }
+                (end, begin) = (begin, end);
+
             end = Math.Min(1f, Math.Max(0f, end));
             begin = Math.Min(Math.Min(1f, Math.Max(0f, begin)), end - 0.02f);
             if (begin < 0.02f && end < 0.02f)
@@ -5158,8 +5004,8 @@ namespace OpenSim.Region.Framework.Scenes
                 end = 0.02f;
             }
 
-            ushort uBegin = (ushort)(50000.0 * begin);
-            ushort uEnd = (ushort)(50000.0 * (1f - end));
+            ushort uBegin = (ushort)(50000.0f * begin);
+            ushort uEnd = (ushort)(50000.0f * (1f - end));
             bool updatePossiblyNeeded = false;
             PrimType primType = GetPrimType();
             if (primType == PrimType.SPHERE || primType == PrimType.TORUS || primType == PrimType.TUBE || primType == PrimType.RING)
@@ -5185,7 +5031,6 @@ namespace OpenSim.Region.Framework.Scenes
             if (updatePossiblyNeeded && PhysActor != null)
             {
                 PhysActor.Shape = m_shape;
-                ParentGroup.Scene.PhysicsScene.AddPhysicsActorTaint(PhysActor);
             }
             if (updatePossiblyNeeded)
             {
@@ -5237,7 +5082,7 @@ namespace OpenSim.Region.Framework.Scenes
                 if (newTex.FaceTextures[i] != null)
                     newFace = newTex.FaceTextures[i];
 
-                if (oldFace.TextureID != newFace.TextureID)
+                if (oldFace.TextureID.NotEqual(newFace.TextureID))
                     changeFlags |= Changed.TEXTURE;
 
                 Color4 oldRGBA = oldFace.RGBA;
@@ -5384,7 +5229,13 @@ namespace OpenSim.Region.Framework.Scenes
 
             m_localFlags = (PrimFlags)objectflagupdate;
 
-            if (ParentGroup != null && ParentGroup.RootPart == this)
+            if ((AggregatedScriptEvents & scriptEvents.email) != 0)
+            {
+                IEmailModule imm = ParentGroup.Scene.RequestModuleInterface<IEmailModule>();
+                imm?.AddPartMailBox(UUID);
+            }
+
+            if (ParentGroup.RootPart == this)
             {
                 ParentGroup.aggregateScriptEvents();
             }
@@ -5429,7 +5280,7 @@ namespace OpenSim.Region.Framework.Scenes
 
         public override string ToString()
         {
-            return String.Format("{0} {1} (parent {2}))", Name, UUID, ParentGroup);
+            return $"{Name} {UUID} (parent {ParentGroup}))";
         }
 
         #endregion Public Methods
@@ -5473,7 +5324,8 @@ namespace OpenSim.Region.Framework.Scenes
             ParentGroup.Scene.StatsReporter.AddObjectUpdates(1);
         }
 
-        public void AddScriptLPS(int count)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void AddScriptLPS(int count)
         {
             //legacy, do nothing
             //ParentGroup.AddScriptLPS(count);
@@ -5516,9 +5368,9 @@ namespace OpenSim.Region.Framework.Scenes
                 GroupMask = 0; // DO NOT propagate here
             }
 
-            if (OwnerID != item.Owner)
+            if (OwnerID.NotEqual(item.Owner))
             {
-                if(OwnerID != GroupID)
+                if(OwnerID.NotEqual(GroupID))
                     LastOwnerID = OwnerID;
                 OwnerID = item.Owner;
                 Inventory.ChangeInventoryOwner(item.Owner);
@@ -5572,7 +5424,7 @@ namespace OpenSim.Region.Framework.Scenes
 
                     // find axis and angle of rotation to rotate to desired orientation
                     dR.GetAxisAngle(out Vector3 axis, out float angle);
-                    axis = axis * currRot;
+                    axis *= currRot;
 
                     // clamp strength to avoid overshoot
                     float strength = 1.0f / APIDStrength;
@@ -5592,10 +5444,17 @@ namespace OpenSim.Region.Framework.Scenes
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Color4 GetTextColor()
         {
-            Color color = Color;
-            return new Color4(color.R, color.G, color.B, (byte)(0xFF - color.A));
+            Color color = m_color;
+            return new Color4(color.R, color.G, color.B, color.A);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float GetTextAlpha()
+        {
+            return m_color.A * 0.0039215686f;
         }
 
         public void ResetOwnerChangeFlag()
@@ -5626,8 +5485,7 @@ namespace OpenSim.Region.Framework.Scenes
                 if (IsSitTargetSet && SitTargetAvatar.IsZero())
                     SitTargetAvatar = sp.UUID;
 
-                if (m_sittingAvatars == null)
-                    m_sittingAvatars = new HashSet<ScenePresence>();
+                m_sittingAvatars ??= new HashSet<ScenePresence>();
 
                 if (m_sittingAvatars.Add(sp))
                 {
@@ -5653,7 +5511,7 @@ namespace OpenSim.Region.Framework.Scenes
         {
             lock (ParentGroup.m_sittingAvatars)
             {
-                if (SitTargetAvatar == sp.UUID)
+                if (SitTargetAvatar.Equals(sp.UUID))
                     SitTargetAvatar = UUID.Zero;
 
                 if (m_sittingAvatars == null)
@@ -5765,10 +5623,8 @@ namespace OpenSim.Region.Framework.Scenes
 
             lock (animsLock)
             {
-                if (Animations == null)
-                    Animations = new Dictionary<UUID, int>(1);
-                if (AnimationsNames == null)
-                    AnimationsNames = new Dictionary<UUID, string>(1);
+                Animations ??= new Dictionary<UUID, int>(1);
+                AnimationsNames ??= new Dictionary<UUID, string>(1);
 
                 if (Animations.ContainsKey(animId))
                     return false;
@@ -5793,8 +5649,7 @@ namespace OpenSim.Region.Framework.Scenes
                 if (Animations.ContainsKey(animId))
                 {
                     Animations.Remove(animId);
-                    if(AnimationsNames!=null)
-                        AnimationsNames.Remove(animId);
+                    AnimationsNames?.Remove(animId);
                     ScheduleUpdate(PrimUpdateFlags.Animations);
                     return true;
                 }
@@ -5830,8 +5685,7 @@ namespace OpenSim.Region.Framework.Scenes
                 if (Animations.ContainsKey(animId))
                 {
                     Animations.Remove(animId);
-                    if (AnimationsNames != null)
-                        AnimationsNames.Remove(animId);
+                    AnimationsNames?.Remove(animId);
                     ScheduleUpdate(PrimUpdateFlags.Animations);
                     return true;
                 }
@@ -5879,7 +5733,7 @@ namespace OpenSim.Region.Framework.Scenes
             }
         }
 
-        public Byte[] SerializeAnimations()
+        public byte[] SerializeAnimations()
         {
             if (AnimationsNames == null)
                 return null;
@@ -5889,7 +5743,7 @@ namespace OpenSim.Region.Framework.Scenes
                 if (AnimationsNames.Count == 0)
                     return new byte[] { 0 };
 
-                using (MemoryStream ms = new MemoryStream())
+                using (MemoryStream ms = new())
                 {
                     byte[] tmp = Utils.UInt16ToBytes((ushort)Animations.Count);
                     ms.Write(tmp, 0, 2);
@@ -5913,7 +5767,7 @@ namespace OpenSim.Region.Framework.Scenes
             }
         }
 
-        public void DeSerializeAnimations(Byte[] data)
+        public void DeSerializeAnimations(byte[] data)
         {
             if(data == null)
             {
@@ -5940,7 +5794,7 @@ namespace OpenSim.Region.Framework.Scenes
                 int pos = 2;
                 while(--count >= 0)
                 {
-                    UUID id = new UUID(data, pos);
+                    UUID id = new(data, pos);
                     if(id.IsZero())
                         break;
                     pos += 16;
@@ -5958,6 +5812,15 @@ namespace OpenSim.Region.Framework.Scenes
 
             Animations = null;
             AnimationsNames = null;
+        }
+
+        public bool GetOwnerName(out string FirstName, out string LastName)
+        {
+            if(ParentGroup != null)
+                return ParentGroup.GetOwnerName(out FirstName, out LastName);
+            FirstName = string.Empty;
+            LastName = string.Empty;
+            return false;
         }
     }
 }

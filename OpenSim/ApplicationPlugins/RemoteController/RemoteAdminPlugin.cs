@@ -25,21 +25,11 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
-using System.Xml;
-using System.Net;
-using System.Reflection;
-using System.Timers;
-using System.Threading;
 using log4net;
+using Mono.Addins;
 using Nini.Config;
 using Nwc.XmlRpc;
 using OpenMetaverse;
-using Mono.Addins;
 using OpenSim;
 using OpenSim.Framework;
 using OpenSim.Framework.Console;
@@ -49,9 +39,20 @@ using OpenSim.Region.CoreModules.World.Terrain;
 using OpenSim.Region.Framework.Interfaces;
 using OpenSim.Region.Framework.Scenes;
 using OpenSim.Services.Interfaces;
-using PresenceInfo = OpenSim.Services.Interfaces.PresenceInfo;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Reflection;
+using System.Threading;
+using System.Timers;
+using System.Xml;
+using static System.Net.Mime.MediaTypeNames;
 using GridRegion = OpenSim.Services.Interfaces.GridRegion;
 using PermissionMask = OpenSim.Framework.PermissionMask;
+using PresenceInfo = OpenSim.Services.Interfaces.PresenceInfo;
 using RegionInfo = OpenSim.Framework.RegionInfo;
 
 namespace OpenSim.ApplicationPlugins.RemoteController
@@ -115,7 +116,7 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                     m_accessIP = new HashSet<string>();
                     if (accessIP != String.Empty)
                     {
-                        string[] ips = accessIP.Split(new char[] { ',' });
+                        string[] ips = accessIP.Split(Util.SplitCommaArray);
                         foreach (string ip in ips)
                         {
                             string current = ip.Trim();
@@ -131,13 +132,14 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                     m_httpServer = MainServer.GetHttpServer((uint)port,ipaddr);
 
                     Dictionary<string, XmlRpcMethod> availableMethods = new Dictionary<string, XmlRpcMethod>();
+                    availableMethods["admin_alert_user"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcAlertUserMethod);
+                    availableMethods["admin_broadcast"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcAlertMethod);
                     availableMethods["admin_create_region"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcCreateRegionMethod);
                     availableMethods["admin_delete_region"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcDeleteRegionMethod);
                     availableMethods["admin_close_region"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcCloseRegionMethod);
                     availableMethods["admin_modify_region"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcModifyRegionMethod);
                     availableMethods["admin_region_query"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcRegionQueryMethod);
                     availableMethods["admin_shutdown"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcShutdownMethod);
-                    availableMethods["admin_broadcast"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcAlertMethod);
                     availableMethods["admin_dialog"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcDialogMethod);
                     availableMethods["admin_restart"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcRestartMethod);
                     availableMethods["admin_load_heightmap"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcLoadHeightmapMethod);
@@ -182,12 +184,16 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                     // mention it in a whitelist. It won't be available
                     // If you just leave the option out!
                     //
-                    if (!String.IsNullOrEmpty(enabledMethods))
-                        availableMethods["admin_console_command"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcConsoleCommandMethod);
+                    if(enabledMethods is not null)
+                    {
+                        enabledMethods = enabledMethods.Trim();
+                        if (enabledMethods.Length > 0)
+                            availableMethods["admin_console_command"] = (req, ep) => InvokeXmlRpcMethod(req, ep, XmlRpcConsoleCommandMethod);
+                    }
 
                     // The assumption here is that simply enabling Remote Admin as before will produce the same
                     // behavior - enable all methods unless the whitelist is in place for backward-compatibility.
-                    if (enabledMethods.ToLower() == "all" || String.IsNullOrEmpty(enabledMethods))
+                    if (String.IsNullOrEmpty(enabledMethods) || enabledMethods.Equals("all", StringComparison.InvariantCultureIgnoreCase))
                     {
                         foreach (string method in availableMethods.Keys)
                         {
@@ -196,7 +202,7 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                     }
                     else
                     {
-                        foreach (string enabledMethod in enabledMethods.Split('|'))
+                        foreach (string enabledMethod in enabledMethods.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                         {
                             m_httpServer.AddXmlRPCHandler(enabledMethod, availableMethods[enabledMethod], false);
                         }
@@ -305,7 +311,7 @@ namespace OpenSim.ApplicationPlugins.RemoteController
 
                 if (requestData.ContainsKey("alerts"))
                 {
-                    string[] alertTimes = requestData["alerts"].ToString().Split( new char[] {','});
+                    string[] alertTimes = requestData["alerts"].ToString().Split(Util.SplitCommaArray);
                     if (alertTimes.Length == 1 && Convert.ToInt32(alertTimes[0]) == -1)
                     {
                         m_log.Info("[RADMIN]: Request to cancel restart.");
@@ -421,6 +427,39 @@ namespace OpenSim.ApplicationPlugins.RemoteController
             m_log.Info("[RADMIN]: Restart Region request complete");
         }
 
+        private void XmlRpcAlertUserMethod(XmlRpcRequest request, XmlRpcResponse response, IPEndPoint remoteClient)
+        {
+            //m_log.Info("[RADMIN]: AlertUser request started");
+
+            Hashtable responseData = (Hashtable)response.Value;
+            Hashtable requestData = (Hashtable)request.Params[0];
+
+            string agentIdStr = (string)requestData["agent_id"];
+            string message = (string)requestData["message"];
+
+            responseData["accepted"] = true;
+
+            if(!UUID.TryParse(agentIdStr, out UUID agentId))
+            {
+                responseData["success"] = false;
+                responseData["error"] = "Invalid agent_id";
+                m_log.Info($"[RADMIN]: alert to agent got invalid uuid: {agentIdStr}: {message}");
+                return;
+            }
+
+            if(m_application.SceneManager.TryGetRootScenePresence(agentId, out ScenePresence sp ))
+            {
+                sp.ControllingClient.SendAlertMessage(message);
+                m_log.Info($"[RADMIN]: Sent alert to agent {agentIdStr}: {message}");
+                responseData["success"] = true;
+                return;
+            }
+
+            responseData["success"] = false;
+            responseData["error"] = "User not found or not online";
+            m_log.Info($"[RADMIN]: Fail to send alert to not found agent {agentIdStr}: {message}");
+        }
+
         private void XmlRpcAlertMethod(XmlRpcRequest request, XmlRpcResponse response, IPEndPoint remoteClient)
         {
             m_log.Info("[RADMIN]: Alert request started");
@@ -455,7 +494,7 @@ namespace OpenSim.ApplicationPlugins.RemoteController
 
             string message = (string)requestData["message"];
             string fromuuid = (string)requestData["from"];
-            m_log.InfoFormat("[RADMIN]: Broadcasting: {0}", message);
+            m_log.Info($"[RADMIN]: Broadcasting: {message}");
 
             responseData["accepted"] = true;
             responseData["success"] = true;
@@ -464,8 +503,7 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                 delegate(Scene scene)
                 {
                     IDialogModule dialogModule = scene.RequestModuleInterface<IDialogModule>();
-                    if (dialogModule != null)
-                        dialogModule.SendNotificationToUsersInRegion(UUID.Zero, fromuuid, message);
+                    dialogModule?.SendNotificationToUsersInRegion(UUID.Zero, fromuuid, message);
                 });
 
             m_log.Info("[RADMIN]: Dialog request complete");
@@ -620,6 +658,7 @@ namespace OpenSim.ApplicationPlugins.RemoteController
             m_application.Shutdown();
         }
 
+
         /// <summary>
         /// Create a new region.
         /// <summary>
@@ -731,7 +770,6 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                 RegionInfo region = new RegionInfo();
 
                 region.RegionID = regionID;
-                region.originRegionID = regionID;
                 region.RegionName = (string) requestData["region_name"];
                 region.RegionLocX = Convert.ToUInt32(requestData["region_x"]);
                 region.RegionLocY = Convert.ToUInt32(requestData["region_y"]);
@@ -878,7 +916,6 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                     int estateID = estateIDs[0];
 
                     region.EstateSettings = m_application.EstateDataService.LoadEstateSettings(region.RegionID, false);
-
                     if (region.EstateSettings.EstateID != estateID)
                     {
                         // The region is already part of an estate, but not the one we want.
@@ -1216,11 +1253,10 @@ namespace OpenSim.ApplicationPlugins.RemoteController
 
                     m_log.InfoFormat("[RADMIN]: CreateUser: User {0} {1} created, UUID {2}", firstName, lastName, account.PrincipalID);
                 }
-                catch (Exception e)
+                catch
                 {
                     responseData["avatar_uuid"] = UUID.Zero.ToString();
-
-                    throw e;
+                    throw;
                 }
 
                 m_log.Info("[RADMIN]: CreateUser: request complete");
@@ -1446,11 +1482,10 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                                      firstName, lastName,
                                      account.PrincipalID);
                 }
-                catch (Exception e)
+                catch
                 {
                     responseData["avatar_uuid"] = UUID.Zero.ToString();
-
-                    throw e;
+                    throw;
                 }
 
                 m_log.Info("[RADMIN]: UpdateUserAccount: request complete");
@@ -1494,8 +1529,8 @@ namespace OpenSim.ApplicationPlugins.RemoteController
         {
             m_log.Info("[RADMIN]: AuthenticateUser: new request");
 
-            var responseData = (Hashtable)response.Value;
-            var requestData = (Hashtable)request.Params[0];
+            Hashtable responseData = (Hashtable)response.Value;
+            Hashtable requestData = (Hashtable)request.Params[0];
 
             lock (m_requestLock)
             {
@@ -1509,11 +1544,11 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                                                                              "token_lifetime"
                                                                          });
 
-                    var firstName = (string)requestData["user_firstname"];
-                    var lastName = (string)requestData["user_lastname"];
-                    var password = (string)requestData["user_password"];
+                    string firstName = (string)requestData["user_firstname"];
+                    string lastName = (string)requestData["user_lastname"];
+                    string password = (string)requestData["user_password"];
 
-                    var scene = m_application.SceneManager.CurrentOrFirstScene;
+                    Scene scene = m_application.SceneManager.CurrentOrFirstScene;
 
                     if (scene.Equals(null))
                     {
@@ -1521,8 +1556,8 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                         throw new Exception("Scene does not exist.");
                     }
 
-                    var scopeID = scene.RegionInfo.ScopeID;
-                    var account = scene.UserAccountService.GetUserAccount(scopeID, firstName, lastName);
+                    UUID scopeID = scene.RegionInfo.ScopeID;
+                    UserAccount account = scene.UserAccountService.GetUserAccount(scopeID, firstName, lastName);
 
                     if (account.Equals(null) || account.PrincipalID.Equals(UUID.Zero))
                     {
@@ -1552,18 +1587,17 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                     {
                         m_log.DebugFormat("[RADMIN]: AuthenticateUser: token lifetime longer than 30s for {0} {1}", firstName,
                                           lastName);
-                        throw new Exception(String.Format("token lifetime longer than 30s for {0} {1}", firstName,
-                                          lastName));
+                        throw new Exception($"token lifetime longer than 30s for {firstName} {lastName}");
                     }
 
-                    var authModule = scene.RequestModuleInterface<IAuthenticationService>();
+                    IAuthenticationService authModule = scene.RequestModuleInterface<IAuthenticationService>();
                     if (authModule == null)
                     {
                         m_log.Debug("[RADMIN]: AuthenticateUser: no authentication module loded");
                         throw new Exception("no authentication module loaded");
                     }
 
-                    var token = authModule.Authenticate(account.PrincipalID, password, lifetime);
+                    string token = authModule.Authenticate(account.PrincipalID, password, lifetime);
                     if (String.IsNullOrEmpty(token))
                     {
                         m_log.DebugFormat("[RADMIN]: AuthenticateUser: authentication failed for {0} {1}", firstName,
@@ -1583,7 +1617,7 @@ namespace OpenSim.ApplicationPlugins.RemoteController
                 {
                     responseData["success"] = false;
                     responseData["error"] = e.Message;
-                    throw e;
+                    throw;
                 }
 
                 m_log.Info("[RADMIN]: AuthenticateUser: request complete");
@@ -1668,11 +1702,10 @@ namespace OpenSim.ApplicationPlugins.RemoteController
 
                     responseData["loaded"] = true;
                 }
-                catch (Exception e)
+                catch
                 {
                     responseData["loaded"] = false;
-
-                    throw e;
+                    throw;
                 }
 
                 m_log.Info("[RADMIN]: Load OAR Administrator Request complete");
@@ -1792,11 +1825,10 @@ namespace OpenSim.ApplicationPlugins.RemoteController
 
                 responseData["saved"] = true;
             }
-            catch (Exception e)
+            catch
             {
                 responseData["saved"] = false;
-
-                throw e;
+                throw;
             }
 
             m_log.Info("[RADMIN]: Save OAR Request complete");
@@ -1856,12 +1888,11 @@ namespace OpenSim.ApplicationPlugins.RemoteController
 
                     responseData["loaded"] = true;
                 }
-                catch (Exception e)
+                catch
                 {
                     responseData["loaded"] = false;
                     responseData["switched"] = false;
-
-                    throw e;
+                    throw;
                 }
 
                 m_log.Info("[RADMIN]: Load XML Administrator Request complete");
@@ -1909,12 +1940,11 @@ namespace OpenSim.ApplicationPlugins.RemoteController
 
                 responseData["saved"] = true;
             }
-            catch (Exception e)
+            catch
             {
                 responseData["saved"] = false;
                 responseData["switched"] = false;
-
-                throw e;
+                throw;
             }
 
             m_log.Info("[RADMIN]: Save XML Administrator Request complete");
@@ -2120,7 +2150,7 @@ namespace OpenSim.ApplicationPlugins.RemoteController
             m_log.Info("[RADMIN]: Received Estate Reload Request");
 
             Hashtable responseData = (Hashtable)response.Value;
-//            Hashtable requestData = (Hashtable)request.Params[0];
+            //Hashtable requestData = (Hashtable)request.Params[0];
 
             m_application.SceneManager.ForEachScene(s =>
                 s.RegionInfo.EstateSettings = m_application.EstateDataService.LoadEstateSettings(s.RegionInfo.RegionID, false)

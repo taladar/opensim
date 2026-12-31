@@ -26,9 +26,7 @@
  */
 
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
@@ -47,18 +45,22 @@ namespace OpenSim.Capabilities.Handlers
 {
     public class FetchInvDescHandler
     {
-        private static readonly ILog m_log =
-            LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
+        private static readonly ILog m_log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-        private static byte[] EmptyResponse = Util.UTF8NBGetbytes("<llsd><map><key>folders</key><array /></map></llsd>");
-        private IInventoryService m_InventoryService;
-        private ILibraryService m_LibraryService;
-        private IScene m_Scene;
+        private static readonly byte[] EmptyResponse = Util.UTF8NBGetbytes("<llsd><map><key>folders</key><array /></map></llsd>");
+        private readonly IInventoryService m_InventoryService;
+        private readonly ILibraryService m_LibraryService;
+        private readonly UUID libOwner;
+        private readonly IScene m_Scene;
 
         public FetchInvDescHandler(IInventoryService invService, ILibraryService libService, IScene s)
         {
             m_InventoryService = invService;
-            m_LibraryService = libService;
+            if(libService != null && libService.LibraryRootFolder != null)
+            {
+                m_LibraryService = libService;
+                libOwner = libService.LibraryRootFolder.Owner;
+            }
             m_Scene = s;
         }
 
@@ -66,8 +68,9 @@ namespace OpenSim.Capabilities.Handlers
         {
             //m_log.DebugFormat("[XXX]: FetchInventoryDescendentsRequest in {0}, {1}", (m_Scene == null) ? "none" : m_Scene.Name, request);
 
-            List<LLSDFetchInventoryDescendents> folders = null;
-            List<UUID> bad_folders = new List<UUID>();
+            List<LLSDFetchInventoryDescendents> folders;
+            List<UUID> bad_folders = new();
+
             try
             {
                 OSDArray foldersrequested = null;
@@ -75,10 +78,10 @@ namespace OpenSim.Capabilities.Handlers
                 httpRequest.InputStream.Dispose();
 
                 OSDMap map = (OSDMap)tmp;
-                if(map.TryGetValue("folders", out tmp) && tmp is OSDArray)
-                    foldersrequested = tmp as OSDArray;
+                if(map.TryGetValue("folders", out tmp) && tmp is OSDArray frtmp)
+                    foldersrequested = frtmp;
 
-                if (foldersrequested == null || foldersrequested.Count == 0)
+                if (foldersrequested is null || foldersrequested.Count == 0)
                 {
                     httpResponse.RawBuffer = EmptyResponse;
                     return;
@@ -89,13 +92,9 @@ namespace OpenSim.Capabilities.Handlers
                 {
                     OSDMap mfolder = foldersrequested[i] as OSDMap;
                     UUID id = mfolder["folder_id"].AsUUID();
-                    if(BadRequests.ContainsKey(id))
+                    if(!BadRequests.ContainsKey(id))
                     {
-                        bad_folders.Add(id);
-                    }
-                    else
-                    {
-                        LLSDFetchInventoryDescendents llsdRequest = new LLSDFetchInventoryDescendents();
+                        LLSDFetchInventoryDescendents llsdRequest = new();
                         try
                         {
                             llsdRequest.folder_id = id;
@@ -113,78 +112,31 @@ namespace OpenSim.Capabilities.Handlers
                     }
                 }
                 foldersrequested = null;
-                map.Clear();
                 map = null;
             }
             catch (Exception e)
             {
-                m_log.ErrorFormat("[FETCH INV DESC]: fail parsing request: {0}", e.Message);
+                m_log.Error("[FETCH INV DESC]: fail parsing request: " + e.Message);
                 httpResponse.RawBuffer = EmptyResponse;
                 return;
             }
 
-            if (folders == null || folders.Count == 0)
+            if (folders is null || folders.Count == 0)
             {
-                if(bad_folders.Count == 0)
-                {
-                    httpResponse.RawBuffer = EmptyResponse;
-                    return;
-                }
-
-                osUTF8 osu = OSUTF8Cached.Acquire();
-                osu.AppendASCII("[WEB FETCH INV DESC HANDLER]: Unable to fetch folders owned by Unknown user:");
-                int limit = 5;
-                int count = 0;
-                foreach (UUID bad in bad_folders)
-                {
-                    if (BadRequests.ContainsKey(bad))
-                        continue;
-                    osu.Append((byte)' ');
-                    osu.AppendASCII(bad.ToString());
-                    ++count;
-                    if (--limit < 0)
-                        break;
-                }
-
-                if(count > 0)
-                {
-                    if (limit < 0)
-                        osu.AppendASCII(" ...");
-                    m_log.Warn(osu.ToString());
-                }
-
-                osu.Clear();
-
-                osu.AppendASCII("<llsd><map><key>folders</key><array /></map><map><key>bad_folders</key><array>");
-                foreach (UUID bad in bad_folders)
-                {
-                    osu.AppendASCII("<map><key>folder_id</key><uuid>");
-                    osu.AppendASCII(bad.ToString());
-                    osu.AppendASCII("</uuid><key>error</key><string>Unknown</string></map>");
-                }
-                osu.AppendASCII("</array></map></llsd>");
-                httpResponse.RawBuffer = OSUTF8Cached.GetArrayAndRelease(osu);
+                httpResponse.RawBuffer = EmptyResponse;
                 return;
             }
 
-            int total_folders = 0;
-            int total_items = 0;
-
             UUID requester = folders[0].owner_id;
 
-            List<InventoryCollection> invcollSet = Fetch(folders, bad_folders, ref total_folders, ref total_items);
+            List<InventoryCollection> invcollSet = Fetch(folders, bad_folders);
             //m_log.DebugFormat("[XXX]: Got {0} folders from a request of {1}", invcollSet.Count, folders.Count);
 
             int invcollSetCount = 0;
-            if (invcollSet != null)
+            if (invcollSet is not null)
                 invcollSetCount = invcollSet.Count;
 
-            int mem = 8192 + ((256 * invcollSetCount +
-                                384 * total_folders +
-                                1024 * total_items +
-                                128 * bad_folders.Count) & 0x7ffff000);
-
-            osUTF8 lastresponse = LLSDxmlEncode2.Start(mem);
+            osUTF8 lastresponse = LLSDxmlEncode2.Start();
 
             if (invcollSetCount > 0)
             {
@@ -203,7 +155,7 @@ namespace OpenSim.Capabilities.Handlers
                     LLSDxmlEncode2.AddElem("descendents", thiscoll.Descendents, lastresponse);
                     LLSDxmlEncode2.AddElem_version(thiscoll.Version, lastresponse);
 
-                    if (thiscoll.Folders == null || thiscoll.Folders.Count == 0)
+                    if (thiscoll.Folders is null || thiscoll.Folders.Count == 0)
                         LLSDxmlEncode2.AddEmptyArray("categories", lastresponse);
                     else
                     {
@@ -223,7 +175,7 @@ namespace OpenSim.Capabilities.Handlers
                         LLSDxmlEncode2.AddEndArray(lastresponse);
                     }
 
-                    if (thiscoll.Items == null || thiscoll.Items.Count == 0)
+                    if (thiscoll.Items is null || thiscoll.Items.Count == 0)
                         LLSDxmlEncode2.AddEmptyArray("items", lastresponse);
                     else
                     {
@@ -240,17 +192,16 @@ namespace OpenSim.Capabilities.Handlers
                     LLSDxmlEncode2.AddEndMap(lastresponse);
                     invcollSet[i] = null;
                 }
-                LLSDxmlEncode2.AddEndArrayAndMap(lastresponse);
-                thiscoll = null;
+                LLSDxmlEncode2.AddEndArray(lastresponse);
             }
             else
             {
-                lastresponse.AppendASCII("<map><key>folders</key><array /></map>");
+                lastresponse.AppendASCII("<map><key>folders</key><array />");
             }
 
             if (bad_folders.Count > 0)
             {
-                lastresponse.AppendASCII("<map><key>bad_folders</key><array>");
+                lastresponse.AppendASCII("<key>bad_folders</key><array>");
                 foreach (UUID bad in bad_folders)
                 {
                     BadRequests.Add(bad);
@@ -258,7 +209,7 @@ namespace OpenSim.Capabilities.Handlers
                     lastresponse.AppendASCII(bad.ToString());
                     lastresponse.AppendASCII("</uuid><key>error</key><string>Unknown</string></map>");
                 }
-                lastresponse.AppendASCII("</array></map>");
+                lastresponse.AppendASCII("</array>");
 
                 StringBuilder sb = osStringBuilderCache.Acquire();
                 sb.Append("[WEB FETCH INV DESC HANDLER]: Unable to fetch folders owned by ");
@@ -267,7 +218,7 @@ namespace OpenSim.Capabilities.Handlers
                 int limit = 9;
                 foreach (UUID bad in bad_folders)
                 {
-                    sb.Append(" ");
+                    sb.Append(' ');
                     sb.Append(bad.ToString());
                     if(--limit < 0)
                         break;
@@ -277,30 +228,31 @@ namespace OpenSim.Capabilities.Handlers
                 m_log.Warn(osStringBuilderCache.GetStringAndRelease(sb));
             }
 
+            LLSDxmlEncode2.AddEndMap(lastresponse);
             httpResponse.RawBuffer = LLSDxmlEncode2.EndToBytes(lastresponse);
         }
 
-        private void AddLibraryFolders(List<LLSDFetchInventoryDescendents> libFolders, List<InventoryCollection> result, ref int total_folders, ref int total_items)
+        private void AddLibraryFolders(List<LLSDFetchInventoryDescendents> libFolders, List<InventoryCollection> result)
         {
             InventoryFolderImpl fold;
-            if (m_LibraryService == null || m_LibraryService.LibraryRootFolder == null)
+            if (m_LibraryService is null || m_LibraryService.LibraryRootFolder is null)
                 return;
             
             foreach (LLSDFetchInventoryDescendents f in libFolders)
             {
-                if ((fold = m_LibraryService.LibraryRootFolder.FindFolder(f.folder_id)) != null)
+                if ((fold = m_LibraryService.LibraryRootFolder.FindFolder(f.folder_id)) is not null)
                 {
-                    InventoryCollection Collection = new InventoryCollection();
-//                        ret.Collection.Folders = new List<InventoryFolderBase>();
-                    Collection.Folders = fold.RequestListOfFolders();
-                    Collection.Items = fold.RequestListOfItems();
-                    Collection.OwnerID = m_LibraryService.LibraryRootFolder.Owner;
-                    Collection.FolderID = f.folder_id;
-                    Collection.Version = fold.Version;
+                    InventoryCollection Collection = new()
+                    {
+                        //ret.Collection.Folders = new List<InventoryFolderBase>();
+                        Folders = fold.RequestListOfFolders(),
+                        Items = fold.RequestListOfItems(),
+                        OwnerID = m_LibraryService.LibraryRootFolder.Owner,
+                        FolderID = f.folder_id,
+                        Version = fold.Version
+                    };
 
                     Collection.Descendents = Collection.Items.Count + Collection.Folders.Count;
-                    total_folders += Collection.Folders.Count;
-                    total_items += Collection.Items.Count;
                     result.Add(Collection);
 
                     //m_log.DebugFormat("[XXX]: Added libfolder {0} ({1}) {2}", ret.Collection.FolderID, ret.Collection.OwnerID);
@@ -308,23 +260,20 @@ namespace OpenSim.Capabilities.Handlers
             }
         }
 
-        private List<InventoryCollection> Fetch(List<LLSDFetchInventoryDescendents> fetchFolders, List<UUID> bad_folders, ref int total_folders, ref int total_items)
+        private List<InventoryCollection> Fetch(List<LLSDFetchInventoryDescendents> fetchFolders, List<UUID> bad_folders)
         {
             //m_log.DebugFormat(
             //    "[WEB FETCH INV DESC HANDLER]: Fetching {0} folders for owner {1}", fetchFolders.Count, fetchFolders[0].owner_id);
 
             // FIXME MAYBE: We're not handling sortOrder!
 
-            List<InventoryCollection> result = new List<InventoryCollection>(32);
-            List<LLSDFetchInventoryDescendents> libFolders = new List<LLSDFetchInventoryDescendents>(32);
-            List<LLSDFetchInventoryDescendents> otherFolders = new List<LLSDFetchInventoryDescendents>(32);
-            HashSet<UUID> libIDs = new HashSet<UUID>();
-            HashSet<UUID> otherIDs = new HashSet<UUID>();
+            List<InventoryCollection> result = new(32);
+            List<LLSDFetchInventoryDescendents> libFolders = new(32);
+            List<LLSDFetchInventoryDescendents> otherFolders = new(32);
+            HashSet<UUID> libIDs = [];
+            HashSet<UUID> otherIDs = [];
 
-            bool dolib = (m_LibraryService != null && m_LibraryService.LibraryRootFolder != null);
-            UUID libOwner = UUID.Zero;
-            if(dolib)
-                libOwner = m_LibraryService.LibraryRootFolder.Owner;
+            bool dolib = m_LibraryService != null;
 
             // Filter folder Zero right here. Some viewers (Firestorm) send request for folder Zero, which doesn't make sense
             // and can kill the sim (all root folders have parent_id Zero)
@@ -345,7 +294,7 @@ namespace OpenSim.Capabilities.Handlers
                     result.Add(Collection);
                     continue;
                 }
-                if(dolib && f.owner_id == libOwner)
+                if(dolib && f.owner_id.Equals(libOwner))
                 {
                     if(libIDs.Contains(f.folder_id))
                         continue;
@@ -364,13 +313,11 @@ namespace OpenSim.Capabilities.Handlers
 
             if(otherFolders.Count > 0)
             { 
-                int i = 0;
-
                 //m_log.DebugFormat("[XXX]: {0}", string.Join(",", fids));
 
                 InventoryCollection[] fetchedContents = m_InventoryService.GetMultipleFoldersContent(otherFolders[0].owner_id, otherIDs.ToArray());
 
-                if (fetchedContents == null)
+                if (fetchedContents is null)
                      return null;
  
                 if (fetchedContents.Length == 0)
@@ -380,7 +327,7 @@ namespace OpenSim.Capabilities.Handlers
                 }
                 else
                 {
-                    i = 0;
+                    int i = 0;
                     // Do some post-processing. May need to fetch more from inv server for links
                     foreach (InventoryCollection contents in fetchedContents)
                     {
@@ -392,34 +339,33 @@ namespace OpenSim.Capabilities.Handlers
                         if (BadFolder(freq, contents, bad_folders))
                             continue;
 
+                        // viewers may want full counts
+                        contents.Descendents = contents.Items.Count + contents.Folders.Count;
+
                         if(!freq.fetch_folders)
                             contents.Folders.Clear();
                         if(!freq.fetch_items)
                             contents.Items.Clear();
 
-                        contents.Descendents = contents.Items.Count + contents.Folders.Count;
+                        //contents.Descendents = contents.Items.Count + contents.Folders.Count;
  
                         // Next: link management
                         ProcessLinks(freq, contents);
 
-                        total_folders += contents.Folders.Count;
-                        total_items += contents.Items.Count;
                         result.Add(contents);
                     }
                 }
             }
 
-            if(dolib && libFolders.Count > 0)
-            {
-                AddLibraryFolders(libFolders, result, ref total_folders, ref total_items);           
-            }
+            if(libFolders.Count > 0)
+                AddLibraryFolders(libFolders, result);
 
             return result;
         }
 
         private bool BadFolder(LLSDFetchInventoryDescendents freq, InventoryCollection contents, List<UUID> bad_folders)
         {
-            if (contents == null)
+            if (contents is null)
             {
                 bad_folders.Add(freq.folder_id);
                 return true;
@@ -430,7 +376,7 @@ namespace OpenSim.Capabilities.Handlers
             if (contents.FolderID.IsZero())
             {
                 InventoryFolderBase containingFolder = m_InventoryService.GetFolder(freq.owner_id, freq.folder_id);
-                if (containingFolder == null)
+                if (containingFolder is null)
                 {
                     bad_folders.Add(freq.folder_id);
                     return true;
@@ -445,13 +391,13 @@ namespace OpenSim.Capabilities.Handlers
 
         private void ProcessLinks(LLSDFetchInventoryDescendents freq, InventoryCollection contents)
         {
-            if (contents.Items == null || contents.Items.Count == 0)
+            if (contents.Items is null || contents.Items.Count == 0)
                 return;
 
             // viewers are lasy and want a copy of the linked item sent before the link to it
 
             // look for item links
-            List<UUID> itemIDs = new List<UUID>();
+            List<UUID> itemIDs = [];
             foreach (InventoryItemBase item in contents.Items)
             {
                 //m_log.DebugFormat("[XXX]:   {0} {1}", item.Name, item.AssetType);
@@ -464,7 +410,7 @@ namespace OpenSim.Capabilities.Handlers
             {
                 InventoryItemBase[] linked = m_InventoryService.GetMultipleItems(freq.owner_id, itemIDs.ToArray());
                     
-                if (linked != null)
+                if (linked is not null)
                 {
                     List<InventoryItemBase> linkedItems = new List<InventoryItemBase>(linked.Length);
                     // check for broken
@@ -474,7 +420,7 @@ namespace OpenSim.Capabilities.Handlers
                         // HACK: Also, don't follow up links that just point to other links.  In theory this is legitimate,
                         // but no viewer has been observed to set these up and this is the lazy way of avoiding cycles
                         // rather than having to keep track of every folder requested in the recursion.
-                        if (linkedItem != null && linkedItem.AssetType != (int)AssetType.Link)
+                        if (linkedItem is not null && linkedItem.AssetType != (int)AssetType.Link)
                         {
                             linkedItems.Add(linkedItem);
                             //m_log.DebugFormat("[WEB FETCH INV DESC HANDLER]: Added {0} {1} {2}", linkedItem.Name, linkedItem.AssetType, linkedItem.Folder);

@@ -42,6 +42,16 @@ WITH (OIDS=FALSE);
 ALTER TABLE "public"."estate_map" ADD PRIMARY KEY ("RegionID") NOT DEFERRABLE INITIALLY IMMEDIATE;
 
 -- ----------------------------
+-- SEQUENCE estate_settings_id
+-- ----------------------------
+CREATE SEQUENCE IF NOT EXISTS "public"."estate_settings_id"
+  INCREMENT 100
+  MINVALUE 1
+  MAXVALUE 9223372036854775807
+  START 100
+  CACHE 1;
+
+-- ----------------------------
 --  Table structure for estate_settings
 -- ----------------------------
 CREATE TABLE IF NOT EXISTS "public"."estate_settings" (
@@ -110,22 +120,6 @@ CREATE INDEX IF NOT EXISTS  "ix_estateban" ON "public"."estateban" USING btree("
 
 COMMIT;
 
-:VERSION 13
-
- BEGIN TRASACTION;
-
--- ----------------------------
--- SEQUENCE estate_settings_id
--- ----------------------------
-CREATE SEQUENCE IF NOT EXISTS "public"."estate_settings_id"
-  INCREMENT 100
-  MINVALUE 1
-  MAXVALUE 9223372036854775807
-  START 100
-  CACHE 1;
-
-COMMIT;
-
 :VERSION 14
 BEGIN TRANSACTION;
 
@@ -138,4 +132,10 @@ COMMIT;
 BEGIN TRANSACTION;
 ALTER TABLE "public"."estate_settings"
     ADD COLUMN "AllowEnviromentOverride" bool NOT NULL;
+COMMIT;
+
+:VERSION 16
+BEGIN TRANSACTION;
+ALTER TABLE "public"."estate_settings"
+    ADD COLUMN "DenyBots" bool NOT NULL DEFAULT false;
 COMMIT;
